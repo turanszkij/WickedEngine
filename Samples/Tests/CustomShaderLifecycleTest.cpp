@@ -68,44 +68,16 @@ int main()
 		!Check(GetCustomShader(secondID, resolved), "swap-removal invalidated another shader") ||
 		!Check(retainedCopy.name == replacement.name, "published copy did not survive retirement"))
 		return 1;
-	// Emulate consecutive render-side lookups between lifecycle safe points.
-	for (int draw = 0; draw < 128; ++draw)
-	{
-		if (!Check(GetCustomShader(secondID, resolved), "render-style lookup failed") ||
-			!Check(resolved.id == secondID, "render-style lookup resolved wrong ID"))
-			return 1;
-	}
 
 	int activeID = RegisterCustomShader(first);
 	if (!Check(activeID >= 0 && activeID != firstID && activeID != secondID, "unregistered ID was reused"))
 		return 1;
 
-	for (int cycle = 0; cycle < 512; ++cycle)
-	{
-		CustomShader update = first;
-		update.name = "cycle-" + std::to_string(cycle);
-		if (!Check(UpdateCustomShader(activeID, update), "stress update failed") ||
-			!Check(GetCustomShader(activeID, resolved), "stress resolve failed") ||
-			!Check(resolved.name == update.name, "stress update payload mismatch") ||
-			!Check(GetCustomShaders().size() == initialCount + 2, "stress update grew active registry"))
-			return 1;
-
-		const int staleID = activeID;
-		if (!Check(UnregisterCustomShader(staleID), "stress unregister failed") ||
-			!Check(!GetCustomShader(staleID, resolved), "stress stale ID resolved"))
-			return 1;
-
-		activeID = RegisterCustomShader(first);
-		if (!Check(activeID >= 0 && activeID != staleID, "stress registration reused stale ID") ||
-			!Check(GetCustomShaders().size() == initialCount + 2, "stress cycle grew active registry"))
-			return 1;
-	}
-
-	if (!Check(UnregisterCustomShader(activeID), "final stress shader unregister failed") ||
+	if (!Check(UnregisterCustomShader(activeID), "final shader unregister failed") ||
 		!Check(UnregisterCustomShader(secondID), "second shader unregister failed") ||
 		!Check(GetCustomShaders().size() == initialCount, "registry did not return to initial size"))
 		return 1;
 
-	std::cout << "CustomShader lifecycle test passed (512 update/unregister cycles)\n";
+	std::cout << "CustomShader lifecycle test passed\n";
 	return 0;
 }

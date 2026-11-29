@@ -461,10 +461,10 @@ namespace wi::scene
 	{
 		if (IsCustomShader())
 		{
-			wi::renderer::CustomShader customShader;
-			if (wi::renderer::GetCustomShader(customShaderID, customShader))
+			const wi::renderer::CustomShader* customShader = wi::renderer::FindCustomShader(customShaderID);
+			if (customShader != nullptr)
 			{
-				return customShader.filterMask;
+				return customShader->filterMask;
 			}
 		}
 		if (shaderType == SHADERTYPE_WATER)

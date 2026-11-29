@@ -1072,6 +1072,8 @@ The `MaterialComponent::userdata` can also be used to provide a small amount of 
 
 To look at an example, take a look at the built in Hologram custom shader and see how exactly to create a valid pipeline state, shader, etc.
 
+Registered custom shaders keep their IDs across shader reloads, but their pipeline states are not rebuilt by the engine. To support shader reloads, you need to subscribe to `wi::eventhandler::EVENT_RELOAD_SHADERS`, rebuild the pipeline states and call `wi::renderer::UpdateCustomShader()`. See `RegisterHologramShader()` in `wiRenderer.cpp` for an example.
+
 
 ### Enums
 [[Header]](../../WickedEngine/wiEnums.h)

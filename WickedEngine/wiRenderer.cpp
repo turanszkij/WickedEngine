@@ -397,34 +397,27 @@ wi::unordered_map<int, size_t> customShaderSlots;
 int nextCustomShaderID = 0;
 // Registry mutations are main-thread safe-point operations. RenderMeshes may
 // retain a pointer into customShaders for the duration of a draw, so no caller
-// may register, update, unregister, or reload shaders while rendering reads it.
-static const CustomShader* FindCustomShader(int customShaderID)
+// may register, update or unregister shaders while rendering reads it.
+const CustomShader* FindCustomShader(int customShaderID)
 {
 	const auto it = customShaderSlots.find(customShaderID);
 	return it == customShaderSlots.end() ? nullptr : &customShaders[it->second];
 }
 int RegisterCustomShader(const CustomShader& customShader)
 {
-	CustomShader registered = customShader;
-	if (nextCustomShaderID == std::numeric_limits<int>::max())
-		return -1;
 	const int id = nextCustomShaderID++;
-	registered.id = id;
-	const size_t slot = customShaders.size();
-	customShaders.push_back(std::move(registered));
-	customShaderSlots[id] = slot;
+	customShaderSlots[id] = customShaders.size();
+	customShaders.push_back(customShader);
+	customShaders.back().id = id;
 	return id;
 }
 bool UpdateCustomShader(int customShaderID, const CustomShader& customShader)
 {
-	CustomShader replacement = customShader;
-	replacement.id = customShaderID;
 	const auto it = customShaderSlots.find(customShaderID);
 	if (it == customShaderSlots.end())
 		return false;
-	CustomShader retired = std::move(customShaders[it->second]);
-	customShaders[it->second] = std::move(replacement);
-	// Wicked's existing PipelineState ownership retires the previous GPU resources.
+	customShaders[it->second] = customShader;
+	customShaders[it->second].id = customShaderID;
 	return true;
 }
 bool UnregisterCustomShader(int customShaderID)
@@ -435,7 +428,6 @@ bool UnregisterCustomShader(int customShaderID)
 
 	const size_t slot = it->second;
 	const size_t last = customShaders.size() - 1;
-	CustomShader retired = std::move(customShaders[slot]);
 	if (slot != last)
 	{
 		customShaders[slot] = std::move(customShaders[last]);
@@ -1924,37 +1916,6 @@ void LoadShaders()
 	};
 #endif // RTREFLECTION_WITH_RAYTRACING_PIPELINE
 
-	// Reset the registry before built-in custom shaders are registered during renderer initialization/reload:
-	customShaders.clear();
-	customShaderSlots.clear();
-
-	// Hologram sample shader will be registered as custom shader:
-	//	It's best to register all custom shaders from the same thread, so under here
-	//	or after engine has been completely initialized
-	//	This is because RegisterCustomShader() will give out IDs in increasing order
-	//	and you can keep the order stable by ensuring they are registered in order.
-	{
-		SHADERTYPE realVS = GetVSTYPE(RENDERPASS_MAIN, false, false, true);
-
-		PipelineStateDesc desc;
-		desc.vs = &shaders[realVS];
-		desc.ps = &shaders[PSTYPE_OBJECT_HOLOGRAM];
-
-		desc.bs = &blendStates[BSTYPE_ADDITIVE];
-		desc.rs = &rasterizers[RSTYPE_FRONT];
-		desc.dss = &depthStencils[DSSTYPE_HOLOGRAM];
-		desc.pt = PrimitiveTopology::TRIANGLELIST;
-
-		PipelineState pso;
-		device->CreatePipelineState(&desc, &pso);
-
-		CustomShader customShader;
-		customShader.name = "Hologram";
-		customShader.filterMask = FILTER_TRANSPARENT;
-		customShader.pso[RENDERPASS_MAIN] = pso;
-		RegisterCustomShader(customShader);
-	}
-
 	wi::jobsystem::Wait(ctx);
 
 
@@ -2925,6 +2886,31 @@ void ReloadShaders()
 	wi::eventhandler::FireEvent(wi::eventhandler::EVENT_RELOAD_SHADERS, 0);
 }
 
+// Hologram sample custom shader, built and reloaded the same way an application would do it
+static CustomShader CreateHologramShader()
+{
+	PipelineStateDesc desc;
+	desc.vs = GetShader(GetVSTYPE(RENDERPASS_MAIN, false, false, true));
+	desc.ps = GetShader(PSTYPE_OBJECT_HOLOGRAM);
+	desc.bs = GetBlendState(BSTYPE_ADDITIVE);
+	desc.rs = GetRasterizerState(RSTYPE_FRONT);
+	desc.dss = GetDepthStencilState(DSSTYPE_HOLOGRAM);
+	desc.pt = PrimitiveTopology::TRIANGLELIST;
+
+	CustomShader customShader;
+	customShader.name = "Hologram";
+	customShader.filterMask = FILTER_TRANSPARENT;
+	device->CreatePipelineState(&desc, &customShader.pso[RENDERPASS_MAIN]);
+	return customShader;
+}
+static void RegisterHologramShader()
+{
+	// function-local statics: RegisterCustomShader and Subscribe only run once, at the first call
+	static const int id = RegisterCustomShader(CreateHologramShader());
+	// Subscribed after the renderer's own LoadShaders() handler, so the engine shaders are already reloaded when this runs
+	static wi::eventhandler::Handle handle = wi::eventhandler::Subscribe(wi::eventhandler::EVENT_RELOAD_SHADERS, [](uint64_t userdata) { UpdateCustomShader(id, CreateHologramShader()); });
+}
+
 void Initialize()
 {
 	wi::Timer timer;
@@ -2934,6 +2920,7 @@ void Initialize()
 
 	static wi::eventhandler::Handle handle2 = wi::eventhandler::Subscribe(wi::eventhandler::EVENT_RELOAD_SHADERS, [](uint64_t userdata) { LoadShaders(); });
 	LoadShaders();
+	RegisterHologramShader();
 
 	wilog("wi::renderer Initialized (%d ms)", (int)std::round(timer.elapsed()));
 	initialized.store(true);
@@ -6165,7 +6152,7 @@ void DrawSoftParticles(
 	size_t emitterCount = vis.visibleEmitters.size();
 	if (emitterCount == 0 && vis.scene->weather.rain_amount == 0)
 		return;
-	
+
 	auto range = distortion ?
 		wi::profiler::BeginRangeGPU("EmittedParticles - Render (Distortion)", cmd) :
 		wi::profiler::BeginRangeGPU("EmittedParticles - Render", cmd);
