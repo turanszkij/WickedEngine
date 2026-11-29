@@ -9735,7 +9735,21 @@ void RefreshEnvProbes(const Visibility& vis, CommandList cmd)
 		else
 		{
 			// In this case, block compression is not used, simply copy render result into final probe tex:
+			{
+				GPUBarrier barriers[] = {
+					GPUBarrier::Image(&envrenderingColorBuffer_Filtered, envrenderingColorBuffer_Filtered.desc.layout, ResourceState::COPY_SRC),
+					GPUBarrier::Image(&probe.texture, probe.texture.desc.layout, ResourceState::COPY_DST),
+				};
+				device->Barrier(barriers, arraysize(barriers), cmd);
+			}
 			device->CopyResource(&probe.texture, &envrenderingColorBuffer_Filtered, cmd);
+			{
+				GPUBarrier barriers[] = {
+					GPUBarrier::Image(&envrenderingColorBuffer_Filtered, ResourceState::COPY_SRC, envrenderingColorBuffer_Filtered.desc.layout),
+					GPUBarrier::Image(&probe.texture, ResourceState::COPY_DST, probe.texture.desc.layout),
+				};
+				device->Barrier(barriers, arraysize(barriers), cmd);
+			}
 		}
 	};
 
