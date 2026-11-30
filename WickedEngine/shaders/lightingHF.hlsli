@@ -511,7 +511,7 @@ inline void light_rect(in ShaderEntity light, in Surface surface, inout Lighting
 
 inline half3 GetAmbient(in float3 N)
 {
-	half3 ambient;
+	half3 ambient = 0;
 
 	[branch]
 	if (GetScene().globalprobe >= 0)
