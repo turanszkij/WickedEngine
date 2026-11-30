@@ -280,10 +280,11 @@ struct Surface
 
 #ifdef CLEARCOAT
 		float clearcoatNdotV = saturate(dot(clearcoat.N, V) + 1e-5);
+		const half3 clearcoat_f0 = 0.04; // the coat is its own dielectric layer (IOR 1.5, as in Filament), independent of the base
 #ifdef CARTOON
-		clearcoat.F = F_Schlick(f0, clearcoatNdotV);
+		clearcoat.F = F_Schlick(clearcoat_f0, clearcoatNdotV);
 #else
-		clearcoat.F = EnvBRDFApprox(f0, clearcoat.roughness, clearcoatNdotV);
+		clearcoat.F = EnvBRDFApprox(clearcoat_f0, clearcoat.roughness, clearcoatNdotV);
 #endif // CARTOON
 		clearcoat.F *= clearcoat.factor;
 		clearcoat.R = -reflect(V, clearcoat.N);
