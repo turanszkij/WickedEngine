@@ -236,7 +236,7 @@ struct Surface
 			roughness = surfaceMap.g;
 			const half metalness = surfaceMap.b;
 			const half reflectance = surfaceMap.a;
-			albedo = baseColor.rgb * (1 - max(reflectance, metalness));
+			albedo = baseColor.rgb * (1 - metalness); // dielectric Fresnel loss is applied as (1 - F) in the diffuse terms, not here
 			f0 *= lerp(reflectance.xxx, baseColor.rgb, metalness);
 		}
 
