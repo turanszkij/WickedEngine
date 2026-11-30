@@ -60,7 +60,7 @@ private:
 	static constexpr uint32_t AVX_POS = 0x10000000;
 	static constexpr uint32_t AVX2_POS = 0x00000020;
 	static constexpr uint32_t FMA3_POS = 1u << 12;
-	static constexpr uint32_t AVX512F_POS = 1u << 15; // Bit 16
+	static constexpr uint32_t AVX512F_POS = 1u << 16; // CPUID(7,0).EBX bit 16
 	static constexpr uint32_t F16C_POS = 1u << 29;
 	static constexpr uint32_t LVL_NUM = 0x000000FF;
 	static constexpr uint32_t LVL_TYPE = 0x0000FF00;
@@ -101,7 +101,7 @@ CPUInfo::CPUInfo()
 	mIsSSE2 = cpuID1.EDX() & SSE2_POS;
 	mIsSSE3 = cpuID1.ECX() & SSE3_POS;
 	mIsSSE41 = cpuID1.ECX() & SSE41_POS;
-	mIsSSE42 = cpuID1.ECX() & SSE41_POS;
+	mIsSSE42 = cpuID1.ECX() & SSE42_POS;
 	mIsAVX = cpuID1.ECX() & AVX_POS;
 	mIsF16C = cpuID1.ECX() & F16C_POS;
 	mIsFMA3 = cpuID1.ECX() & FMA3_POS;
