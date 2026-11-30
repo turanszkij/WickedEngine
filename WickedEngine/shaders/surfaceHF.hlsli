@@ -105,7 +105,8 @@ struct Surface
 	// These will be computed when calling Update():
 	half NdotV;				// cos(angle between normal and view vector)
 	half3 R;				// reflection vector
-	half3 F;				// fresnel term computed from NdotV
+	half3 F;				// fresnel term computed from NdotV, includes multi-scatter compensation
+	half multiscatter;		// 1/E - 1, specular energy lost to single scattering (E = directional albedo for f0 = 1)
 
 #ifdef SURFACE_LOAD_MIPCONE
 	RayCone raycone;
@@ -266,8 +267,12 @@ struct Surface
 		
 #ifdef CARTOON
 		F = F_Schlick(f0, NdotV);
+		multiscatter = 0;
 #else
 		F = EnvBRDFApprox(f0, roughness, NdotV);
+		// Multi-scatter energy compensation: Fdez-Aguero 2019, Turquin 2019
+		multiscatter = 1.0 / EnvBRDFApprox(1, roughness, NdotV).x - 1;
+		F *= 1 + f0 * multiscatter;
 #endif // CARTOON
 
 		R = -reflect(V, N);
