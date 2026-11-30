@@ -8412,12 +8412,24 @@ using namespace vulkan_internal;
 				}
 				copy.dstSubresource.baseArrayLayer = 0;
 				copy.dstSubresource.layerCount = dst_desc.array_size;
-				copy.dstSubresource.mipLevel = 0;
+
+				// Copy all mips like DX12 CopyResource does (min() guards mismatched descs):
+				VkImageCopy copies[16];
+				const uint32_t mip_count = std::min(std::min(src_desc.mip_levels, dst_desc.mip_levels), (uint32_t)arraysize(copies));
+				for (uint32_t mip = 0; mip < mip_count; ++mip)
+				{
+					copies[mip] = copy;
+					copies[mip].srcSubresource.mipLevel = mip;
+					copies[mip].dstSubresource.mipLevel = mip;
+					copies[mip].extent.width = std::max(1u, copy.extent.width >> mip);
+					copies[mip].extent.height = std::max(1u, copy.extent.height >> mip);
+					copies[mip].extent.depth = std::max(1u, copy.extent.depth >> mip);
+				}
 
 				vkCmdCopyImage(commandlist.GetCommandBuffer(),
 					internal_state_src->resource, _ConvertImageLayout(ResourceState::COPY_SRC),
 					internal_state_dst->resource, _ConvertImageLayout(ResourceState::COPY_DST),
-					1, &copy
+					mip_count, copies
 				);
 			}
 			else
