@@ -48,12 +48,7 @@ option(WICKED_IMGUI_EXAMPLE "Build WickedEngine imgui example" ON)
 option(WICKED_ENABLE_IPO "Enable IPO/LTO in non-debug builds" NO)
 option(WICKED_EMBED_SHADERS "Embed shaders into the library" NO)
 option(WICKED_ENABLE_RTTI "Enable RTTI" NO)
-if(UNIX)
-    option(WICKED_ENABLE_ASAN "Enable AddressSanitizer in debug builds" OFF)
-    option(WICKED_ENABLE_UBSAN "Enable UndefinedBehaviourSanitizer in debug builds" OFF)
-    option(WICKED_ENABLE_TSAN "Enable ThreadSanitizer in debug builds" OFF)
-    option(WICKED_ENABLE_SAN_ALWAYS "Enable the selected sanitizers in all builds, not just debug" OFF)
-endif()
+set(WICKED_SANITIZERS "" CACHE STRING "Sanitizers to enable, passed to -fsanitize= (e.g. \"address;undefined\"). MSVC only supports \"address\"")
 if(UNIX)
     option(WICKED_LINUX_TEMPLATE "Build WickedEngine Linux template" ON)
 elseif(WIN32)
@@ -103,28 +98,26 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ${WICKED_PIC})
 # Use solution folders to organize projects
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
-if(WICKED_ENABLE_ASAN AND WICKED_ENABLE_TSAN)
-    message(FATAL_ERROR "WICKED_ENABLE_ASAN and WICKED_ENABLE_TSAN are mutually exclusive!")
+if(WICKED_SANITIZERS AND CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    if(NOT WICKED_SANITIZERS STREQUAL "address")
+        message(FATAL_ERROR "MSVC only supports WICKED_SANITIZERS=address")
+    endif()
+    # cl links the ASan runtime itself, so no link option is needed
+    add_compile_options(/fsanitize=address)
+    # /RTC1 (in CMake's default Debug flags) is incompatible with ASan
+    string(REPLACE "/RTC1" "" CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG}")
+    string(REPLACE "/RTC1" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+elseif(WICKED_SANITIZERS)
+    list(JOIN WICKED_SANITIZERS "," san_list)
+    add_compile_options(-fsanitize=${san_list})
+    add_link_options(-fsanitize=${san_list})
 endif()
 
-if(WICKED_ENABLE_ASAN)
-    set(SANITIZE_OPTIONS "-fsanitize=address")
-endif()
-
-if(WICKED_ENABLE_TSAN)
-    set(SANITIZE_OPTIONS "${SANITIZE_OPTIONS} -fsanitize=thread")
-endif()
-
-if(WICKED_ENABLE_UBSAN)
-    set(SANITIZE_OPTIONS "${SANITIZE_OPTIONS} -fsanitize=undefined")
-endif()
-
-if(WICKED_ENABLE_SAN_ALWAYS)
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${SANITIZE_OPTIONS}")
-    add_link_options(${SANITIZE_LINK_OPTIONS})
+# UBSan's vptr check needs RTTI
+if("undefined" IN_LIST WICKED_SANITIZERS)
+    set(ubsan_active 1)
 else()
-    set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} ${SANITIZE_OPTIONS}")
-    add_link_options($<$<CONFIG:Debug>:${SANITIZE_LINK_OPTIONS}>)
+    set(ubsan_active 0)
 endif()
 
 if (WIN32)
@@ -153,9 +146,6 @@ if (MSVC)
         $<$<CONFIG:Release>:/GS-> # security check disabled in Release
     )
 else()
-    set(ubsan_active
-         "$<AND:$<BOOL:${WICKED_ENABLE_UBSAN}>,$<OR:$<CONFIG:Debug>,$<BOOL:${WICKED_ENABLE_SAN_ALWAYS}>>>"
-    )
     # Common compiler options and warning level for CLANG and GCC:
     add_compile_options(
         -Wall # warning level: all
