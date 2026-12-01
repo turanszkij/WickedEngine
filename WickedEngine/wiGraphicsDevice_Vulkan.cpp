@@ -6851,7 +6851,6 @@ using namespace vulkan_internal;
 				cbSubmitInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
 				cbSubmitInfo.commandBuffer = commandlist.GetCommandBuffer();
 
-				queue.swapchain_updates = commandlist.prev_swapchains;
 				for (auto& swapchain : commandlist.prev_swapchains)
 				{
 					auto internal_state = to_internal(&swapchain);
@@ -6868,6 +6867,7 @@ using namespace vulkan_internal;
 					signalSemaphore.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
 					signalSemaphore.value = 0; // not a timeline semaphore
 
+					queue.swapchain_updates.push_back(swapchain);
 					queue.swapchains.push_back(internal_state->swapChain);
 					queue.swapchainImageIndices.push_back(internal_state->swapChainImageIndex);
 					queue.swapchainWaitSemaphores.push_back(signalSemaphore.semaphore);
