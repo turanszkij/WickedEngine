@@ -9,7 +9,7 @@ struct VSOut
 	uint slice						: SLICE;
 	nointerpolation float dither	: DITHER;
 	uint instanceColor				: COLOR;
-	uint primitiveID				: PRIMITIVEID;
+	uint2 primitiveID				: PRIMITIVEID;
 	
 	inline float3 GetPos3D()
 	{

@@ -519,7 +519,6 @@
 		1ED577772F0115B40032621C /* mesh_blend_expandCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = mesh_blend_expandCS.hlsl; sourceTree = "<group>"; };
 		1ED577782F0115B40032621C /* mesh_blend_prepareCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = mesh_blend_prepareCS.hlsl; sourceTree = "<group>"; };
 		1ED577792F0115B40032621C /* mesh_blendPS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = mesh_blendPS.hlsl; sourceTree = "<group>"; };
-		1ED5777A2F0115B40032621C /* meshlet_prepareCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = meshlet_prepareCS.hlsl; sourceTree = "<group>"; };
 		1ED5777B2F0115B40032621C /* motionblur_neighborhoodMaxVelocityCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = motionblur_neighborhoodMaxVelocityCS.hlsl; sourceTree = "<group>"; };
 		1ED5777C2F0115B40032621C /* motionblur_tileMaxVelocity_horizontalCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = motionblur_tileMaxVelocity_horizontalCS.hlsl; sourceTree = "<group>"; };
 		1ED5777D2F0115B40032621C /* motionblur_tileMaxVelocity_verticalCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = motionblur_tileMaxVelocity_verticalCS.hlsl; sourceTree = "<group>"; };
@@ -1441,7 +1440,6 @@
 				1ED577772F0115B40032621C /* mesh_blend_expandCS.hlsl */,
 				1ED577782F0115B40032621C /* mesh_blend_prepareCS.hlsl */,
 				1ED577792F0115B40032621C /* mesh_blendPS.hlsl */,
-				1ED5777A2F0115B40032621C /* meshlet_prepareCS.hlsl */,
 				1ED5777B2F0115B40032621C /* motionblur_neighborhoodMaxVelocityCS.hlsl */,
 				1ED5777C2F0115B40032621C /* motionblur_tileMaxVelocity_horizontalCS.hlsl */,
 				1ED5777D2F0115B40032621C /* motionblur_tileMaxVelocity_verticalCS.hlsl */,

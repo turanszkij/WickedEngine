@@ -18,7 +18,7 @@ RWTexture2D<float4> output_albedo : register(u1);
 RWTexture2D<float4> output_normal : register(u2);
 RWTexture2D<float> output_depth : register(u3);
 RWTexture2D<uint> output_stencil : register(u4);
-RWTexture2D<uint> output_primitiveID : register(u5);
+RWTexture2D<uint2> output_primitiveID : register(u5);
 
 [numthreads(8, 4, 1)]
 void main(uint3 DTid : SV_DispatchThreadID, uint groupIndex : SV_GroupIndex)
@@ -37,7 +37,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint groupIndex : SV_GroupIndex)
 	float3 primary_normal = 0;
 
 	// for primID post effect:
-	uint primary_primitiveID = 0;
+	uint2 primary_primitiveID = 0;
 
 	// Create starting ray:
 	RayDesc ray = CreateCameraRay(pixel, xTracePixelOffset);
@@ -177,7 +177,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint groupIndex : SV_GroupIndex)
 		if (!surface.load(prim, q.CommittedTriangleBarycentrics()))
 			return;
 			
-		if (primary_primitiveID == 0)
+		if (!any(primary_primitiveID))
 			primary_primitiveID = prim.pack();
 
 #else
@@ -190,7 +190,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint groupIndex : SV_GroupIndex)
 		if (!surface.load(hit.primitiveID, hit.bary))
 			return;
 
-		if (primary_primitiveID == 0)
+		if (!any(primary_primitiveID))
 			primary_primitiveID = hit.primitiveID.pack();
 
 #endif // RTAPI

@@ -1221,7 +1221,6 @@ void LoadShaders()
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_TERRAIN_VIRTUALTEXTURE_UPDATE_NORMALMAP], "terrainVirtualTextureUpdateCS_normalmap.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_TERRAIN_VIRTUALTEXTURE_UPDATE_SURFACEMAP], "terrainVirtualTextureUpdateCS_surfacemap.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_TERRAIN_VIRTUALTEXTURE_UPDATE_EMISSIVEMAP], "terrainVirtualTextureUpdateCS_emissivemap.cso"); });
-	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_MESHLET_PREPARE], "meshlet_prepareCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_IMPOSTOR_PREPARE], "impostor_prepareCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_VIRTUALTEXTURE_TILEREQUESTS], "virtualTextureTileRequestsCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_VIRTUALTEXTURE_TILEALLOCATE], "virtualTextureTileAllocateCS.cso"); });
@@ -3656,8 +3655,6 @@ void UpdateVisibility(Visibility& vis)
 	// Initialize visible indices:
 	vis.Clear();
 
-	vis.meshlet_counter.fetch_add(vis.scene->impostorMeshletCount, std::memory_order_relaxed);
-
 	if (!GetFreezeCullingCameraEnabled())
 	{
 		vis.frustum = vis.camera->frustum;
@@ -3789,10 +3786,6 @@ void UpdateVisibility(Visibility& vis)
 					}
 
 					const uint32_t filterMask = object.GetFilterMask();
-					if (filterMask & FILTER_OPAQUE)
-					{
-						vis.meshlet_counter.fetch_add(object.meshletCount, std::memory_order_relaxed);
-					}
 					if (filterMask & FILTER_TRANSPARENT)
 					{
 						vis.transparents_visible.store(true);
@@ -3963,7 +3956,6 @@ void UpdateVisibility(Visibility& vis)
 				if (!occluded)
 				{
 					vis.visibleHairs.push_back((uint32_t)i);
-					vis.meshlet_counter.fetch_add(hair.meshletCount, std::memory_order_relaxed);
 				}
 			}
 		});
@@ -4483,22 +4475,6 @@ void UpdatePerFrameData(
 	frameCB.texture_wind_index = device->GetDescriptorIndex(&textures[TEXTYPE_3D_WIND], SubresourceType::SRV);
 	frameCB.cluster_lod_threshold = CLUSTER_LOD_ERROR_THRESHOLD;
 
-	const uint32_t meshletCount = vis.meshlet_counter.load(std::memory_order_acquire);
-	if (buffers[BUFFERTYPE_MESHLET].desc.size < meshletCount * sizeof(ShaderMeshlet))
-	{
-		GPUBufferDesc desc;
-		desc.stride = sizeof(ShaderMeshlet);
-		desc.size = desc.stride * meshletCount * 2; // *2 to grow fast
-		desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
-		desc.misc_flags = ResourceMiscFlag::BUFFER_STRUCTURED;
-		bool success = device->CreateBuffer(&desc, nullptr, &buffers[BUFFERTYPE_MESHLET]);
-		assert(success);
-		device->SetName(&buffers[BUFFERTYPE_MESHLET], "meshletBuffer");
-		wilog("meshlet buffer resized: %s", wi::helper::GetMemorySizeText(desc.size).c_str());
-	}
-	frameCB.meshletbuffer = device->GetDescriptorIndex(&buffers[BUFFERTYPE_MESHLET], SubresourceType::SRV);
-
-	wi::profiler::AddStat("visible meshlets", meshletCount);
 	wi::profiler::AddStat("visible objects", vis.visibleObjects.size());
 	wi::profiler::AddStat("visible lights", vis.visibleLights.size());
 	wi::profiler::AddStat("visible decals", vis.visibleDecals.size());
@@ -5260,22 +5236,6 @@ void UpdateRenderData(
 	auto prof_updatebuffer_cpu = wi::profiler::BeginRangeCPU("Update Buffers (CPU)");
 	auto prof_updatebuffer_gpu = wi::profiler::BeginRangeGPU("Update Buffers (GPU)", cmd);
 
-	static GPUBuffer counterBuffer;
-	if (!counterBuffer.IsValid())
-	{
-		GPUBufferDesc desc;
-		desc.size = sizeof(uint32_t);
-		desc.stride = sizeof(uint32_t);
-		desc.bind_flags = BindFlag::UNORDERED_ACCESS;
-		desc.misc_flags = ResourceMiscFlag::BUFFER_STRUCTURED;
-		device->CreateBuffer(&desc, nullptr, &counterBuffer);
-	}
-	device->ClearUAV(&counterBuffer, 0, cmd);
-	PushBarrier(GPUBarrier::Memory(&counterBuffer));
-
-	const GPUBuffer* instanceBuffer = vis.scene->instanceBuffer[vis.scene->cpu_gpu_mapped_resource_index].IsValid() ? &vis.scene->instanceBuffer[vis.scene->cpu_gpu_mapped_resource_index] : &vis.scene->instanceUploadBuffer[vis.scene->cpu_gpu_mapped_resource_index];
-	PushBarrier(GPUBarrier::Buffer(instanceBuffer, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS));
-
 	PushBarrier(GPUBarrier::Image(&textures[TEXTYPE_3D_WIND], textures[TEXTYPE_3D_WIND].desc.layout, ResourceState::UNORDERED_ACCESS));
 	PushBarrier(GPUBarrier::Buffer(&buffers[BUFFERTYPE_INDIRECT_DEBUG_0], ResourceState::VERTEX_BUFFER | ResourceState::INDIRECT_ARGUMENT, ResourceState::COPY_SRC));
 	FlushBarriers(cmd);
@@ -5286,11 +5246,6 @@ void UpdateRenderData(
 	device->CopyBuffer(&indirectDebugStatsReadback[device->GetBufferIndex()], 0, &buffers[BUFFERTYPE_INDIRECT_DEBUG_0], 0, sizeof(IndirectDrawArgsInstanced), cmd);
 	indirectDebugStatsReadback_available[device->GetBufferIndex()] = true;
 	PushBarrier(GPUBarrier::Buffer(&buffers[BUFFERTYPE_INDIRECT_DEBUG_0], ResourceState::COPY_SRC, ResourceState::COPY_DST));
-
-	if (vis.scene->instanceArraySize > 0 && buffers[BUFFERTYPE_MESHLET].IsValid())
-	{
-		PushBarrier(GPUBarrier::Buffer(&buffers[BUFFERTYPE_MESHLET], ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS));
-	}
 
 	PushBarrier(GPUBarrier::Buffer(&buffers[BUFFERTYPE_FRAMECB], ResourceState::CONSTANT_BUFFER, ResourceState::COPY_DST));
 	FlushBarriers(cmd);
@@ -5522,39 +5477,6 @@ void UpdateRenderData(
 		PushBarrier(GPUBarrier::Buffer(&vis.scene->impostorBuffer, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE | ResourceState::INDIRECT_ARGUMENT));
 		FlushBarriers(cmd);
 	}
-
-	// Meshlets:
-	if(vis.scene->instanceArraySize > 0 && buffers[BUFFERTYPE_MESHLET].IsValid())
-	{
-		device->EventBegin("Meshlet prepare", cmd);
-		auto range = wi::profiler::BeginRangeGPU("Meshlet prepare", cmd);
-		device->BindComputeShader(&shaders[CSTYPE_MESHLET_PREPARE], cmd);
-
-		const GPUResource* uavs[] = {
-			instanceBuffer,
-			&buffers[BUFFERTYPE_MESHLET],
-			&counterBuffer
-		};
-		device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
-
-		uint32_t instanceCountRemaining = (uint32_t)vis.scene->instanceArraySize;
-		uint32_t startInstance = 0;
-		while (instanceCountRemaining > 0)
-		{
-			const uint32_t instanceCountProcessed = std::min(instanceCountRemaining, uint32_t(65535));
-			device->PushConstants(&startInstance, sizeof(startInstance), cmd);
-			device->Dispatch(instanceCountProcessed, 1, 1, cmd);
-			startInstance += instanceCountProcessed;
-			instanceCountRemaining -= instanceCountProcessed;
-		}
-
-		PushBarrier(GPUBarrier::Buffer(&buffers[BUFFERTYPE_MESHLET], ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE));
-
-		wi::profiler::EndRange(range);
-		device->EventEnd(cmd);
-	}
-
-	PushBarrier(GPUBarrier::Buffer(instanceBuffer, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE));
 
 	FlushBarriers(cmd);
 

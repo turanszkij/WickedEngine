@@ -8,20 +8,20 @@
 //	As a little extra, it will write out a single sampled primitiveID if the source was multisampled to avoid doing it in a separate pass
 
 #ifdef PRIMITIVEID_MSAA
-Texture2DMS<uint> input_primitiveID : register(t0);
+Texture2DMS<uint2> input_primitiveID : register(t0);
 #else
-Texture2D<uint> input_primitiveID : register(t0);
+Texture2D<uint2> input_primitiveID : register(t0);
 #endif // PRIMITIVEID_MSAA
 
 RWStructuredBuffer<IndirectDispatchArgs> output_primitive_bins : register(u0);
 RWStructuredBuffer<PrimitiveVisibilityTile> output_primitive_binned_tiles : register(u1);
 
 #ifdef PRIMITIVEID_MSAA
-RWTexture2D<uint> output_primitiveID : register(u2);
+RWTexture2D<uint2> output_primitiveID : register(u2);
 #endif // PRIMITIVEID_MSAA
 
 groupshared uint is_group_uniform;
-groupshared uint group_primitiveID;
+groupshared uint2 group_primitiveID;
 
 [numthreads(VISIBILITY_BLOCKSIZE, VISIBILITY_BLOCKSIZE, 1)]
 void main(uint2 Gid : SV_GroupID, uint2 DTid : SV_DispatchThreadID, uint groupIndex : SV_GroupIndex)
@@ -30,10 +30,10 @@ void main(uint2 Gid : SV_GroupID, uint2 DTid : SV_DispatchThreadID, uint groupIn
 	const bool pixel_valid = (pixel.x < GetCamera().internal_resolution.x) && (pixel.y < GetCamera().internal_resolution.y);
 	
 #ifdef PRIMITIVEID_MSAA
-	uint primitiveID = pixel_valid ? input_primitiveID.Load(pixel, 0) : 0;
+	uint2 primitiveID = pixel_valid ? input_primitiveID.Load(pixel, 0) : 0;
 	if (pixel_valid) output_primitiveID[pixel] = primitiveID;
 #else
-	uint primitiveID = pixel_valid ? input_primitiveID[pixel] : 0;
+	uint2 primitiveID = pixel_valid ? input_primitiveID[pixel] : 0;
 #endif // PRIMITIVEID_MSAA
 
 	if (groupIndex == 0)
@@ -43,7 +43,7 @@ void main(uint2 Gid : SV_GroupID, uint2 DTid : SV_DispatchThreadID, uint groupIn
 	}
 	GroupMemoryBarrierWithGroupSync();
 
-	const bool group_primitiveID_match = !pixel_valid || (primitiveID == group_primitiveID);
+	const bool group_primitiveID_match = !pixel_valid || all(primitiveID == group_primitiveID);
 	const bool is_wave_uniform = WaveActiveAllTrue(group_primitiveID_match);
 
 	if (WaveIsFirstLane())

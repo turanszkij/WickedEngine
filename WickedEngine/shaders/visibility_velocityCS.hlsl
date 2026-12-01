@@ -42,14 +42,14 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 	RayDesc ray = CreateCameraRay(pixel);
 
 #ifdef PRIMITIVEID_UNIFORM
-	const uint primitiveID = primitive_tile.primitiveID;
+	const uint2 primitiveID = primitive_tile.primitiveID;
 #else
-	const uint primitiveID = texture_primitiveID[pixel];
+	const uint2 primitiveID = texture_primitiveID[pixel].xy;
 #endif // PRIMITIVEID_UNIFORM
 
 	float3 pre;
 	[branch]
-	if (primitiveID != 0)
+	if (any(primitiveID))
 	{
 		PrimitiveID prim;
 		prim.init();

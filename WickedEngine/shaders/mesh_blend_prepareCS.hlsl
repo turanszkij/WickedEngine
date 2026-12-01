@@ -47,8 +47,8 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 		
 		const int2 pixel = clamp(tile_upperleft + int2(x, y), 0, postprocess.resolution - 1);
 	
-		uint primitiveID = texture_primitiveID[pixel];
-		if (primitiveID == 0)
+		uint2 primitiveID = texture_primitiveID[pixel].xy;
+		if (!any(primitiveID))
 			continue;
 		
 		PrimitiveID prim;

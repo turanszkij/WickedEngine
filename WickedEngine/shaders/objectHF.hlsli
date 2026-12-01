@@ -137,7 +137,7 @@ struct VertexInput
 	uint instanceID : SV_InstanceID;
 	
 #ifdef OBJECTSHADER_USE_PROVOKING_INDEX_BUFFER
-	uint GetPrimitiveID()
+	uint2 GetPrimitiveID()
 	{
 		// For prepass the meshopt_generateProvokingIndexBuffer is used to emulate SV_PrimitiveID via provoking vertex
 		PrimitiveID prim;
@@ -145,7 +145,7 @@ struct VertexInput
 		prim.primitiveIndex = vertexID - GetMesh().indexOffset / 3;
 		prim.instanceIndex = GetInstancePointer().GetInstanceIndex();
 		prim.subsetIndex = push.geometryIndex - GetInstance().geometryOffset;
-		return prim.pack(GetInstance(), GetMesh());
+		return prim.pack(GetMesh());
 	}
 #endif // OBJECTSHADER_USE_PROVOKING_INDEX_BUFFER
 
@@ -332,7 +332,7 @@ struct PixelInput
 #endif // OBJECTSHADER_USE_INSTANCEINDEX || OBJECTSHADER_USE_DITHERING || OBJECTSHADER_USE_CAMERAINDEX
 
 #if defined(PREPASS)
-	uint primitiveID : PRIMITIVEID;
+	uint2 primitiveID : PRIMITIVEID;
 #endif // defined(PREPASS)
 #endif // OBJECTSHADER_COMPILE_MS
 
@@ -543,7 +543,7 @@ PixelInput main(VertexInput input)
 #ifdef DEPTHONLY
 void main(PixelInput input APPEND_COVERAGE_OUTPUT)
 #else
-uint main(PixelInput input APPEND_COVERAGE_OUTPUT) : SV_Target
+uint2 main(PixelInput input APPEND_COVERAGE_OUTPUT) : SV_Target
 #endif // DEPTHONLY
 #else
 float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVERAGE_OUTPUT) : SV_Target

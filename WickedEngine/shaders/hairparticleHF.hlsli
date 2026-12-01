@@ -14,7 +14,7 @@ struct VertexToPixel
 	half4 nor_wet : NORMAL_WET;
 	float clip : SV_ClipDistance0;
 	nointerpolation float fade : DITHERFADE;
-	nointerpolation uint primitiveID : PRIMITIVEID;
+	nointerpolation uint2 primitiveID : PRIMITIVEID;
 	
 	inline float3 GetPos3D()
 	{

@@ -28,7 +28,7 @@ namespace wi::renderer
 {
 	constexpr wi::graphics::Format format_depthbuffer_main = wi::graphics::Format::D32_FLOAT_S8X24_UINT;
 	constexpr wi::graphics::Format format_rendertarget_main = wi::graphics::Format::R11G11B10_FLOAT;
-	constexpr wi::graphics::Format format_idbuffer = wi::graphics::Format::R32_UINT;
+	constexpr wi::graphics::Format format_idbuffer = wi::graphics::Format::R32G32_UINT;
 	constexpr wi::graphics::Format format_rendertarget_shadowmap = wi::graphics::Format::R16G16B16A16_FLOAT;
 	constexpr wi::graphics::Format format_depthbuffer_shadowmap = wi::graphics::Format::D16_UNORM;
 	//constexpr wi::graphics::Format format_depthbuffer_shadowmap = wi::graphics::Format::D32_FLOAT;
@@ -160,7 +160,6 @@ namespace wi::renderer
 
 		std::atomic<uint32_t> object_counter;
 		std::atomic<uint32_t> light_counter;
-		std::atomic<uint32_t> meshlet_counter;
 
 		bool planar_reflection_visible = false;
 		int64_t closest_ref = INT64_MAX;
@@ -182,7 +181,6 @@ namespace wi::renderer
 
 			object_counter.store(0);
 			light_counter.store(0);
-			meshlet_counter.store(0);
 
 			closest_ref = INT64_MAX;
 			planar_reflection_visible = false;

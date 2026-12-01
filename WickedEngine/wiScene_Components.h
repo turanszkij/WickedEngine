@@ -1249,7 +1249,6 @@ namespace wi::scene
 		// these will only be valid for a single frame:
 		uint32_t mesh_index = ~0u;
 		uint32_t sort_bits = 0;
-		uint32_t meshletCount = 0;
 
 		constexpr void SetRenderable(bool value) { set_flag(_flags, RENDERABLE, value); }
 		constexpr void SetCastShadow(bool value) { set_flag(_flags, CAST_SHADOW, value); }

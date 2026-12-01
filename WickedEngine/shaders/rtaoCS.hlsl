@@ -17,7 +17,7 @@ groupshared float tile_Z[TILE_SIZE * TILE_SIZE];
 [numthreads(8, 4, 1)]
 void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid : SV_GroupThreadID, uint groupIndex : SV_GroupIndex)
 {
-	uint primitiveID = texture_primitiveID[DTid.xy * 2];
+	uint2 primitiveID = texture_primitiveID[DTid.xy * 2].xy;
 	if (!any(primitiveID))
 		return;
 

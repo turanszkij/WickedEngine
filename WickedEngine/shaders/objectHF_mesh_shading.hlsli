@@ -216,7 +216,7 @@ struct PrimitiveAttributes
 #endif // OBJECTSHADER_USE_INSTANCEINDEX || OBJECTSHADER_USE_DITHERING || OBJECTSHADER_USE_CAMERAINDEX
 
 #if defined(OBJECTSHADER_LAYOUT_PREPASS) || defined(OBJECTSHADER_LAYOUT_PREPASS_TEX)
-	uint primitiveID : PRIMITIVEID;
+	uint2 primitiveID : PRIMITIVEID;
 #endif // defined(OBJECTSHADER_LAYOUT_PREPASS) || defined(OBJECTSHADER_LAYOUT_PREPASS_TEX)
 
 #ifdef OBJECTSHADER_USE_RENDERTARGETARRAYINDEX
@@ -296,7 +296,7 @@ void main(
 		prim.primitiveIndex = (meshletID - geometry.meshletOffset) * MESHLET_TRIANGLE_COUNT + ti;
 		prim.instanceIndex = poi.GetInstanceIndex();
 		prim.subsetIndex = push.geometryIndex - inst.geometryOffset;
-		primitives[ti].primitiveID = prim.pack(inst, geometry);
+		primitives[ti].primitiveID = prim.pack(geometry);
 #endif // defined(OBJECTSHADER_LAYOUT_PREPASS) || defined(OBJECTSHADER_LAYOUT_PREPASS_TEX)
 		
 #ifdef OBJECTSHADER_USE_RENDERTARGETARRAYINDEX

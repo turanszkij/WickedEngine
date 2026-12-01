@@ -554,7 +554,7 @@ static const uint SHADERTYPE_BIN_COUNT = 12;
 struct PrimitiveVisibilityTile
 {
 	uint visibility_tile_id;
-	uint primitiveID; // only valid on uniform classified tiles
+	uint2 primitiveID; // only valid on uniform classified tiles
 };
 
 struct VisibilityTile
@@ -660,13 +660,6 @@ inline uint triangle_count_to_meshlet_count(uint triangleCount)
 {
 	return (triangleCount + MESHLET_TRIANGLE_COUNT - 1u) / MESHLET_TRIANGLE_COUNT;
 }
-struct alignas(16) ShaderMeshlet
-{
-	uint instanceIndex;
-	uint geometryIndex;
-	uint primitiveOffset; // either direct triangle offset within index buffer, or masked cluster index for clustered geo
-	uint materialIndex_shaderType; // 24bit materialIndex | 8bit shaderType
-};
 
 struct ShaderClusterTriangle
 {
@@ -769,7 +762,7 @@ struct alignas(32) ShaderMeshInstance
 	uint flags;	// high 8 bits: user stencilRef
 	uint layerMask;
 
-	uint meshletOffset;			// offset in the global meshlet buffer for first subset (for LOD0)
+	uint padding0;
 	uint geometryOffset;		// offset of all geometries for currently active LOD
 	uint geometryCount;			// number of all geometries in currently active LOD
 	uint baseGeometryOffset;	// offset of all geometries of the instance (if no LODs, then it is equal to geometryOffset)
@@ -793,8 +786,7 @@ struct alignas(32) ShaderMeshInstance
 	ShaderTransform transformPrev; // Note: this could contain quantization remapping from UNORM -> FLOAT depending on vertex position format
 	ShaderTransform transformRaw; // Note: this is the world matrix without any quantization remapping
 
-	float3 padding;
-	uint meshletCount;	// for whole instance including all subsets and LODs
+	float4 padding;
 
 	inline void init()
 	{
@@ -811,7 +803,7 @@ struct alignas(32) ShaderMeshInstance
 		geometryCount = 0;
 		baseGeometryOffset = 0;
 		baseGeometryCount = 0;
-		meshletOffset = ~0u;
+		padding0 = 0;
 		fadeDistance = 0;
 		center = float3(0, 0, 0);
 		radius = 0;
@@ -822,8 +814,7 @@ struct alignas(32) ShaderMeshInstance
 		transform.init();
 		transformPrev.init();
 		transformRaw.init();
-		padding = float3(0, 0, 0);
-		meshletCount = 0;
+		padding = float4(0, 0, 0, 0);
 	}
 
 	inline void SetUserStencilRef(uint stencilRef)
@@ -1356,7 +1347,7 @@ struct alignas(16) FrameCB
 	int			texture_skyluminancelut_index;
 	int			texture_cameravolumelut_index;
 	int			texture_wind_index;
-	int			meshletbuffer;
+	int			padding_meshlet;
 
 	float		cluster_lod_threshold; // pixels of allowed screen space error for cluster LOD selection
 	float		padding_clusterlod0;

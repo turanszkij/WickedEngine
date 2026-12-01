@@ -4627,8 +4627,6 @@ namespace wi::scene
 			inst.geometryCount = 1;
 			inst.baseGeometryOffset = inst.geometryOffset;
 			inst.baseGeometryCount = inst.geometryCount;
-			inst.meshletOffset = ~0u; // shader atomic
-			inst.meshletCount = geometry.meshletCount;
 			inst.center = float3(0, 0, 0);
 			inst.radius = FLT_MAX;
 			inst.fadeDistance = FLT_MAX;
@@ -4755,7 +4753,6 @@ namespace wi::scene
 				object.SetRequestPlanarReflection(mesh.planar_refleection_request);
 				object.mesh_blend_required = mesh.mesh_blend_request;
 
-				object.meshletCount = mesh.meshletCount;
 
 				uint32_t first_subset = 0;
 				uint32_t last_subset = 0;
@@ -4799,8 +4796,6 @@ namespace wi::scene
 				inst.baseGeometryCount = (uint)mesh.subsets.size();
 				inst.geometryOffset = inst.baseGeometryOffset + first_subset;
 				inst.geometryCount = last_subset - first_subset;
-				inst.meshletOffset = ~0u; // shader atomic
-				inst.meshletCount = object.meshletCount;
 				inst.fadeDistance = object.fadeDistance;
 				inst.center = object.center;
 				inst.radius = object.radius;
@@ -5283,8 +5278,6 @@ namespace wi::scene
 			inst.geometryCount = 1;
 			inst.baseGeometryOffset = inst.geometryOffset;
 			inst.baseGeometryCount = inst.geometryCount;
-			inst.meshletOffset = ~0u; // shader atomic
-			inst.meshletCount = hair.meshletCount;
 			inst.fadeDistance = FLT_MAX;
 			inst.vb_wetmap = hair.wetmap.descriptor_srv;
 

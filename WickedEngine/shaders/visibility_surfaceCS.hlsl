@@ -2,7 +2,6 @@
 #define SURFACE_LOAD_ENABLE_WIND
 #define SVT_FEEDBACK
 #define TEXTURE_SLOT_NONUNIFORM
-#define PRIMITIVEID_FROM_MESHLET_OPTIMIZED
 #include "globals.hlsli"
 #include "ShaderInterop_Renderer.h"
 #include "raytracingHF.hlsli"
@@ -39,10 +38,10 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 	float3 rayDirection_quad_y = QuadReadAcrossY(ray.Direction);
 
 #ifdef PRIMITIVEID_UNIFORM
-	const uint primitiveID = tile.shaderType_or_primitiveID;
+	const uint2 primitiveID = uint2(uint(tile.shaderType_or_primitiveID), uint(tile.shaderType_or_primitiveID >> 32u));
 #else
-	const uint primitiveID = texture_primitiveID[pixel];
-	[branch] if (primitiveID == 0) return;
+	const uint2 primitiveID = texture_primitiveID[pixel].xy;
+	[branch] if (!any(primitiveID)) return;
 #endif // PRIMITIVEID_UNIFORM
 
 	PrimitiveID prim;
@@ -50,7 +49,7 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 	prim.unpack(primitiveID);
 
 #ifndef PRIMITIVEID_UNIFORM
-	[branch] if (prim.shaderType != tile.shaderType_or_primitiveID) return;
+	[branch] if (prim.shaderType() != tile.shaderType_or_primitiveID) return;
 #endif // PRIMITIVEID_UNIFORM
 
 	Surface surface;

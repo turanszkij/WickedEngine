@@ -3,20 +3,24 @@
 
 PUSHCONSTANT(postprocess, PostProcess);
 
-Texture2D<uint> input : register(t0);
+Texture2D<uint2> input : register(t0);
 
 RWTexture2D<float4> output : register(u0);
 
 [numthreads(POSTPROCESS_BLOCKSIZE, POSTPROCESS_BLOCKSIZE, 1)]
 void main(uint2 DTid : SV_DispatchThreadID)
 {
-	const uint primitiveID = input[DTid];
+	const uint2 primitiveID = input[DTid];
 
-	if (primitiveID != 0)
+	if (any(primitiveID))
 	{
-		uint meshletIndex = primitiveID & (~0u >> 7u);
-		meshletIndex -= 1; // remove valid check
-		ShaderMeshlet meshlet = load_meshlet(meshletIndex);
-		output[DTid.xy] = float4(random_color(meshlet.instanceIndex + meshlet.primitiveOffset), 1);
+		PrimitiveID prim;
+		prim.init();
+		prim.unpack(primitiveID);
+		ShaderMeshInstance inst = load_instance(prim.instanceIndex);
+		ShaderGeometry geometry = load_geometry(inst.geometryOffset + prim.subsetIndex);
+		const bool clustered = geometry.vb_clu >= 0 && geometry.tessellation_factor == 0;
+		const uint meshlet = clustered ? (prim.primitiveIndex >> 7u) : (geometry.meshletOffset + prim.primitiveIndex / MESHLET_TRIANGLE_COUNT);
+		output[DTid.xy] = float4(random_color(prim.instanceIndex * 2654435761u + meshlet), 1);
 	}
 }

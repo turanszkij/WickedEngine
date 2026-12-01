@@ -6,7 +6,7 @@
 #pragma PSSL_target_output_format (target 0 FMT_32_R)
 #endif // __PSSL__
 
-uint main(VSOut input, out uint coverage : SV_Coverage) : SV_Target
+uint2 main(VSOut input, out uint coverage : SV_Coverage) : SV_Target
 {
 	float3 uv_col = float3(input.uv, input.slice);
 	float alpha = impostorTex.Sample(sampler_linear_clamp, uv_col).a;

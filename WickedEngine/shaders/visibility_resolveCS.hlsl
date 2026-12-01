@@ -1,4 +1,3 @@
-#define PRIMITIVEID_FROM_MESHLET_OPTIMIZED
 #define TEXTURE_SLOT_NONUNIFORM
 #include "globals.hlsli"
 #include "ShaderInterop_Renderer.h"
@@ -51,10 +50,10 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 	const uint2 pixel = tileID * VISIBILITY_BLOCKSIZE + GTid;
 
 #ifdef PRIMITIVEID_UNIFORM
-	const uint primitiveID = primitive_tile.primitiveID;
+	const uint2 primitiveID = primitive_tile.primitiveID;
 #else
 	const bool pixel_valid = (pixel.x < camera.internal_resolution.x) && (pixel.y < camera.internal_resolution.y);
-	const uint primitiveID = pixel_valid ? texture_primitiveID[pixel] : 0;
+	const uint2 primitiveID = pixel_valid ? texture_primitiveID[pixel].xy : 0;
 #endif // PRIMITIVEID_UNIFORM
 	
 	RayDesc ray = CreateCameraRay(pixel);
@@ -63,14 +62,14 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 	uint bin = SHADERTYPE_BIN_COUNT; // sky default
 
 	[branch]
-	if (primitiveID != 0)
+	if (any(primitiveID))
 	{
 		PrimitiveID prim;
 		prim.init();
 		prim.unpack(primitiveID);
 
 #ifdef MATERIAL_BINNING
-		bin = prim.shaderType;
+		bin = prim.shaderType();
 #endif // MATERIAL_BINNING
 
 		Surface surface;
@@ -111,7 +110,7 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 			VisibilityTile tile;
 			tile.visibility_tile_id = primitive_tile.visibility_tile_id;
 #ifdef PRIMITIVEID_UNIFORM
-			tile.shaderType_or_primitiveID = primitive_tile.primitiveID;
+			tile.shaderType_or_primitiveID = uint64_t(primitive_tile.primitiveID.x) | (uint64_t(primitive_tile.primitiveID.y) << 32u);
 #else
 			tile.shaderType_or_primitiveID = groupIndex;
 #endif // PRIMITIVEID_UNIFORM
@@ -121,7 +120,7 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 #endif // MATERIAL_BINNING
 
 #ifdef PRIMITIVEID_UNIFORM
-	if (primitiveID == 0)
+	if (!any(primitiveID))
 		return; // depths are pre-cleared for sky in whole, no need to continue here if the whole tile is uniform
 #endif // PRIMITIVEID_UNIFORM
 

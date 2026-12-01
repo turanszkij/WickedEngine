@@ -538,7 +538,6 @@ RWTexture2D<uint4> bindless_rwtextures_uint4[] : register(space115);
 #if defined(__PSSL__) || (defined(__hlsl_dx_compiler) && !defined(__spirv__) && __SHADER_TARGET_MAJOR >= 6 && __SHADER_TARGET_MINOR >= 6)
 static const BindlessResource<StructuredBuffer<ShaderMeshInstance> > bindless_structured_meshinstance;
 static const BindlessResource<StructuredBuffer<ShaderGeometry> > bindless_structured_geometry;
-static const BindlessResource<StructuredBuffer<ShaderMeshlet> > bindless_structured_meshlet;
 static const BindlessResource<StructuredBuffer<ShaderCluster> > bindless_structured_cluster;
 static const BindlessResource<StructuredBuffer<ShaderClusterBounds> > bindless_structured_cluster_bounds;
 static const BindlessResource<StructuredBuffer<ShaderMaterial> > bindless_structured_material;
@@ -552,7 +551,6 @@ static const BindlessResource<StructuredBuffer<SurfelGridCell> > bindless_struct
 #elif defined(__spirv__)
 [[vk::binding(0, DESCRIPTOR_SET_BINDLESS_STORAGE_BUFFER)]] StructuredBuffer<ShaderMeshInstance> bindless_structured_meshinstance[];
 [[vk::binding(0, DESCRIPTOR_SET_BINDLESS_STORAGE_BUFFER)]] StructuredBuffer<ShaderGeometry> bindless_structured_geometry[];
-[[vk::binding(0, DESCRIPTOR_SET_BINDLESS_STORAGE_BUFFER)]] StructuredBuffer<ShaderMeshlet> bindless_structured_meshlet[];
 [[vk::binding(0, DESCRIPTOR_SET_BINDLESS_STORAGE_BUFFER)]] StructuredBuffer<ShaderCluster> bindless_structured_cluster[];
 [[vk::binding(0, DESCRIPTOR_SET_BINDLESS_STORAGE_BUFFER)]] StructuredBuffer<ShaderClusterBounds> bindless_structured_cluster_bounds[];
 [[vk::binding(0, DESCRIPTOR_SET_BINDLESS_STORAGE_BUFFER)]] StructuredBuffer<ShaderMaterial> bindless_structured_material[];
@@ -566,7 +564,6 @@ static const BindlessResource<StructuredBuffer<SurfelGridCell> > bindless_struct
 #else
 StructuredBuffer<ShaderMeshInstance> bindless_structured_meshinstance[] : register(space200);
 StructuredBuffer<ShaderGeometry> bindless_structured_geometry[] : register(space201);
-StructuredBuffer<ShaderMeshlet> bindless_structured_meshlet[] : register(space202);
 StructuredBuffer<ShaderCluster> bindless_structured_cluster[] : register(space203);
 StructuredBuffer<ShaderClusterBounds> bindless_structured_cluster_bounds[] : register(space204);
 StructuredBuffer<ShaderMaterial> bindless_structured_material[] : register(space205);
@@ -587,7 +584,6 @@ StructuredBuffer<SurfelGridCell> bindless_structured_surfelgridcell[] : register
 #define GetCameraIndexed(camera_index) (g_xCamera.cameras[camera_index])
 #define load_instance(instanceIndex) (bindless_structured_meshinstance[descriptor_index(GetScene().instancebuffer)][instanceIndex])
 #define load_geometry(geometryIndex) (bindless_structured_geometry[descriptor_index(GetScene().geometrybuffer)][geometryIndex])
-#define load_meshlet(meshletIndex) (bindless_structured_meshlet[descriptor_index(GetFrame().meshletbuffer)][meshletIndex])
 #define load_material(materialIndex) (bindless_structured_material[descriptor_index(GetScene().materialbuffer)][materialIndex])
 #define load_entity(entityIndex) (GetFrame().entityArray[entityIndex])
 #define load_entitymatrix(matrixIndex) (GetFrame().matrixArray[matrixIndex])
@@ -681,54 +677,42 @@ struct PrimitiveID
 	uint subsetIndex;
 	bool maybe_clustered;
 
-	uint materialIndex; // only available when unpacking from meshlet data, in this case the PRIMITIVEID_FROM_MESHLET_OPTIMIZED define can be used
-	uint shaderType; // only available when unpacking from meshlet data, in this case the PRIMITIVEID_FROM_MESHLET_OPTIMIZED define can be used
-
 	inline void init()
 	{
 		primitiveIndex = 0;
 		instanceIndex = 0;
 		subsetIndex = 0;
 		maybe_clustered = false;
-		materialIndex = 0;
-		shaderType = 0;
 	}
 
-	// These packing methods require meshlet data, and pack into 32 bits:
-	inline uint pack(in ShaderMeshInstance inst, in ShaderGeometry geometry) // overload with directly specified structs (sometimes they are loaded directly which is more optimal)
+	// Visibility buffer packing, 64 bits (format_idbuffer):
+	//	x: primitive + 1 (0 means no primitive). For clustered geometry the cluster index within the mesh << 7 | triangle within the cluster, otherwise the triangle index within the subset
+	//	y: 24 bit instanceIndex | 8 bit subsetIndex
+	// It needs no per-instance meshlet data, so the number of instances and clusters in view is not limited by the packing
+	inline uint2 pack(in ShaderGeometry geometry)
 	{
-		// 25 bit meshletIndex
-		// 7  bit meshletPrimitiveIndex
-		uint meshletIndex = inst.meshletOffset + geometry.meshletOffset + primitiveIndex / MESHLET_TRIANGLE_COUNT;
-		meshletIndex += 1; // indicate that it is valid
-		meshletIndex &= ~0u >> 7u; // mask 25 active bits
-		uint meshletPrimitiveIndex = primitiveIndex % MESHLET_TRIANGLE_COUNT;
-		meshletPrimitiveIndex &= 0x7F; // mask 7 active bits
-		meshletPrimitiveIndex <<= 25u;
-		return meshletPrimitiveIndex | meshletIndex;
+		uint primitive = primitiveIndex;
+		if (geometry.vb_clu >= 0 && geometry.tessellation_factor == 0)
+		{
+			// cluster offsets are relative to the mesh's first subset, which starts at 0
+			primitive = ((geometry.meshletOffset + primitiveIndex / MESHLET_TRIANGLE_COUNT) << 7u) | (primitiveIndex % MESHLET_TRIANGLE_COUNT);
+		}
+		return uint2(primitive + 1, (instanceIndex & 0xFFFFFF) | ((subsetIndex & 0xFF) << 24u));
 	}
-	inline uint pack() // overload with indirectly loaded structs
+	inline uint2 pack() // overload with indirectly loaded structs
 	{
 		ShaderMeshInstance inst = load_instance(instanceIndex);
-		ShaderGeometry geometry = load_geometry(inst.geometryOffset + subsetIndex);
-		return pack(inst, geometry);
+		return pack(load_geometry(inst.geometryOffset + subsetIndex));
 	}
-	inline void unpack(uint value)
+	inline void unpack(uint2 value)
 	{
-		uint meshletIndex = value & (~0u >> 7u);
-		meshletIndex -= 1; // remove valid check
-		uint meshletPrimitiveIndex = (value >> 25u) & 0x7F;
-		ShaderMeshlet meshlet = load_meshlet(meshletIndex);
-		ShaderMeshInstance inst = load_instance(meshlet.instanceIndex);
-		primitiveIndex = meshlet.primitiveOffset + meshletPrimitiveIndex;
-		instanceIndex = meshlet.instanceIndex;
-		subsetIndex = meshlet.geometryIndex - inst.geometryOffset;
-		materialIndex = meshlet.materialIndex_shaderType & 0xFFFFFF;
-		shaderType = meshlet.materialIndex_shaderType >> 24u;
+		primitiveIndex = value.x - 1; // remove valid check
+		instanceIndex = value.y & 0xFFFFFF;
+		subsetIndex = (value.y >> 24u) & 0xFF;
 		maybe_clustered = true;
 	}
 
-	// These packing methods don't need meshlets, but they are packed into 64 bits:
+	// Packing of the raw triangle index within the subset, 64 bits (ray tracing primitives, surfels):
 	inline uint2 pack2()
 	{
 		// 32 bit primitiveIndex + 1 valid check
@@ -741,9 +725,15 @@ struct PrimitiveID
 		primitiveIndex = value.x - 1; // remove valid check
 		instanceIndex = value.y & 0xFFFFFF;
 		subsetIndex = (value.y >> 24u) & 0xFF;
-		materialIndex = 0;
-		shaderType = 0;
 		maybe_clustered = false;
+	}
+
+	// The shader type of the primitive's material (for visibility shading bins)
+	inline uint shaderType()
+	{
+		ShaderMeshInstance inst = load_instance(instanceIndex);
+		ShaderGeometry geometry = load_geometry(inst.geometryOffset + subsetIndex);
+		return load_material(geometry.materialIndex).GetShaderType();
 	}
 
 	inline uint3 tri()
@@ -787,7 +777,7 @@ struct PrimitiveID
 
 #define texture_depth bindless_textures_float[descriptor_index(GetCamera().texture_depth_index)]
 #define texture_depth_history bindless_textures_float[descriptor_index(GetCamera().texture_depth_index_prev)]
-#define texture_primitiveID bindless_textures_uint[descriptor_index(GetCamera().texture_primitiveID_index)]
+#define texture_primitiveID bindless_textures_uint4[descriptor_index(GetCamera().texture_primitiveID_index)] // R32G32_UINT, see PrimitiveID::pack()
 #define texture_velocity bindless_textures_float2[descriptor_index(GetCamera().texture_velocity_index)]
 #define texture_normal_roughness bindless_textures_half4[descriptor_index(GetCamera().texture_normal_roughness_index)]
 

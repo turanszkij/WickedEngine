@@ -324,7 +324,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint groupIndex : SV_GroupIndex, uin
 	const float2 clipspace = uv_to_clipspace(uv);
 	RayDesc ray = CreateCameraRay(clipspace);
 
-	uint primitiveID = texture_primitiveID[pixel];
+	uint2 primitiveID = texture_primitiveID[pixel].xy;
 
 	PrimitiveID prim;
 	prim.init();
