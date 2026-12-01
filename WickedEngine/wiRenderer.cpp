@@ -9674,6 +9674,7 @@ void RefreshEnvProbes(const Visibility& vis, CommandList cmd)
 
 			TextureDesc desc = envrenderingColorBuffer_Filtered.GetDesc();
 
+			static_assert(format_rendertarget_envprobe == Format::R11G11B10_FLOAT, "filterEnvMapCS pre-rounds its output with Pack/Unpack_R11G11B10_FLOAT, update it when changing this format");
 			device->BindComputeShader(&shaders[CSTYPE_FILTERENVMAP], cmd);
 
 			int mip_start = desc.mip_levels - 1;
