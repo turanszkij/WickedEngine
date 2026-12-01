@@ -52,7 +52,7 @@ This is the documentation for the C++ features of Wicked Engine
 	7. [Canvas](#canvas)
 3. [Graphics](#graphics)
 	1. [Graphics API](#graphics-api)
-		1. [GraphicsDevice](#wigraphicsdevice)
+		1. [GraphicsDevice](#graphicsdevice)
 			1. [Debug device](#debug-device)
 			2. [Creating resources](#creating-resources)
 			3. [Destroying resources](#destroying-resources)
@@ -77,6 +77,7 @@ This is the documentation for the C++ features of Wicked Engine
 		2. [GraphicsDevice_DX11](#graphicsdevice_dx11)
 		3. [GraphicsDevice_DX12](#graphicsdevice_dx12)
 		4. [GraphicsDevice_Vulkan](#graphicsdevice_vulkan)
+		5. [GraphicsDevice_Metal](#graphicsdevice_metal)
 	2. [Renderer](#renderer)
 		1. [DrawScene](#drawscene)
 		3. [Tessellation](#tessellation)
@@ -132,13 +133,13 @@ This is the documentation for the C++ features of Wicked Engine
 		3. [Ray](#ray)
 		4. [Frustum](#frustum)
 		5. [Hitbox2D](#hitbox2d)
-	6. [wiMath](#wimath)
-	7. [wiRandom](#wirandom)
-	8. [wiRectPacker](#wirectpacker)
-	9. [wiResourceManager](#wiresourcemanager)
-	10. [wiSpinLock](#wispinlock)
-	11. [wiArguments](#wiarguments)
-	12. [wiTimer](#witimer)
+	6. [wiMath](#math)
+	7. [wiRandom](#random)
+	8. [wiRectPacker](#rectpacker)
+	9. [wiResourceManager](#resourcemanager)
+	10. [wiSpinLock](#spinlock)
+	11. [wiArguments](#arguments)
+	12. [wiTimer](#timer)
 	13. [wiVoxelGrid](#wivoxelgrid)
 	14. [wiPathQuery](#wipathquery)
 6. [Input](#input)
@@ -178,13 +179,12 @@ sudo apt update
 sudo apt install libsdl2-dev
 sudo apt install build-essential
 ```
-To build the engine on Linux, use `cmake` and then `make`:
+To build the engine on Linux, use `cmake` (the default build type is `RelWithDebInfo`):
 ```bash
-mkdir build
-cd build
-cmake ..
-make
+cmake -B build
+cmake --build build
 ```
+	- macOS, iOS: Use the provided Xcode projects, for example WickedEngine/WickedEngine.xcodeproj for the static library
 
 2. Set the `$(SolutionDir)WickedEngine` folder as "additional include directories" in your application's build system (for example, for me it resolves to: `C:\PROJECTS\WickedEngine\WickedEngine`)
 3. Set the `$(SolutionDir)BUILD/$(Platform)/$(Configuration)` as "additional library directories" in your application's build system (for example, for me it resolves to: `C:\PROJECTS\WickedEngine\BUILD\x64\Debug` in a Debug x64 configuration)
@@ -306,7 +306,7 @@ Warning: if you load a splash screen yourself with the resource manager, note th
 
 ### RenderPath
 [[Header]](../../WickedEngine/wiRenderPath.h)
-This is an empty base class that can be activated with a `Application`. It calls its Start(), Update(), FixedUpdate(), Render(), Compose(), Stop(), etc. functions as needed. Override this to perform custom gameplay or rendering logic. The RenderPath inherits from [wiCanvas](#wicanvas), and the canvas properties will be set by the [Application](#application) when the RenderPath was activated, and while the RenderPath is active. <br/>
+This is an empty base class that can be activated with a `Application`. It calls its Start(), Update(), FixedUpdate(), Render(), Compose(), Stop(), etc. functions as needed. Override this to perform custom gameplay or rendering logic. The RenderPath inherits from [wiCanvas](#canvas), and the canvas properties will be set by the [Application](#application) when the RenderPath was activated, and while the RenderPath is active. <br/>
 The order in which the functions are executed every frame: <br/>
 1. PreUpdate() <br/>
 This will be called once per frame before any script that calls Update().
@@ -351,7 +351,7 @@ The HDR and LDR post process chain are using the "ping-ponging" technique, which
 
 ### RenderPath3D_PathTracing
 [[Header]](../../WickedEngine/wiRenderPath3D_PathTracing.h) [[Cpp]](../../WickedEngine/wiRenderPath3D_PathTracing.cpp)
-Implements a compute shader based path tracing solution. In a static scene, the rendering will converge to ground truth. When something changes in the scene (something moves, ot material changes, etc...), the convergence will be restarted from the beginning. The raytracing is implemented in [wi::renderer](#wi::renderer) and multiple [shaders](#shaders). The ray tracing is available on any GPU that supports compute shaders.
+Implements a compute shader based path tracing solution. In a static scene, the rendering will converge to ground truth. When something changes in the scene (something moves, ot material changes, etc...), the convergence will be restarted from the beginning. The raytracing is implemented in [wi::renderer](#renderer) and multiple [shaders](#shaders). The ray tracing is available on any GPU that supports compute shaders.
 
 #### Denoiser
 To enable denoising for path traced images, you can use the [Open Image Denoise library](https://github.com/OpenImageDenoise/oidn). To enable this functionality, the engine will try to include the "WickedEngine/OpenImageDenoise/oidn.hpp" file. If this file could be included, it will attempt to link with OpenImageDenoise.lib and tbb.lib and any other lib that is supplied in the OpenImageDenoise release version The libs should be located in the `$(SolutionDir)BUILD\$(Platform)\$(Configuration)` path, which is for example: `C:/PROJECTS/WickedEngine/BUILD/x64/Release`. It is also required to provide the OpenImageDenoise.dll and tbb.dll and any other dll near the exe to correctly launch the application after this, which is for example: `C:\PROJECTS\WickedEngine\BUILD\x64\Release\Editor_Windows`. If you satisfy these steps, the denoiser will work automatically after you rebuild the engine and the path tracer reached the target sample count, or lightmap baking is stopped.
@@ -589,7 +589,7 @@ If animations are also playing on the affected entities, the IK system will over
 [[Header]](../../WickedEngine/wiScene_Components.h) [[Cpp]](../../WickedEngine/wiScene_Components.cpp)
 An entity can have a `SpringComponent` to achieve a "jiggle" or "soft" animation effect programatically. The effect will work automatically if the transform is changed by animation system for example, or in any other way. The parameter `stiffness` specifies how fast the transform tries to go back to its initial position. The parameter `damping` specifies how fast the transform comes to rest position. The `wind_affection` parameter specifies how much the global wind applies to the spring.
 
-#### ColiderComponent
+#### ColliderComponent
 [[Header]](../../WickedEngine/wiScene_Components.h) [[Cpp]](../../WickedEngine/wiScene_Components.cpp)
 The collider component will specify a collider shape to be used in simple fake physics simulations. It will affect Springs and GPU particle effect.
 
@@ -649,7 +649,7 @@ Everything related to rendering graphics will be discussed below
 The graphics API wrappers
 
 #### GraphicsDevice
-[[Header]](../../WickedEngine/wiGraphicsDevice.h) [[Cpp]](../../WickedEngine/wiGraphicsDevice.cpp)
+[[Header]](../../WickedEngine/wiGraphicsDevice.h)
 This is the interface for the graphics API abstraction. It is higher level than a graphics API, but these are the lowest level of rendering commands the engine offers.
 
 ##### Debug device
@@ -684,7 +684,7 @@ When submitting command lists with `SubmitCommandLists()`, the CPU thread can be
 Furthermore, the `BeginCommandList()` is thread safe, so the user can call it from worker threads if ordering between command lists is not a requirement (such as when they are producing workloads that are independent of each other).
 
 ###### Async compute
-Async workload can be performed on the compute queue with `CommandList` granularity. The `BeginCommandList()` function has an optional `QUEUE_TYPE` parameter, which can be specified to execute the command list on the specified queue. By default, if no such parameter is specified, the work will be executed on the main graphics queue (`QUEUE_GRAPHICS`), serially to other such graphics work. In case the graphics device or API doesn't support async compute (such as DX11), then the `QUEUE_GRAPHICS` will be assumed. The main graphics queue can execute both graphics and compute work, but the `QUEUE_COMPUTE` can only execute compute work. Two queues can also be synchronized with `CommandList` granularity, with the `WaitCommandList()` function. This function inserts a dependency barrier before the first parameter command list, that synchronizes with the second parameter command list. For example:
+Async workload can be performed on the compute queue with `CommandList` granularity. The `BeginCommandList()` function has an optional `QUEUE_TYPE` parameter, which can be specified to execute the command list on the specified queue. By default, if no such parameter is specified, the work will be executed on the main graphics queue (`QUEUE_GRAPHICS`), serially to other such graphics work. In case the graphics device or API doesn't support async compute, then the `QUEUE_GRAPHICS` will be assumed. The main graphics queue can execute both graphics and compute work, but the `QUEUE_COMPUTE` can only execute compute work. Two queues can also be synchronized with `CommandList` granularity, with the `WaitCommandList()` function. This function inserts a dependency barrier before the first parameter command list, that synchronizes with the second parameter command list. For example:
 
 ```cpp
 CommandList cmd0 = device->BeginCommandList(QUEUE_GRAPHICS);
@@ -748,7 +748,7 @@ Only `GPUBuffer`s can be set as constant buffers if they were created with a `Bi
 - Samplers<br/>
 Only `Sampler` can be bound as sampler. Use the `GraphicsDevice::BindSampler()` function to bind samplers.
 
-There are some limitations on the maximum value of slots that can be used, these are defined as compile time constants in [Graphics device SharedInternals](../WickedEngine/wiGraphicsDevice_SharedInternals.h). The user can modify these and recompile the engine if the predefined slots are not enough. This could slightly affect performance.
+There are some limitations on the maximum value of slots that can be used, these are defined as compile time constants in [wiGraphicsDevice.h](../../WickedEngine/wiGraphicsDevice.h) (`DESCRIPTORBINDER_..._COUNT`). The user can modify these and recompile the engine if the predefined slots are not enough. This could slightly affect performance.
 
 Remarks:
 - Vulkan and DX12 devices make an effort to combine descriptors across shader stages, so overlapping descriptors will not be supported with those APIs to some extent. For example it is OK, to have a constant buffer on slot 0 (b0) in a vertex shader while having a Texture2D on slot 0 (t0) in pixel shader. However, having a StructuredBuffer on vertex shader slot 0 (t0) and a Texture2D in pixel shader slot 0 (t0) will not work correctly, as only one of them will be bound to a pipeline state. This is made for performance reasons.
@@ -910,7 +910,7 @@ To read more about variable rate shading, refer to the [DirectX specifications.]
 
 
 ##### Video Decoding
-Video decoding can be used to decode compressed video bitstream in real time on the GPU. Currently only the H264 format is supported. To decode a video, the following steps need to be taken:
+Video decoding can be used to decode compressed video bitstream in real time on the GPU. The supported formats are H264 and H265 (`VideoProfile`), if the GPU supports decoding them (`GraphicsDeviceCapability::VIDEO_DECODE_H264` / `VIDEO_DECODE_H265`). Decoding is recorded on a `QUEUE_VIDEO_DECODE` command list. To decode a video, the following steps need to be taken (described for H264):
 - Provide H264 slice data in a `GPUBuffer`. The slice data offset needs to be aligned within the buffer with `GraphcisDevice::GetVideoDecodeBitstreamAlignment()`. The bitstream buffer needs to be an `UPLOAD` buffer currently.
 - Create `VideoDecoder` object, while providing appropriate paraemters parsed from H264 such as resolution, picture parameters, sequence parameters. The decode format must be `Format::NV12` which is a multi planar YUV420 format.
 - Create a "Decode Picture Buffer" (DPB), which is a texture array storing reference and decoded images in the native video format (currently only `Format::NV12` is supported). Indicate in the `misc_flags` that it will be used as `ResourceMiscFlags::VIDEO_DECODE`.
@@ -931,12 +931,16 @@ DirectX12 implementation for rendering interface
 [[Header]](../../WickedEngine/wiGraphicsDevice_Vulkan.h) [[Cpp]](../../WickedEngine/wiGraphicsDevice_Vulkan.cpp)
 Vulkan implementation for rendering interface
 
+#### GraphicsDevice_Metal
+[[Header]](../../WickedEngine/wiGraphicsDevice_Metal.h) [[Cpp]](../../WickedEngine/wiGraphicsDevice_Metal.cpp)
+Metal implementation for rendering interface (macOS, iOS)
+
 
 ### Renderer
 [[Header]](../../WickedEngine/wiRenderer.h) [[Cpp]](../../WickedEngine/wiRenderer.cpp)
 This is a collection of graphics technique implentations and functions to draw a scene, shadows, post processes and other things. It is also the manager of the GraphicsDevice instance, and provides other helper functions to load shaders from files on disk.
 
-Apart from graphics helper functions that are mostly independent of each other, the renderer also provides facilities to render a Scene. This can be done via the high level DrawScene, DrawSky, etc. functions. These don't set up render passes or viewports by themselves, but they expect that they are set up from outside. Most other render state will be handled internally, such as constant buffers, stencil, blendstate, etc.. Please see how the scene rendering functions are used in the High level interface RenderPath3D implementations (for example [RenderPath3D_TiledForward.cpp](../WickedEngine/RenderPath3D_TiledForward.cpp))
+Apart from graphics helper functions that are mostly independent of each other, the renderer also provides facilities to render a Scene. This can be done via the high level DrawScene, DrawSky, etc. functions. These don't set up render passes or viewports by themselves, but they expect that they are set up from outside. Most other render state will be handled internally, such as constant buffers, stencil, blendstate, etc.. Please see how the scene rendering functions are used in the High level interface RenderPath3D implementations (for example [wiRenderPath3D.cpp](../../WickedEngine/wiRenderPath3D.cpp))
 
 Other points of interest here are utility graphics functions, such as CopyTexture2D, GenerateMipChain, and the like, which provide customizable operations, such as border expand mode, Gaussian mipchain generation, and things that wouldn't be supported by a graphics API.
 
@@ -953,18 +957,22 @@ The `flags` argument can contain various modifiers that determine what kind of o
 
 - `DRAWSCENE_OPAQUE`: Opaque object will be rendered
 - `DRAWSCENE_TRANSPARENT`: Transparent objects will be rendered. Objects will be sorted back-to front, for blending purposes
-- `DRAWSCENE_OCCLUSIONCULLING`: Occluded objects won't be rendered. [Occlusion culling](#occlusion-culling) can be globally switched on/off using `wi::renderer::SetOcclusionCullingEnabled()`
 - `DRAWSCENE_TESSELLATION`: Enable [tessellation](#tessellation) (if hardware supports it). [Tessellation](#tessellation) can be globally switched on/off using `wi::renderer::SetTessellationEnabled()`
 - `DRAWSCENE_HAIRPARTICLE`: Allow drawing hair particles
 - `DRAWSCENE_IMPOSTOR` : Allow drawing impostors
 - `DRAWSCENE_OCEAN` : Allow drawing the ocean
 - `DRAWSCENE_SKIP_PLANAR_REFLECTION_OBJECTS` : Don't draw the objects which are rendering planar reflections. This is to avoid rendering the reflector object itself into the planar reflections, which could produce fully occluded reflections.
+- `DRAWSCENE_FOREGROUND_ONLY` : Only draw objects that are tagged as foreground
+- `DRAWSCENE_MAINCAMERA` : Don't draw objects that have `ObjectComponent::SetNotVisibleInMainCamera(true)`
+- `DRAWSCENE_WIREFRAME_OVERLAY` : Draw wireframe overlay
+
+[Occlusion culling](#occlusion-culling) is not a `DrawScene` flag, it is decided during visibility computation and can be globally switched on/off using `wi::renderer::SetOcclusionCullingEnabled()`
 
 #### Tessellation
 Tessellation can be used when rendering objects. Tessellation requires a GPU hardware feature and can enable displacement mapping on vertices or smoothing mesh silhouettes dynamically while rendering objects. Tessellation will be used when `tessellation` parameter to the [DrawScene](#drawscene) was set to `true` and the GPU supports the tessellation feature. Tessellation level can be specified per [MeshComponent](#meshcomponent)'s `tessellationFactor` parameter. Tessellation level will be modulated by distance from camera, so that tessellation factor will fade out on more distant objects. Greater tessellation factor means more detailed geometry will be generated.
 
 #### Occlusion Culling
-Occlusion culling is a technique to determine which objects are within the camera, but are completely behind an other objects, such that they wouldn't be rendered. The depth buffer already does occlusion culling on the GPU, however, we would like to perform this earlier than submitting the mesh to the GPU for drawing, so essentially do the occlusion culling on CPU. A hybrid approach is used here, which uses the results from a previously rendered frame (that was rendered by GPU) to determine if an object will be visible in the current frame. For this, we first render the object into the previous frame's depth buffer, and use the previous frame's camera matrices, however, the current position of the object. In fact, we only render bounding boxes instead of objects, for performance reasons. Occlusion queries are used while rendering, and the CPU can read the results of the queries in a later frame. We keep track of how many frames the object was not visible, and if it was not visible for a certain amount, we omit it from rendering. If it suddenly becomes visible later, we immediately enable rendering it again. This technique means that results will lag behind for a few frames (latency between cpu and gpu and latency of using previous frame's depth buffer). These are implemented in the functions `wi::renderer::OcclusionCulling_Render()` and `wi::renderer::OcclusionCulling_Read()`. 
+Occlusion culling is a technique to determine which objects are within the camera, but are completely behind an other objects, such that they wouldn't be rendered. The depth buffer already does occlusion culling on the GPU, however, we would like to perform this earlier than submitting the mesh to the GPU for drawing, so essentially do the occlusion culling on CPU. A hybrid approach is used here, which uses the results from a previously rendered frame (that was rendered by GPU) to determine if an object will be visible in the current frame. For this, we first render the object into the previous frame's depth buffer, and use the previous frame's camera matrices, however, the current position of the object. In fact, we only render bounding boxes instead of objects, for performance reasons. Occlusion queries are used while rendering, and the CPU can read the results of the queries in a later frame. We keep track of how many frames the object was not visible, and if it was not visible for a certain amount, we omit it from rendering. If it suddenly becomes visible later, we immediately enable rendering it again. This technique means that results will lag behind for a few frames (latency between cpu and gpu and latency of using previous frame's depth buffer). These are implemented in the functions `wi::renderer::OcclusionCulling_Reset()`, `wi::renderer::OcclusionCulling_Render()` and `wi::renderer::OcclusionCulling_Resolve()`; the resolved results are read back on the CPU in a later frame.
 
 #### Shadow Maps
 The `DrawShadowmaps()` function will render shadow maps for each active dynamic light that are within the camera [frustum](#frustum). There are two types of shadow maps, 2D and Cube shadow maps. The maximum number of usable shadow maps are set up with calling `SetShadowProps2D()` or `SetShadowPropsCube()` functions, where the parameters will specify the maximum number of shadow maps and resolution. The shadow slots for each light must be already assigned, because this is a rendering function and is not allowed to modify the state of the [Scene](#scene) and [lights](#lightcomponent). The shadow slots will be set up in the [UpdatePerFrameData()](#updateperframedata) function that is called every frame by the `RenderPath3D`.
@@ -999,17 +1007,15 @@ The `RayTraceScene()` also have optional texture parameters that can be filled t
 Other than path tracing, the scene BVH can be rendered by using the `RayTraceSceneBVH` function. This will render the bounding box hierarchy to the screen as a heatmap. Blue colors mean that few boxes were hit per pixel, and with more bounding box hits the colors go to green, yellow, red, and finally white. This is useful to determine how expensive the scene is with regards to ray tracing performance.
 
 #### Lightmap baking
-The lightmap baking is also using ray tracing on the GPU to precompute static lighting for objects in the scene. [Objects](#objectcomponent) that contain lightmap atlas texture coordinate set can start lightmap rendering by setting `ObjectComponent::SetLightmapRenderRequest(true)`. Every object that have this flag set will have their lightmaps updated by performing ray traced rendering by the [wi::renderer](#wi::renderer) internally every frame. Every frame only renders 1 sample, so results will be updated in real time, and you will see how the result accumulates over time. You can stop accumulation whenever you feel it converged enough. Lightmap texture coordinates can be generated by a separate tool, such as the Wicked Engine Editor application. The lightmaps can be optionally compressed in BC6H format to save memory and improve performance. The compression will be performed only after lightmap rendering is stopped, so the compression will not interfere with lightmap accumulation. If you are using a denoiser, it will be performed after lightmap baking is stopped. To denoise lightmaps, follow the same steps as the path tracer denoiser setup described in the [Denoiser](#denoiser) section.
+The lightmap baking is also using ray tracing on the GPU to precompute static lighting for objects in the scene. [Objects](#objectcomponent) that contain lightmap atlas texture coordinate set can start lightmap rendering by setting `ObjectComponent::SetLightmapRenderRequest(true)`. Every object that have this flag set will have their lightmaps updated by performing ray traced rendering by the [wi::renderer](#renderer) internally every frame. Every frame only renders 1 sample, so results will be updated in real time, and you will see how the result accumulates over time. You can stop accumulation whenever you feel it converged enough. Lightmap texture coordinates can be generated by a separate tool, such as the Wicked Engine Editor application. The lightmaps can be optionally compressed in BC6H format to save memory and improve performance. The compression will be performed only after lightmap rendering is stopped, so the compression will not interfere with lightmap accumulation. If you are using a denoiser, it will be performed after lightmap baking is stopped. To denoise lightmaps, follow the same steps as the path tracer denoiser setup described in the [Denoiser](#denoiser) section.
 
 #### Scene BVH
-The scene BVH can be rebuilt from scratch using the `wi::renderer::UpdateRaytracingAccelerationStructures()` function. The [ray tracing](#ray-tracing) features require the scene BVH to be built before using them. This is using the [wiGPUBVH](#wigpubvh) facility to build the BVH using compute shaders running on the GPU when hardware ray tracing is not available. Otherwise it uses ray tracing acceleration structure API objects. 
+The scene BVH can be rebuilt from scratch using the `wi::renderer::UpdateRaytracingAccelerationStructures()` function. The [ray tracing](#ray-tracing-hardware-accelerated) features require the scene BVH to be built before using them. This is using the [wiGPUBVH](#gpubvh) facility to build the BVH using compute shaders running on the GPU when hardware ray tracing is not available. Otherwise it uses ray tracing acceleration structure API objects. 
 
 #### Decals
-The [DecalComponents](#decalcomponent) in the scene can be rendered differently based on the rendering technique that is being used. The two main rendering techinques are forward and deferred rendering. 
+The [DecalComponents](#decalcomponent) in the scene are not rendered in a separate pass, but processed in the surface shading shaders (both forward object shaders and visibility buffer compute shading). The visible decals are culled into the same tiled entity lists as lights, and their textures are sampled through [bindless](#bindless-resources) descriptors, so no decal atlas is needed. The maximum number of decals that can be visible is `MAX_SHADER_DECAL_COUNT`.
 
-<b>Forward rendering</b> is aimed at low bandwidth consumption, so the scene lighting is computed in one rendering pass, right when rendering the scene objects to the screen. In this case, all of the decals are also processed in the object rendering shaders automatically. In this case a decal atlas will need to be generated, because all decal textures must be available to sample in a single shader, but this is handled automatically inside the [UpdateRenderData](#updaterenderdata) function.
-
-<b>Deferred rendering</b> techniques are outputting G-buffers, and compute lighting in a separate pass that is decoupled from the object rendering pass. Decals are rendered one by one on top of the albedo buffer using the function `wi::renderer::DrawDeferredDecals()`. All the lighting will be computed on top after the decals were rendered to the albedo in a separate render pass to complete the final scene.
+Decals can also be painted permanently into a mesh's texture with `wi::renderer::PaintDecalIntoObjectSpaceTexture()`.
 
 #### Environment probes
 [EnvironmentProbeComponents](#environmentprobecomponent) can be placed into the scene and if they are tagged as invalid using the `EnvironmentProbeComponent::SetDirty(true)` flag, they will be rendered to a cubemap array that is accessible in all shaders. They will also be rendered in real time every frame if the `EnvironmentProbeComponent::SetRealTime(true)` flag is set. The cubemaps of these contain indirect specular information from a point source that can be used as approximate reflections for close by objects.
@@ -1026,16 +1032,16 @@ Instanced rendering will be always used automatically when rendering objects. Th
 
 [ObjectComponents](#objectcomponent) can override [stencil](#stencil) settings for the [material](#materialcomponent). In case multiple [ObjectComponents](#objectcomponent) share the same mesh, but some are using different stencil overrides, those could be removed from the instanced batch, so there is some overhead to modifying stencil overrides for objects.
 
-<i>Tip: to find out more about how instancing is used to batch objects together, take a look at the `RenderMeshes()` function inside [wi::renderer.cpp](../WickedEngine/wi::renderer.cpp)</i>
+<i>Tip: to find out more about how instancing is used to batch objects together, take a look at the `RenderMeshes()` function inside [wiRenderer.cpp](../../WickedEngine/wiRenderer.cpp)</i>
 
 #### Stencil
 If a depth stencil buffer is bound when using [DrawScene()](#drawscene), the stencil buffer will be written. The stencil is a 8-bit mask that can be used to achieve different kinds of screen space effects for different objects. [MaterialComponents](#materialcomponent) and [ObjectComponents](#objectcomponent) have the ability to set the stencil value that will be rendered. The 8-bit stencil value is separated into two parts:
-- The first 4 bits are reseved for engine-specific values, such as to separate skin, sky, common materials from each other. these values are contained in [wiEnums](#wienums) in the `STENCILREF` enum.
+- The first 4 bits are reseved for engine-specific values, such as to separate skin, sky, common materials from each other. these values are contained in [wiEnums](#enums) in the `STENCILREF` enum.
 - The last 4 bits are reserved for user stencil values. The application can decide what it wants to use these for.
 
 Please use the `wi::renderer::CombineStencilrefs()` function to specify stencil masks in a future-proof way.
 
-The [Pipeline States](#pipeline-states) have a `DepthStencilState` type member which will control how the stencil mask is used in the graphics pipeline for any custom rendering effect. The functionality is supposed to be equivalent and closely matching of what DirectX 11 provides, so for further information, refer to the [DirectX 11 documentation of Depth Stencil States](https://docs.microsoft.com/en-us/windows/win32/direct3d11/d3d10-graphics-programming-guide-depth-stencil).
+The [Pipeline States](#pipeline-states-and-shaders) have a `DepthStencilState` type member which will control how the stencil mask is used in the graphics pipeline for any custom rendering effect. The functionality is supposed to be equivalent and closely matching of what DirectX 11 provides, so for further information, refer to the [DirectX 11 documentation of Depth Stencil States](https://docs.microsoft.com/en-us/windows/win32/direct3d11/d3d10-graphics-programming-guide-depth-stencil).
 
 #### Loading Shaders
 While the [GraphicsDevice is responsible of creating shaders and pipeline states](#pipeline-states-and-shaders), loading the shader files themselves are not handled by the graphics device. The `wi::renderer::LoadShader(ShaderStage::)` is a helper function that provides this feature. This is internally loading shaders from a common shader path, that is by default the "../WickedEngine/shaders" directory (relative to the application working directory), so the filename provided to this function must be relative to that path. Every system in the engine that loads shaders uses this function to load shaders from the same folder, which makes it very easy to reload shaders on demand with the `wi::renderer::ReloadShaders()` function. This is useful for when the developer modifies a shader and recompiles it, the engine can reload it while the application is running. The developer can modify the common shader path with the `wi::renderer::SetShaderPath()` to any path of preference. The developer is free to load shaders with a custom loader, from any path too, but the `wi::renderer::ReloadShaders()` functionality might not work in that case for those shaders.
@@ -1099,9 +1105,9 @@ This is widely used to make code straight forward and easy to add new objects, w
 This can render images to the screen in a simple manner. You can draw an image like this:
 ```cpp
 wi::image::SetCanvas(canvas); // setting the canvas area is required to set the drawing area and perform DPI scaling (this is only for the current thread)
-wi::image::Draw(myTexture, wiImageParams(10, 20, 256, 128), cmd);
+wi::image::Draw(myTexture, wi::image::Params(10, 20, 256, 128), cmd);
 ```
-The example will draw a 2D texture image to the position (10, 20), with a size of 256 x 128 pixels to the current render pass. There are a lot of other parameters to customize the rendered image, for more information see wiImageParams structure.
+The example will draw a 2D texture image to the position (10, 20), with a size of 256 x 128 pixels to the current render pass. There are a lot of other parameters to customize the rendered image, for more information see wi::image::Params structure.
 - wi::image::Params <br/>
 Describe all parameters of how and where to draw the image on the screen.
 
@@ -1110,13 +1116,13 @@ Describe all parameters of how and where to draw the image on the screen.
 This can render fonts to the screen in a simple manner. You can render a font as simple as this:
 ```cpp
 wi::font::SetCanvas(canvas); // setting the canvas area is required to set the drawing area and perform DPI scaling (this is only for the current thread)
-wi::font::Draw("write this!", wiFontParams(10, 20), cmd);
+wi::font::Draw("write this!", wi::font::Params(10, 20), cmd);
 ```
-Which will write the text <i>write this!</i> to 10, 20 pixel position onto the screen. There are many other parameters to describe the font's position, size, color, etc. See the wiFontParams structure for more details.
-- wiFontParams <br/>
+Which will write the text <i>write this!</i> to 10, 20 pixel position onto the screen. There are many other parameters to describe the font's position, size, color, etc. See the wi::font::Params structure for more details.
+- wi::font::Params <br/>
 Describe all parameters of how and where to draw the font on the screen.
 
-The wiFont can load and render .ttf (TrueType) fonts. The default "Liberation Sans" (Arial compatible) font style is embedded into the engine ([[liberation_sans.h]](../WickedEngine/Utility/liberation_sans.h) file). The developer can load additional fonts from files by using `wiFont::AddFontStyle()` functions. These can either load from a file, or take a provided byte data for the font. The `AddFontStyle()` will return an `int` that will indicate the font ID within the loaded font library. The `wiFontParams::style` can be set to the font ID to use a specific font that was previously loaded. If the developer added a font before wiFont::Initialize was called, then that will be the default font and the "Liberation Sans" font will not be created.
+The font renderer can load and render .ttf (TrueType) fonts. The default "Liberation Sans" (Arial compatible) font style is embedded into the engine ([[liberation_sans.h]](../../WickedEngine/Utility/liberation_sans.h) file). The developer can load additional fonts from files by using `wi::font::AddFontStyle()` functions. These can either load from a file, or take a provided byte data for the font. The `AddFontStyle()` will return an `int` that will indicate the font ID within the loaded font library. The `wi::font::Params::style` can be set to the font ID to use a specific font that was previously loaded. If the developer added a font before wi::font::Initialize() was called, then that will be the default font and the "Liberation Sans" font will not be created.
 
 ### Emitted Particle System
 [[Header]](../../WickedEngine/wiEmittedParticle.h) [[Cpp]](../../WickedEngine/wiEmittedParticle.cpp)
@@ -1132,13 +1138,13 @@ Ocean renderer using Fast Fourier Transforms simulation. The ocean surface is al
 
 ### Sprite
 [[Header]](../../WickedEngine/wiSprite.h) [[Cpp]](../../WickedEngine/wiSprite.cpp)
-A helper facility to render and animate images. It uses the [wiImage](#wiimage) renderer internally
+A helper facility to render and animate images. It uses the [wiImage](#image-renderer) renderer internally
 - Anim <br/>
 Several different simple animation utilities, like animated textures, wobbling, rotation, fade out, etc...
 
 ### SpriteFont
-[[Header]](../../WickedEngine/wiSprite.h) [[Cpp]](../../WickedEngine/wiSprite.cpp)
-A helper facility to render fonts. It uses the [wiFont](#wifont) renderer internally. It performs string conversion
+[[Header]](../../WickedEngine/wiSpriteFont.h) [[Cpp]](../../WickedEngine/wiSpriteFont.cpp)
+A helper facility to render fonts. It uses the [wiFont](#font-renderer) renderer internally. It performs string conversion
 
 ### TextureHelper
 [[Header]](../../WickedEngine/wiTextureHelper.h) [[Cpp]](../../WickedEngine/wiTextureHelper.cpp)
@@ -1165,7 +1171,7 @@ The wiGUI is responsible to run a GUI interface and manage widgets.
 ### EventArgs
 This will be sent to widget callbacks to provide event arguments in different formats
 
-### wiWidget
+### Widget
 The base widget interface can be extended with specific functionality. The GUI will store and process widgets by this interface. 
 
 #### Button
@@ -1192,13 +1198,16 @@ A window widget is able to hold any number of other widgets. It can be moved acr
 #### ColorPicker
 Supports picking a HSV (or HSL) color, displaying its RGB values. On selection, the OnColorChanged event callback will be fired and the user can read the new RGB value from the event argument.
 
+#### TreeList
+A list of items with parent-child relationships (specified by the `level` of each `Item`), where items can be opened/closed and selected. Supports the OnSelect, OnDelete, OnDoubleClick and OnReorder event callbacks.
+
 
 ## Helpers
 A collection of engine-level helper classes
 
 ### Archive
 [[Header]](../../WickedEngine/wiArchive.h) [[Cpp]](../../WickedEngine/wiArchive.cpp)
-This is used for serializing binary data to disk or memory. An archive file always starts with the 64-bit version number that it was serialized with. An archive of greater version number than the current archive version of the engine can't be opened safely, so an error message will be shown if this happens. A certain archive version will not be forward compatible with the current engine version if the current archive version barrier number is greater than the archive's own version number.
+This is used for serializing binary data to disk or memory. An archive file always starts with a header containing the 64-bit version number that it was serialized with and a 64-bit properties field (thumbnail image size, compression flag). An optional (JPEG) thumbnail image follows the header, and the data can be optionally compressed (`SetCompressionEnabled()`). An archive of greater version number than the current archive version of the engine can't be opened safely, so an error message will be shown if this happens. A certain archive version will not be forward compatible with the current engine version if the current archive version barrier number is greater than the archive's own version number.
 
 ### Color
 [[Header]](../../WickedEngine/wiColor.h)
@@ -1249,7 +1258,7 @@ Math related helper functions, like lerp, triangleArea, HueToRGB, etc...
 Uniform random number generator with a good distribution.
 
 ### RectPacker
-[[Header]](../../WickedEngine/wiRectPacker.h) [[Cpp]](../../WickedEngine/wiRectPacker.cpp)
+[[Header]](../../WickedEngine/wiRectPacker.h)
 Provides the ability to pack multiple rectangles into a bigger rectangle, while taking up the least amount of space from the containing rectangle.
 
 ### ResourceManager
@@ -1260,15 +1269,16 @@ This can load images and sounds. It will hold on to resources until there is at 
 - `Contains()` : Check whether a resource exists or not.
 - `Clear()` : Clear all resources. This will clear the resource library, but resources that are still used somewhere will remain usable. 
 
-The resource manager can support different modes that can be set with `SetMode(MODE param)` function:
-- `DISCARD_FILEDATA_AFTER_LOAD` : this is the default behaviour. The resource will not hold on to file data, even if the user specified `IMPORT_RETAIN_FILEDATA` flag when loading the resource. This will result in the resource manager unable to serialize (save) itself.
-- `ALLOW_RETAIN_FILEDATA` : this mode can be used to keep the file data buffers alive inside resources. This way the resource manager can be serialized (saved). Only the resources that still hold onto their file data will be serialized (saved). When loading a resource, the user can specify `IMPORT_RETAIN_FILEDATA` flag to keep the file data for a specific resource instead of discarding it.
-- `ALLOW_RETAIN_FILEDATA_BUT_DISABLE_EMBEDDING` : Keep all file data, but don't write them while serializing. This is useful to disable resource embedding temporarily without destroying file data buffers.
+Whether a resource keeps its file data in memory after loading is decided per resource by the `Flags::IMPORT_RETAIN_FILEDATA` flag. Whether file data is embedded when serializing (saving) the resource manager is decided by the mode that can be set with the `SetMode(Mode param)` function:
+- `NO_EMBEDDING` : this is the default behaviour. No resources will be embedded when serializing.
+- `EMBED_FILE_DATA` : resources that still hold onto their file data will be embedded when serializing.
+
+The old mode names `DISCARD_FILEDATA_AFTER_LOAD`, `ALLOW_RETAIN_FILEDATA` and `ALLOW_RETAIN_FILEDATA_BUT_DISABLE_EMBEDDING` are still available as aliases of these.
 
 The resource manager can always be serialized in read mode. File data retention will be based on existing file import flags and the global resource manager mode.
 
 ### SpinLock
-[[Header]](../../WickedEngine/wiSpinLock.h) [[Cpp]](../../WickedEngine/wiSpinLock.cpp)
+[[Header]](../../WickedEngine/wiSpinLock.h)
 This can be used to guarantee exclusive access to a block in multithreaded race condition scenario instead of a mutex. The difference to a mutex that this doesn't let the thread to yield, but instead spin on an atomic flag until the spinlock can be locked.
 
 ### Arguments
@@ -1276,7 +1286,7 @@ This can be used to guarantee exclusive access to a block in multithreaded race 
 This is to store the startup parameters that were passed to the application from the operating system "command line". The user can query these arguments by name.
 
 ### Timer
-[[Header]](../../WickedEngine/wiTimer.h) [[Cpp]](../../WickedEngine/wiTimer.cpp)
+[[Header]](../../WickedEngine/wiTimer.h)
 High resolution stopwatch timer
 
 ### wiVoxelGrid
@@ -1310,7 +1320,7 @@ Note: processing a path query can take a long time, depending on how far the goa
 [[Header]](../../WickedEngine/wiInput.h) [[Cpp]](../../WickedEngine/wiInput.cpp)
 This is the high level input interface. Use this to read input devices in a platform-independent way.
 - Initialize <br/>
-Creates all necessary resources, the engine initialization already does this via [wiInitializer](#wiinitializer), so the user probably doesn't have to worry about this.
+Creates all necessary resources, the engine initialization already does this via [wiInitializer](#initializer), so the user probably doesn't have to worry about this.
 - Update <br/>
 This is called once per frame and necessary to process inputs. This is automatically called in [Application](#application), so the user doesn't need to worry about it, unless they are reimplementing the high level interface for themselves.
 - Down <br/>
@@ -1334,23 +1344,23 @@ Utilize various features of the gamepad, such as vibration, or LED color.
 This collection of enums containing all the usable digital buttons, either on keyboard or a controller. If you wish to specify a letter key on the keyboard, you can use the plain character value and cast to this enum, like:
 
 ```cpp
-bool is_P_key_pressed = wiInput::Press((wiInput::BUTTON)'P');
+bool is_P_key_pressed = wi::input::Press((wi::input::BUTTON)'P');
 ```
 
 ### KeyboardState
-The keyboard's full state, where each button's state is stored as either pressed or released. Can be queried via [wiRawInput](#wirawinput)
+The keyboard's full state, where each button's state is stored as either pressed or released. Can be queried via [wiRawInput](#rawinput)
 
 ### MouseState
-The mouse pointer's absolute and relative position. Can be queried via [wiRawInput](#wirawinput)
+The mouse pointer's absolute and relative position. Can be queried via [wiRawInput](#rawinput)
 
 ### ControllerState
-The controller's button and analog states. Can be queried via [wiRawInput](#wirawinput) or [wiXInput](#wixinput)
+The controller's button and analog states. Can be queried via [wiRawInput](#rawinput) or [wiXInput](#xinput)
 
 ### ControllerFeedback
-The controller force feedback features that might be supported. Can be provided to [wiRawInput](#wirawinput) or [wiXInput](#wixinput)
+The controller force feedback features that might be supported. Can be provided to [wiRawInput](#rawinput) or [wiXInput](#xinput)
 
 ### Touch
-A touch contact point. Currently it is supported in UWP (Universal Windows Platform) applications.
+A touch contact point. Touches are fed by the platform layer with `wi::input::AddTouchEvent()`, currently this is done on iOS.
 - GetTouches <br/>
 Get a vector containing current Touch contact points
 
@@ -1422,11 +1432,11 @@ Can make different sounding 3D reverb effect globally
 
 
 ## Physics
-[[Header]](../../WickedEngine/wiPhysics.h) [[Cpp]](../../WickedEngine/wiPhysics_Bullet.cpp)
+[[Header]](../../WickedEngine/wiPhysics.h) [[Cpp]](../../WickedEngine/wiPhysics_Jolt.cpp)
 You can find the physics system related functionality under ENGINE/Physics filter in the solution.
-It uses the entity-component system to perform updating all physics components in the world.
+It uses the [Jolt Physics](https://github.com/jrouwe/JoltPhysics) library and the entity-component system to perform updating all physics components in the world. Apart from the functions listed below, `wiPhysics.h` also contains functions for characters, vehicles, constraints, ragdolls, applying forces/impulses, ray intersection and picking/dragging.
 - Initialize<br/>
-This must be called before using the physics system, but it is automatically done by [wiInitializer](#wiinitializer)
+This must be called before using the physics system, but it is automatically done by [wiInitializer](#initializer)
 - IsEnabled<br/>
 Is the physics system running?
 - SetEnabled<br/>
@@ -1446,10 +1456,14 @@ There are multiple <b>Collision Shapes</b> of rigid bodies that can be used:
 - `SPHERE`: simple sphere, fast.
 - `CAPSULE`: Two spheres with a cylinder between them.
 - `CONVEX_HULL`: A simplified mesh.
-- `TRIANGLE_MESH`: The original mesh. It is always kinematic.
+- `TRIANGLE_MESH`: The original mesh. Use it only for static (`mass = 0`) or kinematic bodies.
+- `CYLINDER`: simple cylinder.
+- `HEIGHTFIELD`: A height field, for example for terrain.
+
+Setting `RigidBodyPhysicsComponent::mass` to 0 makes the body static.
 
 #### Soft Body Physics
-Soft body simulation requires [SoftBodyPhysicsComponent](#softbodyphysicscomponent) for entities as well as [MeshComponent](#meshcomponent). When creating a soft body, the simulation mesh will be computed from the MeshComponent vertices and mapping tables from physics to graphics indices that associate graphics vertices with physics vertices. The physics vertices will be simulated in world space and copied to the `SoftBodyPhysicsComponent::vertex_positions_simulation` array as graphics vertices. This array can be uploaded as vertex buffer as is. 
+Soft body simulation requires [SoftBodyPhysicsComponent](#softbodyphysicscomponent) for entities as well as [MeshComponent](#meshcomponent). When creating a soft body, the simulation mesh will be computed from the MeshComponent vertices and mapping tables from physics to graphics indices that associate graphics vertices with physics vertices. The physics vertices will be simulated in world space and written to the `SoftBodyPhysicsComponent::boneData` array as bone matrices, which are fed into the regular [skinning](#animation-skinning) to deform the graphics mesh.
 
 The [ObjectComponent](#objectcomponent)'s transform matrix is used as a manipulation matrix to the soft body, if the ObjectComponent's mesh has a soft body associated with it. The manipulation matrix means, that pinned soft body physics vertices will receive that transformation matrix. The simulated vertices will follow those manipulated vertices.
 
@@ -1461,7 +1475,7 @@ The pinned vertices can also be manipulated via <b>skinning animation</b>. If th
 
 
 ## Network
-[[Header]](../../WickedEngine/wiNetwork.h) [[Cpp]](../../WickedEngine/wiNetwork.cpp)
+[[Header]](../../WickedEngine/wiNetwork.h) [[Cpp (Windows)]](../../WickedEngine/wiNetwork_Windows.cpp) [[Cpp (Linux)]](../../WickedEngine/wiNetwork_Linux.cpp)
 Simple interface that provides UDP networking features.
 - Initialize
 - CreateSocket
@@ -1498,7 +1512,7 @@ Used to log any messages by any system, from any thread. It can draw itself to t
 If there was a `wii:backlog::LogLevel::Error` or higher severity message posted on the backlog, the contents of the log will be saved to the temporary user directory as wiBacklog.txt.
 ### Profiler
 [[Header]](../../WickedEngine/wiProfiler.h) [[Cpp]](../../WickedEngine/wiProfiler.cpp)
-Used to time specific ranges in execution. Support CPU and GPU timing. Can write the result to the screen as simple text at this time.
+Used to time specific ranges in execution. Support CPU and GPU timing, and custom counters with `AddStat()`. `DrawData()` draws the results to the screen as a frame timeline graph with text.
 
 
 ## Shaders
@@ -1550,9 +1564,8 @@ Shader Interop is used for declaring shared structures or values between C++ Eng
 [ShaderInterop_DDGI.h](../../WickedEngine/shaders/ShaderInterop_DDGI.h) <br/>
 [ShaderInterop_EmittedParticle.h](../../WickedEngine/shaders/ShaderInterop_EmittedParticle.h) <br/>
 [ShaderInterop_FFTGenerator.h](../../WickedEngine/shaders/ShaderInterop_FFTGenerator.h) <br/>
-[ShaderInterop_Font.h](../../WickedEngine/shaders/ShaderInterop_Font.h) <br/>
+[ShaderInterop_GaussianSplat.h](../../WickedEngine/shaders/ShaderInterop_GaussianSplat.h) <br/>
 [ShaderInterop_FSR2.h](../../WickedEngine/shaders/ShaderInterop_FSR2.h) <br/>
-[ShaderInterop_GPUSortLib.h](../../WickedEngine/shaders/ShaderInterop_GPUSortLib.h) <br/>
 [ShaderInterop_HairParticle.h](../../WickedEngine/shaders/ShaderInterop_HairParticle.h) <br/>
 [ShaderInterop_Image.h](../../WickedEngine/shaders/ShaderInterop_Image.h) <br/>
 [ShaderInterop_Ocean.h](../../WickedEngine/shaders/ShaderInterop_Ocean.h) <br/>
@@ -1568,7 +1581,7 @@ Shader Interop is used for declaring shared structures or values between C++ Eng
 The ShaderInterop also contains the resource macros to help share code between C++ and HLSL, and portability between shader compilers. Read more about macros in the [Shaders section](#shaders)
 
 ### Shader Compiler
-The built in Visual Studio shader compiler can compile HLSL shaders with the usual visual studio build process. This can be used to some extent, but the recommended way is to use the [[Wicked Engine Shader Compiler Interface (wiShaderCompiler)]](../WickedEngine/wiShaderCompiler.h). This supports various tools to compile shaders to different shader formats (hlsl5, hlsl6, spirv), and can be used at runtime, for example to compile shader permutations easily, and also use engine features like the [job system](wijobsystem) to parallelize compile tasks with more control than a common build system. 
+The built in Visual Studio shader compiler can compile HLSL shaders with the usual visual studio build process. This can be used to some extent, but the recommended way is to use the [[Wicked Engine Shader Compiler Interface (wiShaderCompiler)]](../../WickedEngine/wiShaderCompiler.h). This supports various tools to compile shaders to different shader formats (hlsl6 (DXIL), spirv, metal and console formats; see `wi::graphics::ShaderFormat`), and can be used at runtime, for example to compile shader permutations easily, and also use engine features like the [job system](#job-system) to parallelize compile tasks with more control than a common build system. 
 
 Offline Shader Compilation:
 The OfflineShaderCompiler tool can be built and used to compile shaders in a command line process. It can also be used to generate a shader dump, which is a header file that can be included into C++ code and compiled, so all shaders will be embedded into the executable, this way they won't be loaded as separate files by applications. However, the shader reload feature will not work in this case for those shaders that are embedded. The shader dump will be contained in `wiShaderDump.h` file when generated by the offline shader compiler using the `shaderdump` command line argument. If this file is detected by the time the engine is compiled, shaders will be embedded inside the compiled executable. The offline shader compiler can also be used to compile shader normally into separate .cso files with .wishadermeta metadata files that will be used to detect when each shader needs to be rebuilt automatically.
