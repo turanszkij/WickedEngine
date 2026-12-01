@@ -876,6 +876,7 @@ namespace vulkan_internal
 		wi::allocator::shared_ptr<GraphicsDevice_Vulkan::AllocationHandler> allocationhandler;
 		VmaAllocation allocation = nullptr;
 		VkImage resource = VK_NULL_HANDLE;
+		bool swapchain_image = false; // owned by the swapchain, only the views are destroyed
 		VkImageLayout defaultLayout = VK_IMAGE_LAYOUT_GENERAL;
 		VkBuffer staging_resource = VK_NULL_HANDLE;
 		struct TextureSubresource
@@ -962,7 +963,7 @@ namespace vulkan_internal
 				return;
 			allocationhandler->destroylocker.lock();
 			uint64_t framecount = allocationhandler->framecount;
-			if (resource)
+			if (resource && !swapchain_image)
 			{
 				allocationhandler->destroyer_images.push_back(std::make_pair(std::make_pair(resource, allocation), framecount));
 			}
@@ -1373,13 +1374,14 @@ namespace vulkan_internal
 			if (internal_state->textures[i].IsValid())
 			{
 				allocationhandler->destroylocker.lock();
-				internal_state->textures[i]->rtv = {};
-				internal_state->textures[i]->srv = {};
+				internal_state->textures[i]->destroy_subresources();
 				allocationhandler->destroylocker.unlock();
 			}
 			else
 			{
 				internal_state->textures[i] = wi::allocator::make_shared<Texture_Vulkan>();
+				internal_state->textures[i]->allocationhandler = allocationhandler;
+				internal_state->textures[i]->swapchain_image = true;
 			}
 			internal_state->textures[i]->resource = swapChainImages[i];
 			internal_state->textures[i]->defaultLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
