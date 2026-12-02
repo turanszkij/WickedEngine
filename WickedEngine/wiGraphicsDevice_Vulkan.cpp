@@ -4310,6 +4310,8 @@ using namespace vulkan_internal;
 		// Issue data copy on request:
 		if (initial_data != nullptr)
 		{
+			// shortcut: copy regions below only handle the color aspect, add per-aspect/per-plane regions if depth or planar init data is ever needed
+			assert(!IsFormatDepthSupport(desc->format) && desc->format != Format::NV12);
 			CopyAllocator::CopyCMD cmd;
 			void* mapped_data = nullptr;
 			if (desc->usage == Usage::UPLOAD)
