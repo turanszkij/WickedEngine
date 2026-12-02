@@ -7008,10 +7008,6 @@ using namespace vulkan_internal;
 	}
 	void GraphicsDevice_Vulkan::ClearPipelineStateCache()
 	{
-		layout_locker.lock();
-		pso_layouts.clear();
-		layout_locker.unlock();
-
 		pipelines_global.clear();
 
 		for (auto& x : commandlists)
