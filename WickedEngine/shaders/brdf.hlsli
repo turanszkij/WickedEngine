@@ -165,7 +165,7 @@ half3 BRDF_GetSpecular(in Surface surface, in SurfaceToLight surface_to_light)
 	half Vis = V_SmithGGXCorrelated(roughnessBRDF, surface.NdotV, surface_to_light.NdotL);
 #endif // ANISOTROPIC
 
-	half3 specular = D * Vis * surface_to_light.F;
+	half3 specular = D * Vis * surface_to_light.F * (1 + surface.f0 * surface.multiscatter);
 
 #ifdef SHEEN
 	specular *= surface.sheen.albedoScaling;
