@@ -3068,15 +3068,11 @@ using namespace vulkan_internal;
 		allocatorInfo.physicalDevice = physicalDevice;
 		allocatorInfo.device = device;
 		allocatorInfo.instance = instance;
-
-		// Core in 1.1
-		allocatorInfo.flags =
-			VMA_ALLOCATOR_CREATE_KHR_DEDICATED_ALLOCATION_BIT |
-			VMA_ALLOCATOR_CREATE_KHR_BIND_MEMORY2_BIT;
+		allocatorInfo.vulkanApiVersion = VK_API_VERSION_1_3; // must match appInfo.apiVersion; makes dedicated allocation and bind_memory2 core for VMA
 
 		if (features_1_2.bufferDeviceAddress)
 		{
-			allocatorInfo.flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
+			allocatorInfo.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
 		}
 
 #if VMA_DYNAMIC_VULKAN_FUNCTIONS
@@ -4297,7 +4293,7 @@ using namespace vulkan_internal;
 					getWin32HandleInfoKHR.sType = VK_STRUCTURE_TYPE_MEMORY_GET_WIN32_HANDLE_INFO_KHR;
 					getWin32HandleInfoKHR.pNext = nullptr;
 					getWin32HandleInfoKHR.memory = allocationInfo.deviceMemory;
-					getWin32HandleInfoKHR.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT_KHR;
+					getWin32HandleInfoKHR.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT_KHR;
 					res = vulkan_check(vkGetMemoryWin32HandleKHR(allocationhandler->device, &getWin32HandleInfoKHR, &texture->shared_handle));
 #elif defined(__linux__)
 					VkMemoryGetFdInfoKHR memoryGetFdInfoKHR = {};
@@ -8438,7 +8434,7 @@ using namespace vulkan_internal;
 				VkBufferCopy copy = {};
 				copy.srcOffset = 0;
 				copy.dstOffset = 0;
-				copy.size = std::min(pSrc->mapped_size, pSrc->mapped_size);
+				copy.size = std::min(pSrc->mapped_size, pDst->mapped_size);
 
 				vkCmdCopyBuffer(commandlist.GetCommandBuffer(),
 					internal_state_src->staging_resource,
