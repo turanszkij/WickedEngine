@@ -395,13 +395,13 @@ namespace wi::graphics
 					allocInfo.descriptorPool = pools.back();
 					allocInfo.descriptorSetCount = arraysize(descriptor_sets);
 					allocInfo.pSetLayouts = descriptor_set_layouts;
-					VkResult res;
-					while ((res = vkAllocateDescriptorSets(device->device, &allocInfo, descriptor_sets)) == VK_ERROR_OUT_OF_POOL_MEMORY || res == VK_ERROR_FRAGMENTED_POOL)
+					VkResult result = VK_SUCCESS;
+					while ((result = vkAllocateDescriptorSets(device->device, &allocInfo, descriptor_sets)) == VK_ERROR_OUT_OF_POOL_MEMORY || result == VK_ERROR_FRAGMENTED_POOL)
 					{
 						new_pool();
 						allocInfo.descriptorPool = pools.back();
 					}
-					vulkan_check(res);
+					vulkan_check(result);
 					for (auto& x : descriptor_sets)
 					{
 						available.push_back(x);
