@@ -30,7 +30,7 @@
 #include <algorithm>
 
 #define vulkan_assert(cond, fname) { wilog_assert(cond, "Vulkan error: %s failed with %s (%s:%d)", fname, string_VkResult(res), relative_path(__FILE__), __LINE__); }
-#define vulkan_check(call) [&]() { VkResult res = call; vulkan_assert((res >= VK_SUCCESS), extract_function_name(#call).c_str()); return res; }()
+#define vulkan_check(call) [](VkResult res, const char* expr) { vulkan_assert((res >= VK_SUCCESS), extract_function_name(expr).c_str()); return res; }((call), #call)
 
 namespace wi::graphics::vulkan_internal
 {
