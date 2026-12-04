@@ -23,7 +23,6 @@ namespace wi::lua
 		lunamethod(Physics_BindLua, SetPositionAndRotation),
 		lunamethod(Physics_BindLua, SetLinearVelocity),
 		lunamethod(Physics_BindLua, SetAngularVelocity),
-		lunamethod(Physics_BindLua, ApplyForceAt),
 		lunamethod(Physics_BindLua, ApplyForce),
 		lunamethod(Physics_BindLua, ApplyForceAt),
 		lunamethod(Physics_BindLua, ApplyImpulse),
