@@ -184,7 +184,7 @@ inline void light_point(in ShaderEntity light, in Surface surface, inout Lightin
 		return; // outside range
 		
 	const half dist_rcp = rsqrt(dist2);
-	half3 L = Lunnormalized * dist_rcp;
+	highp float3 L = Lunnormalized * dist_rcp;
 
 	SurfaceToLight surface_to_light;
 	surface_to_light.create(surface, L);
@@ -286,7 +286,7 @@ inline void light_spot(in ShaderEntity light, in Surface surface, inout Lighting
 		return; // outside range
 		
 	const half dist_rcp = rsqrt(dist2);
-	half3 L = Lunnormalized * dist_rcp;
+	highp float3 L = Lunnormalized * dist_rcp;
 
 	SurfaceToLight surface_to_light;
 	surface_to_light.create(surface, L);
@@ -401,7 +401,7 @@ inline void light_rect(in ShaderEntity light, in Surface surface, inout Lighting
 		return; // outside range
 		
 	const half dist_rcp = rsqrt(dist2);
-	half3 L = Lunnormalized * dist_rcp;
+	highp float3 L = Lunnormalized * dist_rcp;
 
 	SurfaceToLight surface_to_light;
 	surface_to_light.create(surface, L);
