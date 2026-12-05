@@ -288,15 +288,27 @@ functionality:
     ---@param co thread
     function killProcess(co) end
 
-    --- Stop and remove all processes started from the given script PID.
+    --- Stop and remove all processes started from the given script PID. Unless
+    --- keepData is given, the script's persistent process data and tracking
+    --- are removed as well (pass it when restarting a script in place).
     ---
-    ---@param pid integer
-    function killProcessPID(pid) end
+    ---@param pid integer as returned by script_pid() or dofile()
+    ---@param keepData? any
+    function killProcessPID(pid, keepData) end
 
     --- Stop and remove all processes started from the given script file.
     ---
     ---@param file string
     function killProcessFile(file) end
+
+    --- Returns false the first time a script with the given PID runs, true
+    --- once it has been run before (e.g. after restarting it with
+    --- dofile(script_file(), script_pid())). Use it for one-time setup.
+    ---
+    ---@param pid integer
+    ---
+    ---@return boolean
+    function Script_Initialized(pid) end
 
     --- Wait until some time has passed (to be used from inside a process).
     ---
@@ -402,6 +414,17 @@ functionality:
     ---@return number
     function math.round(x) end
 
+    --- Executes a LUA file. Returns the script's own return values, followed
+    --- by the script PID.
+    ---
+    ---@param filename string
+    ---@param pid? integer script PID to use (default: newly generated)
+    ---@param prepend? string code to insert before the script
+    ---@param append? string code to insert after the script
+    ---
+    ---@return any ...
+    function dofile(filename, pid, prepend, append) end
+
     --- Executes a binary LUA file.
     ---
     ---@param filename string
@@ -411,8 +434,8 @@ functionality:
     --- (filename_dst).
     ---
     ---@param filename_src string
-    ---@param dilename_dst string
-    function compilebinaryfile(filename_src, dilename_dst) end
+    ---@param filename_dst string
+    function compilebinaryfile(filename_src, filename_dst) end
 
     --- Returns true if current application is the editor, false otherwise.
     ---
@@ -530,6 +553,12 @@ functionality:
     ---
     ---@return integer
     function script_pid() end
+
+    --- Returns the entity of the ScriptComponent that runs the current script.
+    --- Only defined in scripts started by a ScriptComponent.
+    ---
+    ---@return Entity
+    function GetEntity() end
 ```
 
 ## Engine Bindings
@@ -546,10 +575,12 @@ functions are in the global scope and manipulate the BackLog.
     --- Removes all entries from the backlog.
     function backlog_clear() end
 
-    --- Posts a string to the backlog.
+    --- Posts a message to the backlog. All arguments are converted to text
+    --- (strings, numbers, booleans, nil and Vectors are supported) and
+    --- concatenated without separators.
     ---
-    ---@param params string
-    function backlog_post(params) end
+    ---@param ... string|number|boolean|Vector|nil
+    function backlog_post(...) end
 
     --- Sets the font size of the backlog.
     ---
@@ -727,7 +758,10 @@ functions below are in the global scope (there is no `Renderer` object).
     ---@param value boolean
     function SetDebugDrawEnabled(value) end
 
-    --- Enables or disables drawing of object bounding boxes.
+    --- Deprecated: obsolete, raises an error. Use SetDebugPartitionTreeEnabled
+    --- instead.
+    ---
+    ---@deprecated
     ---
     ---@param enabled boolean
     function SetDebugBoxesEnabled(enabled) end
@@ -1685,11 +1719,11 @@ The following constants and enum are used by the ImageParams setters:
     ---@field ShadowOffset Vector
     local SpriteFont = {}
 
-    --- Sets the font style (typeface) by name, with an optional pixel size.
+    --- Sets the font style (typeface) by resource name. Use the Size field
+    --- to change the font size.
     ---
     ---@param fontstyle string
-    ---@param size? integer font size in pixels (default 16)
-    function SpriteFont.SetStyle(fontstyle, size) end
+    function SpriteFont.SetStyle(fontstyle) end
 
     --- Sets the displayed text (empty string if omitted).
     ---
@@ -1993,22 +2027,18 @@ The text alignment constants used by SetAlign and GetAlign:
 #### texturehelper
 
 ```lua
-    --- A global utility object for creating textures programmatically. It
-    --- shares the `Texture` type, so the handles it returns expose the query
-    --- methods above.
+    --- Global Texture instance for creating textures programmatically. The
+    --- functions below are methods of the `Texture` type, so they are
+    --- available on every Texture, but are meant to be called on
+    --- texturehelper.
     ---
-    ---@class TextureHelper
-    local TextureHelper = {}
-
-    --- Global helper for creating textures programmatically.
-    ---
-    ---@type TextureHelper
+    ---@type Texture
     texturehelper = nil
 
     --- Returns the built-in Wicked Engine logo texture.
     ---
     ---@return Texture
-    function TextureHelper.GetLogo() end
+    function Texture.GetLogo() end
 
     --- Creates a gradient texture from the given parameters.
     ---
@@ -2017,7 +2047,7 @@ The text alignment constants used by SetAlign and GetAlign:
     ---@param height? integer texture height in pixels (default 256)
     ---@param uv_start? Vector gradient start UV (default Vector(0, 0))
     ---@param uv_end? Vector gradient end UV (default Vector(0, 0))
-    ---@param flags? GradientFlags modifier flags (default GradientFlags.None)
+    ---@param flags? GradientFlags|integer modifier flags, can be combined with | (default GradientFlags.None)
     ---@param swizzle? string per-channel swizzle (default "rgba")
     ---@param perlin_scale? number perlin noise scale (default 1)
     ---@param perlin_seed? integer perlin noise seed (default 1234)
@@ -2025,7 +2055,7 @@ The text alignment constants used by SetAlign and GetAlign:
     ---@param perlin_persistence? number perlin noise persistence (default 0.5)
     ---
     ---@return Texture
-    function TextureHelper.CreateGradientTexture(
+    function Texture.CreateGradientTexture(
         type,
         width,
         height,
@@ -2050,7 +2080,7 @@ The text alignment constants used by SetAlign and GetAlign:
     ---@param edge_smoothness? number edge smoothness (default 0.04)
     ---
     ---@return Texture
-    function TextureHelper.CreateLensDistortionNormalMap(
+    function Texture.CreateLensDistortionNormalMap(
         width,
         height,
         uv_start,
@@ -2666,10 +2696,10 @@ once at different locations.
     ---@return boolean
     function VideoInstance.IsEnded() end
 	
-    ---@return float
+    ---@return number
     function VideoInstance.GetVolume() end
 	
-    ---@param volume float
+    ---@param volume number
     function VideoInstance.SetVolume(volume) end
 ```
 
@@ -3467,7 +3497,9 @@ handle to retrieve associated components.
     function Scene.IntersectsAll(primitive, filterMask, layerMask, lod) end
 
     --- Updates the scene and every entity and component inside the scene.
-    function Scene.Update() end
+    ---
+    ---@param dt number elapsed time in seconds
+    function Scene.Update(dt) end
 
     --- Deletes every entity and component inside the scene.
     function Scene.Clear() end
@@ -5661,8 +5693,6 @@ handle to retrieve associated components.
     ---@field Range number
     ---@field Intensity number
     ---@field Color Vector
-    ---@field CastShadow boolean
-    ---@field VolumetricsEnabled boolean
     ---@field OuterConeAngle number outer cone angle for spotlight in radians
     ---@field InnerConeAngle number inner cone angle for spotlight in radians
     local LightComponent = {}
@@ -6317,8 +6347,6 @@ Describes an Inverse Kinematics effector.
     ---@field OceanParameters OceanParameters
     ---@field AtmosphereParameters AtmosphereParameters
     ---@field VolumetricCloudParameters VolumetricCloudParameters
-    ---@field SkyMapName string Resource name for sky texture
-    ---@field ColorGradingMapName string Resource name for color grading map
     ---@field sunColor Vector
     ---@field sunDirection Vector
     ---@field skyExposure number
@@ -6335,7 +6363,6 @@ Describes an Inverse Kinematics effector.
     ---@field windSpeed number
     ---@field stars number
     ---@field rainAmount number
-    ---@field rainLenght number
     ---@field rainSpeed number
     ---@field rainScale number
     ---@field rainColor Vector
@@ -6790,10 +6817,10 @@ Describes a video object
 
     --- Returns the video volume.
     ---
-    ---@return float
+    ---@return number
     function VideoComponent.GetVolume() end
 	
-    ---@param volume float
+    ---@param volume number
     function VideoComponent.SetVolume(volume) end
 ```
 
@@ -6966,9 +6993,6 @@ Describes a Collider object.
         LookLeft = 15,
         LookRight = 16,
         Neutral = 17,
-        None = 0,
-        Block = 1,
-        Blend = 2,
     }
 
     --- How an ExpressionComponent override blends with procedural animation.
@@ -7893,9 +7917,9 @@ path and change application behavior.
     ---
     ---@param fadeSeconds number
     ---@param fadeColorR? integer
-    ---@param fadeColorG integer
-    ---@param fadeColorB integer
-    ---@param fadetype FadeType
+    ---@param fadeColorG? integer
+    ---@param fadeColorB? integer
+    ---@param fadetype? FadeType
     function Application.Fade(
         fadeSeconds,
         fadeColorR,
@@ -8422,8 +8446,6 @@ path and change application behavior.
         Balanced = 1, -- 1.7x scaling, -1.76 sampler LOD bias
         Performance = 2, -- 2.0x scaling, -2.0 sampler LOD bias
         Ultra_Performance = 3, -- 3.0x scaling, -2.58 sampler LOD bias
-        Reinhard = 0,
-        ACES = 1,
     }
 
     --- Tone mapping operator used for HDR to LDR conversion.
@@ -8635,10 +8657,12 @@ path and change application behavior.
     --- If no argument is given, it will be infinitely inverse that can't
     --- intersect.
     ---
-    ---@param min? Vector
+    ---@param min Vector
     ---@param max Vector
     ---
     ---@return AABB
+    ---
+    ---@overload fun(): AABB
     function AABB(min, max) end
 
     --- Axis Aligned Bounding Box. Can be intersected with other primitives.
@@ -10236,12 +10260,10 @@ are aliases mapping to the generic ones.
     ---@param value number
     function Physics.SetCharacterCollisionTolerance(value) end
 
-    --- Optimizes the physics broad phase for the scene. Pass force = true to
-    --- rebuild even when not flagged dirty.
+    --- Optimizes the physics broad phase for the scene.
     ---
     ---@param scene Scene
-    ---@param force? boolean
-    function Physics.OptimizeBroadPhase(scene, force) end
+    function Physics.OptimizeBroadPhase(scene) end
 ```
 
 #### PickDragOperation
@@ -10273,11 +10295,13 @@ are aliases mapping to the generic ones.
     --- Creates a voxel grid of the given dimensions, used for navigation and
     --- voxel ray queries.
     ---
-    ---@param dimX? integer
+    ---@param dimX integer
     ---@param dimY integer
     ---@param dimZ integer
     ---
     ---@return VoxelGrid
+    ---
+    ---@overload fun(): VoxelGrid
     function VoxelGrid(dimX, dimY, dimZ) end
 
     --- Path finding operations can be made by using a voxel grid and path
@@ -10458,8 +10482,8 @@ are aliases mapping to the generic ones.
     --- Performs line of sight occlusion test from observer to subject world
     --- space points. Returns false if occlusion was found, true otherwise.
     ---
-    ---@param observer AABB
-    ---@param subject AABB
+    ---@param observer Vector
+    ---@param subject Vector
     ---
     ---@return boolean
     function VoxelGrid.IsVisible(observer, subject) end
@@ -10468,7 +10492,7 @@ are aliases mapping to the generic ones.
     --- subject AABB. Returns true if any of the AABB's touched voxels is
     --- visible, false otherwise.
     ---
-    ---@param observer AABB
+    ---@param observer Vector
     ---@param subject AABB
     ---
     ---@return boolean
@@ -10726,8 +10750,8 @@ are aliases mapping to the generic ones.
 
     --- Set the texture UV tiling multiply-add value of the whole trail.
     ---
-    ---@param tex Texture
-    function TrailRenderer.SetTexMulAdd(tex) end
+    ---@param value Vector
+    function TrailRenderer.SetTexMulAdd(value) end
 
     --- Returns the tex mul add.
     ---
@@ -10736,8 +10760,8 @@ are aliases mapping to the generic ones.
 
     --- Set the texture2 UV tiling multiply-add value of the whole trail.
     ---
-    ---@param tex Texture
-    function TrailRenderer.SetTexMulAdd2(tex) end
+    ---@param value Vector
+    function TrailRenderer.SetTexMulAdd2(value) end
 
     --- Returns the tex mul add2.
     ---
