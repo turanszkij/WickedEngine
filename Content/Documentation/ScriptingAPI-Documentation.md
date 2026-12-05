@@ -1976,11 +1976,19 @@ The text alignment constants used by SetAlign and GetAlign:
     ---
     ---@return integer
     function GetTextureResolutionLimit() end
-```
 
-> The engine also defines streaming-memory-threshold variants of these two
-> functions, but they are not currently exposed to Lua, so only the
-> resolution-limit form above is callable.
+    --- Sets the texture streaming memory threshold, relative to the memory
+    --- budget. Below the threshold streaming works regularly, above it
+    --- streaming tries to reduce memory usage.
+    ---
+    ---@param threshold number
+    function SetStreamingMemoryThreshold(threshold) end
+
+    --- Returns the texture streaming memory threshold.
+    ---
+    ---@return number
+    function GetStreamingMemoryThreshold() end
+```
 
 #### texturehelper
 
@@ -2807,6 +2815,16 @@ once at different locations.
     ---
     ---@overload fun(min: number, max: number): Vector
     function Vector.Clamp(v, min, max) end
+
+    --- Clamps every component of a vector between 0 and 1. Called without
+    --- arguments it operates on the vector itself.
+    ---
+    ---@param v Vector
+    ---
+    ---@return Vector
+    ---
+    ---@overload fun(): Vector
+    function Vector.Saturate(v) end
 
     --- Transforms a vector by a matrix (4D, uses the w component).
     ---
@@ -4156,6 +4174,11 @@ handle to retrieve associated components.
     ---
     ---@return Entity[]
     function Scene.Entity_GetSpriteArray() end
+
+    --- Returns an array of every entity that has a SpriteFont component.
+    ---
+    ---@return Entity[]
+    function Scene.Entity_GetFontArray() end
 
     --- Returns an array of every entity that has a VoxelGrid component.
     ---
@@ -5776,7 +5799,7 @@ handle to retrieve associated components.
     ---@field Color Vector
     ---@field EmissiveColor Vector
     ---@field UserStencilRef integer
-    ---@field LodDistanceMultiplier number
+    ---@field LodBias number
     ---@field DrawDistance number
     local ObjectComponent = {}
 
@@ -5814,6 +5837,12 @@ handle to retrieve associated components.
     ---
     ---@return number
     function ObjectComponent.GetDrawDistance() end
+
+    --- Returns the LOD bias, which is added to the automatically selected LOD
+    --- level (positive values select lower detail sooner).
+    ---
+    ---@return number
+    function ObjectComponent.GetLodBias() end
 
     --- Sets the mesh id.
     ---
@@ -5864,6 +5893,12 @@ handle to retrieve associated components.
     ---
     ---@param value number
     function ObjectComponent.SetDrawDistance(value) end
+
+    --- Sets the LOD bias, which is added to the automatically selected LOD
+    --- level (positive values select lower detail sooner).
+    ---
+    ---@param value number
+    function ObjectComponent.SetLodBias(value) end
 
     --- Enable/disable foreground object rendering. Foreground objects will be
     --- always rendered on top of regular objects, useful for FPS weapon or
@@ -6418,6 +6453,26 @@ Describes an Inverse Kinematics effector.
     ---
     ---@param value boolean
     function WeatherComponent.SetVolumetricCloudsReceiveShadow(value) end
+
+    --- Returns the resource name of the sky texture.
+    ---
+    ---@return string
+    function WeatherComponent.GetSkyMapName() end
+
+    --- Sets the resource name of the sky texture.
+    ---
+    ---@param name string
+    function WeatherComponent.SetSkyMapName(name) end
+
+    --- Returns the resource name of the color grading map.
+    ---
+    ---@return string
+    function WeatherComponent.GetColorGradingMapName() end
+
+    --- Sets the resource name of the color grading map.
+    ---
+    ---@param name string
+    function WeatherComponent.SetColorGradingMapName(name) end
 ```
 
 ##### OceanParameters
@@ -9263,7 +9318,7 @@ where the parameter represents the desired key of the keyboard.
     --- KEYBOARD BUTTON BACKSPACE.
     ---
     ---@type integer
-    KEYBOARD_BUTTON_BACKSPACE = 0
+    KEYBOARD_BUTTON_BACKSPACE = 543
 
     --- KEYBOARD BUTTON PAGEDOWN.
     ---

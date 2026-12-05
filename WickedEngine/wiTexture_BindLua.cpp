@@ -294,8 +294,8 @@ namespace wi::lua
 			Luna<Texture_BindLua>::push_global(wi::lua::GetLuaState(), "texturehelper");
 			wi::lua::RegisterFunc("SetTextureResolutionLimit", SetTextureResolutionLimit);
 			wi::lua::RegisterFunc("GetTextureResolutionLimit", GetTextureResolutionLimit);
-			wi::lua::RegisterFunc("SetTextureResolutionLimit", SetTextureResolutionLimit);
-			wi::lua::RegisterFunc("GetTextureResolutionLimit", GetTextureResolutionLimit);
+			wi::lua::RegisterFunc("SetStreamingMemoryThreshold", SetStreamingMemoryThreshold);
+			wi::lua::RegisterFunc("GetStreamingMemoryThreshold", GetStreamingMemoryThreshold);
 			wi::lua::RunText(R"(
 GradientType = {
 	Linear = 0,
