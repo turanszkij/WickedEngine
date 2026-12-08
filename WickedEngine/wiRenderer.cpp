@@ -6854,6 +6854,14 @@ void SetShadowPropsCube(int resolution)
 	max_shadow_resolution_cube = resolution;
 }
 
+static CustomShadowCallback customShadowCallback = nullptr;
+static void* customShadowCallbackUserData = nullptr;
+void SetCustomShadowCallback(CustomShadowCallback callback, void* user_data)
+{
+	customShadowCallback = callback;
+	customShadowCallbackUserData = user_data;
+}
+
 void DrawShadowmaps(
 	const Visibility& vis,
 	CommandList cmd
@@ -7075,6 +7083,15 @@ void DrawShadowmaps(
 			{
 				vis.scene->ocean.RenderForShadowmap(cmd, camera_mask);
 			}
+		}
+
+		if (customShadowCallback != nullptr)
+		{
+			// Rebind: the draws above may have changed the camera buffer, viewports and scissors.
+			device->BindDynamicConstantBuffer(cb, CBSLOT_RENDERER_CAMERA, cmd);
+			device->BindViewports(view_count, viewports, cmd);
+			device->BindScissorRects(view_count, scissors, cmd);
+			customShadowCallback(vis, view_count, cmd, customShadowCallbackUserData);
 		}
 
 		// New view count batch is started after flushing current:
