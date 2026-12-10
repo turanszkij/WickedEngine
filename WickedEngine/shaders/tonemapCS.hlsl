@@ -157,6 +157,10 @@ void main(uint3 DTid : SV_DispatchThreadID)
 		{
 			result.rgb = Uchimura(result.rgb);
 		}
+		else if (flags & TONEMAP_FLAG_CLAMP)
+		{
+			result.rgb = saturate(result.rgb);
+		}
 		else
 		{
 			result.rgb = tonemap(result.rgb);

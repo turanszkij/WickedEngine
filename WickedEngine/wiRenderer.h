@@ -926,7 +926,8 @@ namespace wi::renderer
 	{
 		Reinhard,
 		ACES,
-		Uchimura
+		Uchimura,
+		Clamp
 	};
 	void Postprocess_Tonemap(
 		const wi::graphics::Texture& input,

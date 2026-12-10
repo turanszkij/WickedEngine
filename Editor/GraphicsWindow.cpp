@@ -785,6 +785,7 @@ void GraphicsWindow::Create(EditorComponent* _editor)
 	tonemapCombo.AddItem("Reinhard", (uint64_t)wi::renderer::Tonemap::Reinhard);
 	tonemapCombo.AddItem("ACES", (uint64_t)wi::renderer::Tonemap::ACES);
 	tonemapCombo.AddItem("Uchimura", (uint64_t)wi::renderer::Tonemap::Uchimura);
+	tonemapCombo.AddItem("Clamp", (uint64_t)wi::renderer::Tonemap::Clamp);
 	tonemapCombo.OnSelect([=](wi::gui::EventArgs args) {
 		editor->renderPath->setTonemap((wi::renderer::Tonemap)args.iValue);
 		editor->main->config.GetSection("graphics").Set("tonemap", args.iValue);

@@ -17568,17 +17568,25 @@ void Postprocess_Tonemap(
 	{
 		tonemap_push.flags_hdrcalibration |= TONEMAP_FLAG_DITHER;
 	}
-	if (tonemap == Tonemap::ACES)
-	{
-		tonemap_push.flags_hdrcalibration |= TONEMAP_FLAG_ACES;
-	}
-	if (tonemap == Tonemap::Uchimura)
-	{
-		tonemap_push.flags_hdrcalibration |= TONEMAP_FLAG_UCHIMURA;
-	}
 	if (display_colorspace == ColorSpace::SRGB)
 	{
 		tonemap_push.flags_hdrcalibration |= TONEMAP_FLAG_SRGB;
+	}
+	switch (tonemap)
+	{
+	case wi::renderer::Tonemap::Reinhard:
+		break;
+	case wi::renderer::Tonemap::ACES:
+		tonemap_push.flags_hdrcalibration |= TONEMAP_FLAG_ACES;
+		break;
+	case wi::renderer::Tonemap::Uchimura:
+		tonemap_push.flags_hdrcalibration |= TONEMAP_FLAG_UCHIMURA;
+		break;
+	case wi::renderer::Tonemap::Clamp:
+		tonemap_push.flags_hdrcalibration |= TONEMAP_FLAG_CLAMP;
+		break;
+	default:
+		break;
 	}
 	tonemap_push.flags_hdrcalibration |= XMConvertFloatToHalf(hdr_calibration) << 16u;
 	tonemap_push.texture_input = device->GetDescriptorIndex(&input, SubresourceType::SRV);
