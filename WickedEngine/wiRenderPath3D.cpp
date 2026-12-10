@@ -1027,11 +1027,6 @@ namespace wi
 
 			device->RenderPassEnd(cmd);
 
-			if (wi::renderer::GetDebugMeshlets())
-			{
-				wi::renderer::RenderDebugMeshlets(rtPrimitiveID, debugUAV, cmd);
-			}
-
 		});
 
 		// Main camera compute effects:
@@ -1142,6 +1137,11 @@ namespace wi
 			if (getMeshBlendEnabled() && visibility_main.IsMeshBlendVisible())
 			{
 				wi::renderer::PostProcess_MeshBlend_EdgeProcess(meshblendResources, cmd);
+			}
+
+			if (wi::renderer::GetDebugMeshlets())
+			{
+				wi::renderer::RenderDebugMeshlets(rtPrimitiveID, debugUAV, cmd);
 			}
 
 		});
