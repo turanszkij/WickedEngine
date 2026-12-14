@@ -2444,6 +2444,7 @@ using namespace vulkan_internal;
 				raytracing_query_features = {};
 				fragment_shading_rate_features = {};
 				mesh_shader_features = {};
+				compute_shader_derivatives_features = {};
 				conditional_rendering_features = {};
 				depth_clip_enable_features = {};
 
@@ -2548,6 +2549,16 @@ using namespace vulkan_internal;
 					mesh_shader_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT;
 					*properties_chain = &mesh_shader_properties;
 					properties_chain = &mesh_shader_properties.pNext;
+				}
+
+				// DXC compiles quad reads in compute shaders (QuadReadAcrossX/Y in visibility_resolveCS, visibility_surfaceCS, ...)
+				//	with the DerivativeGroupLinearKHR execution mode, which is only valid with this extension and feature enabled
+				if (checkExtensionSupport(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME, available_deviceExtensions))
+				{
+					enabled_deviceExtensions.push_back(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);
+					compute_shader_derivatives_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR;
+					*features_chain = &compute_shader_derivatives_features;
+					features_chain = &compute_shader_derivatives_features.pNext;
 				}
 
 				if (checkExtensionSupport(VK_EXT_CONDITIONAL_RENDERING_EXTENSION_NAME, available_deviceExtensions))
