@@ -9514,19 +9514,50 @@ namespace wi::scene
 	{
 		if (entity != INVALID_ENTITY)
 		{
-			for (size_t i = 0; i < armatures.GetCount(); ++i)
-			{
-				const ArmatureComponent& armature = armatures[i];
-				int boneIndex = -1;
-				for (auto& x : armature.boneCollection)
+			auto findInArmatures = [&](wi::ecs::Entity e, XMMATRIX& outBindMatrix) -> bool {
+				for (size_t i = 0; i < armatures.GetCount(); ++i)
 				{
-					boneIndex++;
-					if (x == entity)
+					const ArmatureComponent& armature = armatures[i];
+					int boneIndex = -1;
+					for (auto& x : armature.boneCollection)
 					{
-						XMMATRIX inverseBindMatrix = XMLoadFloat4x4(armature.inverseBindMatrices.data() + boneIndex);
-						XMMATRIX bindMatrix = XMMatrixInverse(nullptr, inverseBindMatrix);
-						return bindMatrix;
+						boneIndex++;
+						if (x == e)
+						{
+							XMMATRIX inverseBindMatrix = XMLoadFloat4x4(armature.inverseBindMatrices.data() + boneIndex);
+							outBindMatrix = XMMatrixInverse(nullptr, inverseBindMatrix);
+							return true;
+						}
 					}
+				}
+				return false;
+			};
+
+			XMMATRIX bindMatrix;
+			if (findInArmatures(entity, bindMatrix))
+			{
+				return bindMatrix;
+			}
+
+			// If entity is not directly in an armature (e.g. an unskinned tip/end bone),
+			// walk up the hierarchy so the rest pose stays in the same armature-local space
+			// as its skinned ancestor rather than mixing armature space with world space:
+			XMMATRIX localAccum = XMMatrixIdentity();
+			Entity curr = entity;
+			while (curr != INVALID_ENTITY)
+			{
+				const TransformComponent* currTransform = transforms.GetComponent(curr);
+				if (currTransform != nullptr)
+				{
+					localAccum = localAccum * currTransform->GetLocalMatrix();
+				}
+				const HierarchyComponent* hier = hierarchy.GetComponent(curr);
+				if (hier == nullptr)
+					break;
+				curr = hier->parentID;
+				if (findInArmatures(curr, bindMatrix))
+				{
+					return localAccum * bindMatrix;
 				}
 			}
 
@@ -9746,16 +9777,30 @@ namespace wi::scene
 
 			// Search for child to find the rest pose tail position:
 			bool child_found = false;
-			for (size_t j = 0; j < hierarchy.GetCount(); ++j)
+			if (!spring.children.empty())
 			{
-				const HierarchyComponent& hier = hierarchy[j];
-				Entity child = hierarchy.GetEntity(j);
-				if (hier.parentID == entity && transforms.Contains(child))
+				// Prefer a child spring in the same chain (avoids picking attached colliders or unrelated children):
+				Entity child = spring.children[0]->entity;
+				if (transforms.Contains(child))
 				{
 					tail = GetRestPose(child).r[3];
 					tail_currentpose = ComputeEntityMatrixRecursive(child).r[3];
 					child_found = true;
-					break;
+				}
+			}
+			if (!child_found)
+			{
+				for (size_t j = 0; j < hierarchy.GetCount(); ++j)
+				{
+					const HierarchyComponent& hier = hierarchy[j];
+					Entity child = hierarchy.GetEntity(j);
+					if (hier.parentID == entity && transforms.Contains(child) && !colliders.Contains(child))
+					{
+						tail = GetRestPose(child).r[3];
+						tail_currentpose = ComputeEntityMatrixRecursive(child).r[3];
+						child_found = true;
+						break;
+					}
 				}
 			}
 			if (!child_found)
@@ -9797,7 +9842,10 @@ namespace wi::scene
 		boneAxis = XMVector3TransformNormal(boneAxis, parentWorldMatrix);
 
 		const float boneLength = XMVectorGetX(XMVector3Length(boneAxis));
-		boneAxis /= boneLength;
+		if (boneLength > 0.0001f)
+		{
+			boneAxis /= boneLength;
+		}
 		const float dragForce = spring.dragForce;
 		const float stiffnessForce = spring.stiffnessForce;
 		const XMVECTOR gravityDir = XMLoadFloat3(&spring.gravityDir);
@@ -9944,14 +9992,55 @@ namespace wi::scene
 		int cnt = 0;
 		for (uint32_t i = 0; i < colliders.GetCount(); ++i)
 		{
+			const Entity entityA = colliders.GetEntity(i);
 			const ColliderComponent& colliderA = colliders[i];
+			const HierarchyComponent* hierA = hierarchy.GetComponent(entityA);
+			const Entity parentA = hierA != nullptr ? hierA->parentID : INVALID_ENTITY;
+			const TransformComponent* transformA = transforms.GetComponent(entityA);
 			for (uint32_t j = i + 1; j < colliders.GetCount();)
 			{
+				const Entity entityB = colliders.GetEntity(j);
 				const ColliderComponent& colliderB = colliders[j];
-				if (std::memcmp(&colliderA, &colliderB, sizeof(ColliderComponent)) == 0)
+				const HierarchyComponent* hierB = hierarchy.GetComponent(entityB);
+				const Entity parentB = hierB != nullptr ? hierB->parentID : INVALID_ENTITY;
+				const TransformComponent* transformB = transforms.GetComponent(entityB);
+
+				const bool same_parent = (parentA == parentB);
+				const bool same_params =
+					colliderA._flags == colliderB._flags &&
+					colliderA.shape == colliderB.shape &&
+					colliderA.radius == colliderB.radius &&
+					colliderA.offset.x == colliderB.offset.x &&
+					colliderA.offset.y == colliderB.offset.y &&
+					colliderA.offset.z == colliderB.offset.z &&
+					colliderA.tail.x == colliderB.tail.x &&
+					colliderA.tail.y == colliderB.tail.y &&
+					colliderA.tail.z == colliderB.tail.z;
+
+				bool same_transform = true;
+				if (transformA != nullptr && transformB != nullptr)
+				{
+					same_transform =
+						transformA->translation_local.x == transformB->translation_local.x &&
+						transformA->translation_local.y == transformB->translation_local.y &&
+						transformA->translation_local.z == transformB->translation_local.z &&
+						transformA->rotation_local.x == transformB->rotation_local.x &&
+						transformA->rotation_local.y == transformB->rotation_local.y &&
+						transformA->rotation_local.z == transformB->rotation_local.z &&
+						transformA->rotation_local.w == transformB->rotation_local.w &&
+						transformA->scale_local.x == transformB->scale_local.x &&
+						transformA->scale_local.y == transformB->scale_local.y &&
+						transformA->scale_local.z == transformB->scale_local.z;
+				}
+				else if (transformA != transformB)
+				{
+					same_transform = false;
+				}
+
+				if (same_parent && same_params && same_transform)
 				{
 					cnt++;
-					colliders.Remove(colliders.GetEntity(j));
+					colliders.Remove(entityB);
 				}
 				else
 				{

@@ -2148,7 +2148,7 @@ namespace wi::scene
 			Capsule,
 			Plane,
 		};
-		Shape shape;
+		Shape shape = Shape::Sphere;
 
 		float radius = 0;
 		float padding0 = 0;

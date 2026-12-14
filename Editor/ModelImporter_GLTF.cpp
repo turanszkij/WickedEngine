@@ -501,6 +501,21 @@ void FlipZAxis(LoaderState& state)
 			}
 		}
 	}
+
+	// Flip collider local offsets/tails (local space must also be Z-flipped to match flipped parent transforms)
+	for (size_t i = 0; i < wiscene.colliders.GetCount(); ++i)
+	{
+		auto& collider = wiscene.colliders[i];
+		collider.offset.z *= -1.f;
+		collider.tail.z *= -1.f;
+	}
+
+	// Flip spring gravity direction
+	for (size_t i = 0; i < wiscene.springs.GetCount(); ++i)
+	{
+		auto& spring = wiscene.springs[i];
+		spring.gravityDir.z *= -1.f;
+	}
 }
 
 static const wi::unordered_set<std::string> SUPPORTED_EXTENSIONS = {
@@ -2258,6 +2273,12 @@ void Import_Extension_VRM(LoaderState& state)
 				{
 					const auto& boneGroup = boneGroups.Get(int(boneGroup_index));
 					SpringComponent component;
+					// VRM 0.0 spec defaults:
+					component.stiffnessForce = 1.0f;
+					component.dragForce = 0.4f;
+					component.gravityPower = 0.0f;
+					component.gravityDir = XMFLOAT3(0, -1, 0);
+					component.hitRadius = 0.02f;
 
 					if (boneGroup.Has("dragForce"))
 					{
@@ -2269,7 +2290,8 @@ void Import_Extension_VRM(LoaderState& state)
 						auto& value = boneGroup.Get("gravityDir");
 						if (value.Has("x"))
 						{
-							component.gravityDir.x = float(value.Get("x").GetNumberAsDouble());
+							// Negate X and Z to match rootEntity's 180-degree Y rotation (FlipZAxis will flip Z afterward):
+							component.gravityDir.x = -float(value.Get("x").GetNumberAsDouble());
 						}
 						if (value.Has("y"))
 						{
@@ -2277,7 +2299,7 @@ void Import_Extension_VRM(LoaderState& state)
 						}
 						if (value.Has("z"))
 						{
-							component.gravityDir.z = float(value.Get("z").GetNumberAsDouble());
+							component.gravityDir.z = -float(value.Get("z").GetNumberAsDouble());
 						}
 					}
 					//if (boneGroup.Has("center"))
@@ -2323,6 +2345,7 @@ void Import_Extension_VRM(LoaderState& state)
 									Entity colliderID = CreateEntity();
 									//component.colliders.push_back(colliderID); // for now, we will just use all colliders in the scene for every spring
 									ColliderComponent& collider_component = state.scene->colliders.Create(colliderID);
+									collider_component.shape = ColliderComponent::Shape::Sphere;
 									state.scene->transforms.Create(colliderID);
 									state.scene->layers.Create(colliderID);
 									state.scene->Component_Attach(colliderID, transformID, true);
@@ -2893,11 +2916,50 @@ void Import_Extension_VRMC(LoaderState& state)
 		// Colliders:
 		if (ext_vrmc_springbone->second.Has("colliders"))
 		{
+			bool warned_extended_collider = false;
 			const auto& colliders = ext_vrmc_springbone->second.Get("colliders");
 			for (size_t collider_index = 0; collider_index < colliders.ArrayLen(); ++collider_index)
 			{
 				const auto& collider = colliders.Get(int(collider_index));
 				ColliderComponent component;
+
+				// Check for VRMC_springBone_extended_collider on this collider:
+				// If it specifies an inside sphere/capsule or plane, skip importing the fallback shape
+				// (importing an inside collider's fallback sphere/capsule as an outside collider would push springs out of it).
+				if (collider.Has("extensions"))
+				{
+					const auto& extensions = collider.Get("extensions");
+					if (extensions.Has("VRMC_springBone_extended_collider"))
+					{
+						const auto& ext_collider = extensions.Get("VRMC_springBone_extended_collider");
+						bool unsupported_extended_shape = false;
+						if (ext_collider.Has("shape"))
+						{
+							const auto& ext_shape = ext_collider.Get("shape");
+							if (ext_shape.Has("sphere") && ext_shape.Get("sphere").Has("inside") && ext_shape.Get("sphere").Get("inside").Get<bool>())
+							{
+								unsupported_extended_shape = true;
+							}
+							else if (ext_shape.Has("capsule") && ext_shape.Get("capsule").Has("inside") && ext_shape.Get("capsule").Get("inside").Get<bool>())
+							{
+								unsupported_extended_shape = true;
+							}
+							else if (ext_shape.Has("plane"))
+							{
+								unsupported_extended_shape = true;
+							}
+						}
+						if (unsupported_extended_shape)
+						{
+							if (!warned_extended_collider)
+							{
+								wi::backlog::post("VRMC_springBone_extended_collider (inside sphere/capsule or plane) found in model, skipping unsupported collider(s).", wi::backlog::LogLevel::Warning);
+								warned_extended_collider = true;
+							}
+							continue;
+						}
+					}
+				}
 
 				if (collider.Has("shape"))
 				{
@@ -2993,10 +3055,17 @@ void Import_Extension_VRMC(LoaderState& state)
 				if (spring.Has("joints"))
 				{
 					const auto& joints = spring.Get("joints");
-					for (size_t joint_index = 0; joint_index < joints.ArrayLen(); ++joint_index)
+					// VRMC_springBone 1.0 spec: the last joint in `joints` is the tail endpoint of the chain and does not simulate a bone segment past itself.
+					for (size_t joint_index = 0; joint_index + 1 < joints.ArrayLen(); ++joint_index)
 					{
 						const auto& joint = joints.Get(int(joint_index));
 						SpringComponent component;
+						// VRMC_springBone 1.0 spec defaults:
+						component.stiffnessForce = 1.0f;
+						component.dragForce = 0.5f;
+						component.gravityPower = 0.0f;
+						component.gravityDir = XMFLOAT3(0, -1, 0);
+						component.hitRadius = 0.0f;
 						//component.colliders = colliderIDs; // for now, we will just use all colliders in the scene for every spring
 
 						if (joint.Has("dragForce"))
