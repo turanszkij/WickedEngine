@@ -564,12 +564,12 @@ namespace metal_internal
 		}
 		
 		MTL::ResourceOptions resource_options = {};
-		if (has_flag(desc.misc_flags, ResourceMiscFlag::TRANSIENT_ATTACHMENT))
+		if (has_flag(desc.misc_flags, ResourceMiscFlag::TRANSIENT_ATTACHMENT) && device->supportsFamily(MTL::GPUFamilyApple1))
 		{
 			resource_options |= MTL::ResourceStorageModeMemoryless;
 			descriptor->setStorageMode(MTL::StorageModeMemoryless);
 		}
-		if (desc.usage == Usage::DEFAULT && !device->hasUnifiedMemory())
+		else if (desc.usage == Usage::DEFAULT && !device->hasUnifiedMemory())
 		{
 			// Discrete GPU path:
 			resource_options |= MTL::ResourceStorageModePrivate;
@@ -1629,7 +1629,6 @@ using namespace metal_internal;
 		capabilities |= GraphicsDeviceCapability::SPARSE_TEXTURE3D;
 		capabilities |= GraphicsDeviceCapability::SPARSE_NULL_MAPPING;
 		capabilities |= GraphicsDeviceCapability::DEPTH_RESOLVE_MIN_MAX;
-		capabilities |= GraphicsDeviceCapability::STENCIL_RESOLVE_MIN_MAX;
 		capabilities |= GraphicsDeviceCapability::MESH_SHADER;
 		capabilities |= GraphicsDeviceCapability::COPY_BETWEEN_DIFFERENT_IMAGE_ASPECTS_NOT_SUPPORTED;
 		capabilities |= GraphicsDeviceCapability::VIDEO_DECODE_H264;
@@ -3994,9 +3993,12 @@ using namespace metal_internal;
 					{
 						stencil_attachment_descriptor = NS::TransferPtr(MTL::RenderPassStencilAttachmentDescriptor::alloc()->init());
 						stencil_attachment_descriptor->setTexture(internal_state->texture.get());
+						stencil_attachment_descriptor->setLevel(subresource.firstMip);
+						stencil_attachment_descriptor->setSlice(subresource.firstSlice);
 						stencil_attachment_descriptor->setClearStencil(image.texture->desc.clear.depth_stencil.stencil);
 						stencil_attachment_descriptor->setLoadAction(load_action);
 						stencil_attachment_descriptor->setStoreAction(store_action);
+						stencil_attachment_descriptor->setResolveTexture(nullptr);
 						descriptor->setStencilAttachment(stencil_attachment_descriptor.get());
 					}
 					break;
@@ -4016,11 +4018,37 @@ using namespace metal_internal;
 				case RenderPassImage::Type::RESOLVE_DEPTH:
 				{
 					Texture_Metal::Subresource& subresource = image.subresource < 0 ? internal_state->dsv : internal_state->subresources_dsv[image.subresource];
-					depth_attachment_descriptor->setResolveTexture(internal_state->texture.get());
-					depth_attachment_descriptor->setResolveLevel(subresource.firstMip);
-					depth_attachment_descriptor->setResolveSlice(subresource.firstSlice);
-					depth_attachment_descriptor->setStoreAction(depth_attachment_descriptor->storeAction() == MTL::StoreActionStore ? MTL::StoreActionStoreAndMultisampleResolve : MTL::StoreActionMultisampleResolve);
-					descriptor->setDepthAttachment(depth_attachment_descriptor.get());
+					if (image.depth_resolve_mode != RenderPassImage::DepthResolveMode::None)
+					{
+						depth_attachment_descriptor->setResolveTexture(internal_state->texture.get());
+						depth_attachment_descriptor->setResolveLevel(subresource.firstMip);
+						depth_attachment_descriptor->setResolveSlice(subresource.firstSlice);
+						switch (image.depth_resolve_mode)
+						{
+						default:
+						case RenderPassImage::DepthResolveMode::Min:
+							depth_attachment_descriptor->setDepthResolveFilter(MTL::MultisampleDepthResolveFilterMin);
+							break;
+						case RenderPassImage::DepthResolveMode::Max:
+							depth_attachment_descriptor->setDepthResolveFilter(MTL::MultisampleDepthResolveFilterMax);
+							break;
+						}
+						depth_attachment_descriptor->setStoreAction(depth_attachment_descriptor->storeAction() == MTL::StoreActionStore ? MTL::StoreActionStoreAndMultisampleResolve : MTL::StoreActionMultisampleResolve);
+						descriptor->setDepthAttachment(depth_attachment_descriptor.get());
+					}
+					if (image.stencil_resolve_mode != RenderPassImage::StencilResolveMode::None && stencil_attachment_descriptor)
+					{
+						stencil_attachment_descriptor->setResolveTexture(internal_state->texture.get());
+						stencil_attachment_descriptor->setResolveLevel(subresource.firstMip);
+						stencil_attachment_descriptor->setResolveSlice(subresource.firstSlice);
+						stencil_attachment_descriptor->setStencilResolveFilter(
+							image.depth_resolve_mode != RenderPassImage::DepthResolveMode::None ?
+							MTL::MultisampleStencilResolveFilterDepthResolvedSample :
+							MTL::MultisampleStencilResolveFilterSample0
+						);
+						stencil_attachment_descriptor->setStoreAction(stencil_attachment_descriptor->storeAction() == MTL::StoreActionStore ? MTL::StoreActionStoreAndMultisampleResolve : MTL::StoreActionMultisampleResolve);
+						descriptor->setStencilAttachment(stencil_attachment_descriptor.get());
+					}
 					break;
 				}
 				default:

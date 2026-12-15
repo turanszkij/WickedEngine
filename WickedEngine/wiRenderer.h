@@ -854,6 +854,11 @@ namespace wi::renderer
 		const AerialPerspectiveResources& res,
 		wi::graphics::CommandList cmd
 	);
+	void Postprocess_AerialPerspective_Blend(
+		const AerialPerspectiveResources& res,
+		wi::graphics::CommandList cmd,
+		const wi::graphics::Texture* primitiveID_msaa = nullptr
+	);
 	struct VolumetricCloudResources
 	{
 		mutable int frame = -1;
@@ -882,7 +887,8 @@ namespace wi::renderer
 	);
 	void Postprocess_VolumetricClouds_Upsample(
 		const VolumetricCloudResources& res,
-		wi::graphics::CommandList cmd
+		wi::graphics::CommandList cmd,
+		const wi::graphics::Texture* primitiveID_msaa = nullptr
 	);
 	void VolumetricClouds_Capture(
 		const wi::scene::Scene& scene,
@@ -1027,7 +1033,8 @@ namespace wi::renderer
 		const wi::graphics::Texture& output,
 		wi::graphics::CommandList cmd,
 		bool is_pixelshader = false,
-		float threshold = 1.0f
+		float threshold = 1.0f,
+		const wi::graphics::Texture* primitiveID_msaa = nullptr
 	);
 	void Postprocess_Downsample4x(
 		const wi::graphics::Texture& input,

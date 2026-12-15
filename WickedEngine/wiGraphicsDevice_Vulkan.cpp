@@ -7713,21 +7713,49 @@ using namespace vulkan_internal;
 			case RenderPassImage::Type::RESOLVE_DEPTH:
 			{
 				descriptor = subresource < 0 ? internal_state->dsv : internal_state->subresources_dsv[subresource];
-				depth_attachment.resolveImageView = descriptor.image_view;
-				stencil_attachment.resolveImageView = descriptor.image_view;
-				depth_attachment.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-				stencil_attachment.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-				switch (image.depth_resolve_mode)
+				if (image.depth_resolve_mode != RenderPassImage::DepthResolveMode::None)
 				{
-				default:
-				case RenderPassImage::DepthResolveMode::Min:
-					depth_attachment.resolveMode = VK_RESOLVE_MODE_MIN_BIT;
-					stencil_attachment.resolveMode = VK_RESOLVE_MODE_MIN_BIT;
-					break;
-				case RenderPassImage::DepthResolveMode::Max:
-					depth_attachment.resolveMode = VK_RESOLVE_MODE_MAX_BIT;
-					stencil_attachment.resolveMode = VK_RESOLVE_MODE_MAX_BIT;
-					break;
+					depth_attachment.resolveImageView = descriptor.image_view;
+					depth_attachment.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+					if (CheckCapability(GraphicsDeviceCapability::DEPTH_RESOLVE_MIN_MAX))
+					{
+						switch (image.depth_resolve_mode)
+						{
+						default:
+						case RenderPassImage::DepthResolveMode::Min:
+							depth_attachment.resolveMode = VK_RESOLVE_MODE_MIN_BIT;
+							break;
+						case RenderPassImage::DepthResolveMode::Max:
+							depth_attachment.resolveMode = VK_RESOLVE_MODE_MAX_BIT;
+							break;
+						}
+					}
+					else
+					{
+						depth_attachment.resolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
+					}
+				}
+				if (image.stencil_resolve_mode != RenderPassImage::StencilResolveMode::None && IsFormatStencilSupport(desc.format))
+				{
+					stencil_attachment.resolveImageView = descriptor.image_view;
+					stencil_attachment.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+					if (CheckCapability(GraphicsDeviceCapability::STENCIL_RESOLVE_MIN_MAX))
+					{
+						switch (image.stencil_resolve_mode)
+						{
+						default:
+						case RenderPassImage::StencilResolveMode::Min:
+							stencil_attachment.resolveMode = VK_RESOLVE_MODE_MIN_BIT;
+							break;
+						case RenderPassImage::StencilResolveMode::Max:
+							stencil_attachment.resolveMode = VK_RESOLVE_MODE_MAX_BIT;
+							break;
+						}
+					}
+					else
+					{
+						stencil_attachment.resolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
+					}
 				}
 			}
 			break;

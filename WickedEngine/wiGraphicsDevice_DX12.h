@@ -217,8 +217,12 @@ namespace wi::graphics
 			ID3D12Resource* resolve_src_ds = nullptr;
 			ID3D12Resource* resolve_dst_ds = nullptr;
 			DXGI_FORMAT resolve_ds_format = {};
+			D3D12_RESOLVE_MODE resolve_ds_mode = D3D12_RESOLVE_MODE_MIN;
+			DXGI_FORMAT resolve_stencil_format = {};
+			D3D12_RESOLVE_MODE resolve_stencil_mode = D3D12_RESOLVE_MODE_MIN;
 			wi::vector<D3D12_RENDER_PASS_ENDING_ACCESS_RESOLVE_SUBRESOURCE_PARAMETERS> resolve_subresources[D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
 			wi::vector<D3D12_RENDER_PASS_ENDING_ACCESS_RESOLVE_SUBRESOURCE_PARAMETERS> resolve_subresources_dsv = {};
+			wi::vector<D3D12_RENDER_PASS_ENDING_ACCESS_RESOLVE_SUBRESOURCE_PARAMETERS> resolve_subresources_stencil = {};
 			wi::vector<D3D12_RESOURCE_BARRIER> resolve_src_barriers;
 
 			void reset(uint32_t bufferindex)
@@ -249,9 +253,12 @@ namespace wi::graphics
 					resolve_subresources[i].clear();
 				}
 				resolve_subresources_dsv.clear();
+				resolve_subresources_stencil.clear();
 				resolve_src_barriers.clear();
 				resolve_src_ds = nullptr;
 				resolve_dst_ds = nullptr;
+				resolve_ds_format = DXGI_FORMAT_UNKNOWN;
+				resolve_stencil_format = DXGI_FORMAT_UNKNOWN;
 				shading_rate_image = nullptr;
 			}
 

@@ -96,6 +96,7 @@ namespace wi
 		mutable bool prerender_happened = false;
 		bool ocean_visible = false;
 		bool ocean_behind_clouds = false;
+		mutable bool distortion_rendered = false;
 
 		void RenderCameraComponents(wi::jobsystem::context& ctx) const;
 

@@ -1,25 +1,116 @@
 #include "globals.hlsli"
 #include "ShaderInterop_Postprocess.h"
+#ifdef MSAA
+#include "raytracingHF.hlsli"
+#endif // MSAA
 
 PUSHCONSTANT(postprocess, PostProcess);
 
 Texture2D<float4> cloud_current : register(t0);
 Texture2D<float2> cloud_depth_current : register(t1);
+#ifdef MSAA
+Texture2DMS<uint> input_primitiveID : register(t2);
+#endif // MSAA
 
 static const int UPSAMPLE_SAMPLE_RADIUS = 1;
 
 #define GAUSSIAN_SIGMA_SPATIAL 0.5
 #define GAUSSIAN_SIGMA_RANGE 1000.0
 
-half Gaussian(half x, half sigma)
+float Gaussian(float x, float sigma)
 {
 	return exp(-x * x / (2.0 * sigma * sigma));
 }
 
+#ifdef MSAA
+float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD, out uint coverage : SV_Coverage) : SV_Target
+#else
 float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
+#endif // MSAA
 {
 	const uint2 pixel = pos.xy;
-	const float depth = texture_depth[pixel];
+	float depth = texture_depth[pixel];
+
+#ifdef MSAA
+	uint2 prim_dim;
+	uint sampleCount;
+	input_primitiveID.GetDimensions(prim_dim.x, prim_dim.y, sampleCount);
+	const uint prim0 = input_primitiveID.Load(pixel, 0);
+
+	[branch]
+	if (postprocess.params1.x == 0)
+	{
+		// Pass 1: shade all MSAA samples matching sample 0 (uses already-resolved depthBuffer_Copy)
+		coverage = 1u;
+		for (uint sam = 1; sam < sampleCount; ++sam)
+		{
+			if (input_primitiveID.Load(pixel, sam) == prim0)
+			{
+				coverage |= 1u << sam;
+			}
+		}
+	}
+	else
+	{
+		// Pass 2: shade remaining MSAA edge samples that differ from sample 0
+		coverage = 0;
+		uint prim_other = 0;
+		bool found_other = false;
+		for (uint sam = 1; sam < sampleCount; ++sam)
+		{
+			uint prim = input_primitiveID.Load(pixel, sam);
+			if (prim != prim0)
+			{
+				coverage |= 1u << sam;
+				if (!found_other)
+				{
+					prim_other = prim;
+					found_other = true;
+				}
+			}
+		}
+		if (coverage == 0)
+		{
+			discard;
+		}
+		depth = 0.0;
+		[branch]
+		if (prim_other != 0)
+		{
+			PrimitiveID prim;
+			prim.init();
+			prim.unpack(prim_other);
+			[branch]
+			if (prim.instanceIndex < GetScene().instanceCount)
+			{
+				ShaderMeshInstance inst = load_instance(prim.instanceIndex);
+				uint geometryIndex = inst.geometryOffset + prim.subsetIndex;
+				[branch]
+				if (geometryIndex < GetScene().geometryCount)
+				{
+					ShaderGeometry geometry = load_geometry(geometryIndex);
+					[branch]
+					if (geometry.vb_pos_wind >= 0 && (geometry.vb_clu >= 0 || geometry.ib >= 0))
+					{
+						const uint3 tri = prim.tri();
+						Buffer<float4> buf = bindless_buffers_float4[NonUniformResourceIndex(descriptor_index(geometry.vb_pos_wind))];
+						float3 P0 = mul(inst.transform.GetMatrix(), float4(buf[tri.x].xyz, 1)).xyz;
+						float3 P1 = mul(inst.transform.GetMatrix(), float4(buf[tri.y].xyz, 1)).xyz;
+						float3 P2 = mul(inst.transform.GetMatrix(), float4(buf[tri.z].xyz, 1)).xyz;
+						RayDesc ray = CreateCameraRay(pixel);
+						float hit_depth;
+						bool is_backface;
+						compute_barycentrics(ray.Origin, ray.Direction, P0, P1, P2, hit_depth, is_backface);
+						float3 P = ray.Origin + ray.Direction * hit_depth;
+						float4 tmp = mul(GetCamera().view_projection, float4(P, 1));
+						tmp.xyz /= max(0.0001, tmp.w);
+						depth = saturate(tmp.z);
+					}
+				}
+			}
+		}
+	}
+#endif // MSAA
 	
 	const uint2 reprojectionCoord = pixel / 2;
 	
@@ -30,7 +121,8 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 	float tToDepthBuffer = length(depthWorldPosition - GetCamera().position);
 	
 	// If sky, set distance to infinite
-	tToDepthBuffer = depth == 0.0 ? FLT_MAX : tToDepthBuffer;
+	const bool is_sky = (depth == 0.0);
+	tToDepthBuffer = is_sky ? FLT_MAX : tToDepthBuffer;
 
 	// Adapted from upsample_bilateral_float4CS:
 	
@@ -75,10 +167,11 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 				float2 neighborReprojectionUV = (neighborReprojectionCoord + 0.5) / reprojectionResolution;
 			
 				half4 cloudResult = cloud_current.SampleLevel(sampler_linear_clamp, neighborReprojectionUV, 0);
-				half cloudDepth = cloud_depth_current[neighborReprojectionCoord].g;
+				float cloudDepth = cloud_depth_current[neighborReprojectionCoord].g;
 				
 				float spatialWeight = Gaussian(length(float2(offset)), GAUSSIAN_SIGMA_SPATIAL);
-				float rangeWeight = Gaussian(abs(tToDepthBuffer - cloudDepth), GAUSSIAN_SIGMA_RANGE);
+				float depthDelta = (is_sky && (isinf(cloudDepth) || cloudDepth >= FLT_MAX * 0.5)) ? 0.0 : abs(tToDepthBuffer - cloudDepth);
+				float rangeWeight = Gaussian(depthDelta, GAUSSIAN_SIGMA_RANGE);
 				float weight = spatialWeight * rangeWeight;
 				
 				color += cloudResult * weight;

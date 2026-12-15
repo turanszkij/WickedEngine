@@ -9,8 +9,8 @@ float4 main(VertexToPixel input) : SV_Target
 	ShaderEntity light = load_entity(directional_lights().first_item() + (uint)g_xColor.x);
 	
 	float2 ScreenCoord = input.pos2D.xy / input.pos2D.w * float2(0.5, -0.5) + 0.5;
-	float4 depths = texture_depth.GatherRed(sampler_point_clamp, ScreenCoord);
-	float depth = max(depths.x, max(depths.y, max(depths.z, depths.w)));
+	// Sample mip 1 (min depth) so raymarched depth matches depthBuffer_Copy mip 1 used in upsample_bilateralPS:
+	float depth = texture_depth.SampleLevel(sampler_point_clamp, ScreenCoord, 1).r;
 	float3 P = reconstruct_position(ScreenCoord, depth);
 	float3 V = GetCamera().frustum_corners.screen_to_nearplane(ScreenCoord) - P; // ortho support
 	float cameraDistance = length(V);
