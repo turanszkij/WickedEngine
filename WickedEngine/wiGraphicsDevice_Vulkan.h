@@ -177,6 +177,7 @@ namespace wi::graphics
 		VkPhysicalDeviceDepthClipEnableFeaturesEXT depth_clip_enable_features = {};
 		VkPhysicalDeviceImageViewMinLodFeaturesEXT image_view_min_lod_features = {};
 		VkPhysicalDeviceMeshShaderFeaturesEXT mesh_shader_features = {};
+		VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR compute_shader_derivatives_features = {};
 
 		struct VideoCapability
 		{
