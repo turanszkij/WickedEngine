@@ -37,7 +37,7 @@ jobs:
       run: |
         curl -sOSL https://github.com/ccache/ccache/releases/download/v$Env:CCACHE_VERSION/ccache-$Env:CCACHE_VERSION-windows-x86_64.zip
         Expand-Archive -LiteralPath "ccache-$env:CCACHE_VERSION-windows-x86_64.zip" -DestinationPath ".\ccache" -Force
-        mv ccache.exe cl.exe
+        Move-Item ".\ccache\ccache-$env:CCACHE_VERSION-windows-x86_64\ccache.exe" ".\cl.exe" -Force
         mv .github/workflows/Directory.Build.props.ghbuild Directory.Build.props
 
     - name: Initial compile
