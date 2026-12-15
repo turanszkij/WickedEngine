@@ -697,7 +697,10 @@ PipelineState PSO_lensflare;
 
 PipelineState PSO_downsampledepthbuffer;
 PipelineState PSO_upsample_bilateral;
+PipelineState PSO_upsample_bilateral_msaa;
 PipelineState PSO_volumetricclouds_upsample;
+PipelineState PSO_volumetricclouds_upsample_msaa;
+PipelineState PSO_aerialperspective_blend_msaa;
 PipelineState PSO_outline;
 PipelineState PSO_copyDepth;
 PipelineState PSO_copyStencilBit[8];
@@ -1013,9 +1016,12 @@ void LoadShaders()
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_RAYTRACE_DEBUGBVH], "raytrace_debugbvhPS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_DOWNSAMPLEDEPTHBUFFER], "downsampleDepthBuffer4xPS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_POSTPROCESS_UPSAMPLE_BILATERAL], "upsample_bilateralPS.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_POSTPROCESS_UPSAMPLE_BILATERAL_MSAA], "upsample_bilateralPS.cso", ShaderModel::SM_6_0, { "MSAA" }); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_POSTPROCESS_OUTLINE], "outlinePS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_LENSFLARE], "lensFlarePS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_POSTPROCESS_VOLUMETRICCLOUDS_UPSAMPLE], "volumetricCloud_upsamplePS.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_POSTPROCESS_VOLUMETRICCLOUDS_UPSAMPLE_MSAA], "volumetricCloud_upsamplePS.cso", ShaderModel::SM_6_0, { "MSAA" }); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_POSTPROCESS_AERIALPERSPECTIVE_BLEND_MSAA], "aerialPerspective_blendPS_MSAA.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_COPY_DEPTH], "copyDepthPS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_COPY_STENCIL_BIT], "copyStencilBitPS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_COPY_STENCIL_BIT_MSAA], "copyStencilBitPS.cso", ShaderModel::SM_6_0, {"MSAA"}); });
@@ -1140,6 +1146,7 @@ void LoadShaders()
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_UPSAMPLE_BILATERAL_FLOAT1], "upsample_bilateral_float1CS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_UPSAMPLE_BILATERAL_FLOAT4], "upsample_bilateral_float4CS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_DOWNSAMPLE4X], "downsample4xCS.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_DOWNSAMPLE4X_MSAA], "downsample4xCS.cso", ShaderModel::SM_6_0, { "MSAA" }); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_LINEARDEPTH], "lineardepthCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_NORMALSFROMDEPTH], "normalsfromdepthCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_SCREENSPACESHADOW], "screenspaceshadowCS.cso"); });
@@ -1586,6 +1593,9 @@ void LoadShaders()
 		desc.dss = &depthStencils[DSSTYPE_DEPTHDISABLED];
 
 		device->CreatePipelineState(&desc, &PSO_upsample_bilateral);
+
+		desc.ps = &shaders[PSTYPE_POSTPROCESS_UPSAMPLE_BILATERAL_MSAA];
+		device->CreatePipelineState(&desc, &PSO_upsample_bilateral_msaa);
 		});
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) {
 		PipelineStateDesc desc;
@@ -1596,6 +1606,12 @@ void LoadShaders()
 		desc.dss = &depthStencils[DSSTYPE_DEPTHDISABLED];
 
 		device->CreatePipelineState(&desc, &PSO_volumetricclouds_upsample);
+
+		desc.ps = &shaders[PSTYPE_POSTPROCESS_VOLUMETRICCLOUDS_UPSAMPLE_MSAA];
+		device->CreatePipelineState(&desc, &PSO_volumetricclouds_upsample_msaa);
+
+		desc.ps = &shaders[PSTYPE_POSTPROCESS_AERIALPERSPECTIVE_BLEND_MSAA];
+		device->CreatePipelineState(&desc, &PSO_aerialperspective_blend_msaa);
 		});
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) {
 		PipelineStateDesc desc;
@@ -10417,10 +10433,16 @@ void ResolveMSAADepthBuffer(const Texture& dst, const Texture& src, CommandList 
 	device->BindResource(&src, 0, cmd);
 	device->BindUAV(&dst, 0, cmd);
 
-	device->Barrier(GPUBarrier::Image(&dst, dst.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
-
-	device->ClearUAV(&dst, 0, cmd);
-	device->Barrier(GPUBarrier::Memory(&dst), cmd);
+	if (!has_flag(dst.desc.bind_flags, BindFlag::RENDER_TARGET) && !has_flag(dst.desc.bind_flags, BindFlag::DEPTH_STENCIL))
+	{
+		device->Barrier(GPUBarrier::Image(&dst, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS), cmd);
+	}
+	else
+	{
+		device->Barrier(GPUBarrier::Image(&dst, dst.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
+		device->ClearUAV(&dst, 0, cmd);
+		device->Barrier(GPUBarrier::Memory(&dst), cmd);
+	}
 
 	const TextureDesc& desc = src.GetDesc();
 
@@ -11856,7 +11878,7 @@ void Visibility_Prepare(
 		if (res.primitiveID_resolved)
 		{
 			device->BindUAV(res.primitiveID_resolved, 2, cmd);
-			device->Barrier(GPUBarrier::Image(res.primitiveID_resolved, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS), cmd);
+			device->Barrier(GPUBarrier::Image(res.primitiveID_resolved, res.primitiveID_resolved->desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
 			device->ClearUAV(res.primitiveID_resolved, 0, cmd);
 			device->Barrier(GPUBarrier::Memory(res.primitiveID_resolved), cmd);
 		}
@@ -16983,6 +17005,30 @@ void Postprocess_AerialPerspective(
 	wi::profiler::EndRange(range);
 	device->EventEnd(cmd);
 }
+void Postprocess_AerialPerspective_Blend(
+	const AerialPerspectiveResources& res,
+	CommandList cmd,
+	const Texture* primitiveID_msaa
+)
+{
+	device->EventBegin("Aerial Perspective Blend", cmd);
+	if (primitiveID_msaa != nullptr && primitiveID_msaa->IsValid() && primitiveID_msaa->desc.sample_count > 1)
+	{
+		BindCommonResources(cmd);
+		device->BindPipelineState(&PSO_aerialperspective_blend_msaa, cmd);
+		device->BindResource(&res.texture_output, 0, cmd);
+		device->BindResource(primitiveID_msaa, 1, cmd);
+		device->Draw(3, 0, cmd);
+	}
+	else
+	{
+		wi::image::Params fx;
+		fx.enableFullScreen();
+		fx.blendFlag = BLENDMODE_PREMULTIPLIED;
+		wi::image::Draw(&res.texture_output, fx, cmd);
+	}
+	device->EventEnd(cmd);
+}
 void CreateVolumetricCloudResources(VolumetricCloudResources& res, XMUINT2 resolution)
 {
 	res.ResetFrame();
@@ -17182,7 +17228,8 @@ void Postprocess_VolumetricClouds(
 }
 void Postprocess_VolumetricClouds_Upsample(
 	const VolumetricCloudResources& res,
-	CommandList cmd
+	CommandList cmd,
+	const Texture* primitiveID_msaa
 )
 {
 	device->EventBegin("Postprocess_VolumetricClouds_Upsample", cmd);
@@ -17209,13 +17256,30 @@ void Postprocess_VolumetricClouds_Upsample(
 
 	// Cloud upsample pass:
 	{
-		device->BindPipelineState(&PSO_volumetricclouds_upsample, cmd);
-		device->PushConstants(&postprocess, sizeof(postprocess), cmd);
-
 		device->BindResource(&res.texture_reproject[temporal_output], 0, cmd);
 		device->BindResource(&res.texture_reproject_depth[temporal_output], 1, cmd);
 
-		device->Draw(3, 0, cmd);
+		if (primitiveID_msaa != nullptr && primitiveID_msaa->IsValid() && primitiveID_msaa->desc.sample_count > 1)
+		{
+			device->BindPipelineState(&PSO_volumetricclouds_upsample_msaa, cmd);
+			device->BindResource(primitiveID_msaa, 2, cmd);
+
+			// Pass 1: shade interior and sample-0-matching edge samples
+			postprocess.params1.x = 0.0f;
+			device->PushConstants(&postprocess, sizeof(postprocess), cmd);
+			device->Draw(3, 0, cmd);
+
+			// Pass 2: shade remaining MSAA silhouette edge samples
+			postprocess.params1.x = 1.0f;
+			device->PushConstants(&postprocess, sizeof(postprocess), cmd);
+			device->Draw(3, 0, cmd);
+		}
+		else
+		{
+			device->BindPipelineState(&PSO_volumetricclouds_upsample, cmd);
+			device->PushConstants(&postprocess, sizeof(postprocess), cmd);
+			device->Draw(3, 0, cmd);
+		}
 	}
 
 	wi::profiler::EndRange(range);
@@ -18452,7 +18516,8 @@ void Postprocess_Upsample_Bilateral(
 	const Texture& output,
 	CommandList cmd,
 	bool pixelshader,
-	float threshold
+	float threshold,
+	const Texture* primitiveID_msaa
 )
 {
 	device->EventBegin("Postprocess_Upsample_Bilateral", cmd);
@@ -18480,10 +18545,29 @@ void Postprocess_Upsample_Bilateral(
 
 	if (pixelshader)
 	{
-		device->BindPipelineState(&PSO_upsample_bilateral, cmd);
-		device->PushConstants(&postprocess, sizeof(postprocess), cmd);
+		if (primitiveID_msaa != nullptr && primitiveID_msaa->IsValid() && primitiveID_msaa->desc.sample_count > 1)
+		{
+			BindCommonResources(cmd);
+			device->BindPipelineState(&PSO_upsample_bilateral_msaa, cmd);
+			device->BindResource(primitiveID_msaa, 3, cmd);
 
-		device->Draw(3, 0, cmd);
+			// Pass 1: shade interior and sample-0-matching edge samples
+			postprocess.params0.y = 0.0f;
+			device->PushConstants(&postprocess, sizeof(postprocess), cmd);
+			device->Draw(3, 0, cmd);
+
+			// Pass 2: shade remaining MSAA silhouette edge samples
+			postprocess.params0.y = 1.0f;
+			device->PushConstants(&postprocess, sizeof(postprocess), cmd);
+			device->Draw(3, 0, cmd);
+		}
+		else
+		{
+			device->BindPipelineState(&PSO_upsample_bilateral, cmd);
+			device->PushConstants(&postprocess, sizeof(postprocess), cmd);
+
+			device->Draw(3, 0, cmd);
+		}
 	}
 	else
 	{
@@ -18544,7 +18628,7 @@ void Postprocess_Downsample4x(
 {
 	device->EventBegin("Postprocess_Downsample4x", cmd);
 
-	device->BindComputeShader(&shaders[CSTYPE_POSTPROCESS_DOWNSAMPLE4X], cmd);
+	device->BindComputeShader(&shaders[input.desc.sample_count > 1 ? CSTYPE_POSTPROCESS_DOWNSAMPLE4X_MSAA : CSTYPE_POSTPROCESS_DOWNSAMPLE4X], cmd);
 
 	const TextureDesc& desc = output.GetDesc();
 
@@ -18563,10 +18647,18 @@ void Postprocess_Downsample4x(
 	};
 	device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
 
-	device->Barrier(GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
-
-	device->ClearUAV(&output, 0, cmd);
-	device->Barrier(GPUBarrier::Memory(&output), cmd);
+	const bool can_discard = !has_flag(output.desc.bind_flags, BindFlag::RENDER_TARGET) && !has_flag(output.desc.bind_flags, BindFlag::DEPTH_STENCIL);
+	const int mip = (can_discard && desc.mip_levels > 1) ? 0 : -1;
+	if (can_discard)
+	{
+		device->Barrier(GPUBarrier::Image(&output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS, mip), cmd);
+	}
+	else
+	{
+		device->Barrier(GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS, mip), cmd);
+		device->ClearUAV(&output, 0, cmd);
+		device->Barrier(GPUBarrier::Memory(&output), cmd);
+	}
 
 	device->Dispatch(
 		(desc.width + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE,
@@ -18575,7 +18667,7 @@ void Postprocess_Downsample4x(
 		cmd
 	);
 
-	device->Barrier(GPUBarrier::Image(&output, ResourceState::UNORDERED_ACCESS, output.desc.layout), cmd);
+	device->Barrier(GPUBarrier::Image(&output, ResourceState::UNORDERED_ACCESS, output.desc.layout, mip), cmd);
 
 	device->EventEnd(cmd);
 }

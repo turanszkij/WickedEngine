@@ -507,33 +507,6 @@ namespace wi::graphics
 			ret.device = this;
 			return ret;
 		}
-
-		WI_DISABLE_DEPRECATED_BEGIN
-		// Deprecated, kept for back-compat:
-		[[deprecated]]
-		bool CreateRenderPass(const RenderPassDesc* desc, RenderPass* renderpass) const
-		{
-			renderpass->valid = true;
-			renderpass->desc = *desc;
-			return true;
-		}
-		// Deprecated, kept for back-compat:
-		[[deprecated]]
-		void RenderPassBegin(const RenderPass* renderpass, CommandList cmd)
-		{
-			RenderPassFlags flags = {};
-			if (has_flag(renderpass->desc.flags, RenderPassDesc::Flags::ALLOW_UAV_WRITES))
-			{
-				flags |= RenderPassFlags::ALLOW_UAV_WRITES;
-			}
-			RenderPassImage rp[32] = {};
-			for (size_t i = 0; i < renderpass->desc.attachments.size(); ++i)
-			{
-				rp[i] = renderpass->desc.attachments[i];
-			}
-			RenderPassBegin(rp, (uint32_t)renderpass->desc.attachments.size(), cmd, flags);
-		}
-		WI_DISABLE_DEPRECATED_END
 	};
 
 
