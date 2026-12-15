@@ -32,7 +32,6 @@ jobs:
         restore-keys: ccache-win-
 
     - name: Install Ccache
-      shell: cmd
       run: |
         curl -sOSL https://github.com/ccache/ccache/releases/download/v$Env:CCACHE_VERSION/ccache-$Env:CCACHE_VERSION-windows-x86_64.zip
         Expand-Archive -LiteralPath "ccache-$env:CCACHE_VERSION-windows-x86_64.zip" -DestinationPath ".\ccache" -Force
