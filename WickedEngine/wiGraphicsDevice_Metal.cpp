@@ -564,12 +564,12 @@ namespace metal_internal
 		}
 		
 		MTL::ResourceOptions resource_options = {};
-		if (has_flag(desc.misc_flags, ResourceMiscFlag::TRANSIENT_ATTACHMENT))
+		if (has_flag(desc.misc_flags, ResourceMiscFlag::TRANSIENT_ATTACHMENT) && device->supportsFamily(MTL::GPUFamilyApple1))
 		{
 			resource_options |= MTL::ResourceStorageModeMemoryless;
 			descriptor->setStorageMode(MTL::StorageModeMemoryless);
 		}
-		if (desc.usage == Usage::DEFAULT && !device->hasUnifiedMemory())
+		else if (desc.usage == Usage::DEFAULT && !device->hasUnifiedMemory())
 		{
 			// Discrete GPU path:
 			resource_options |= MTL::ResourceStorageModePrivate;
@@ -3993,9 +3993,12 @@ using namespace metal_internal;
 					{
 						stencil_attachment_descriptor = NS::TransferPtr(MTL::RenderPassStencilAttachmentDescriptor::alloc()->init());
 						stencil_attachment_descriptor->setTexture(internal_state->texture.get());
+						stencil_attachment_descriptor->setLevel(subresource.firstMip);
+						stencil_attachment_descriptor->setSlice(subresource.firstSlice);
 						stencil_attachment_descriptor->setClearStencil(image.texture->desc.clear.depth_stencil.stencil);
 						stencil_attachment_descriptor->setLoadAction(load_action);
 						stencil_attachment_descriptor->setStoreAction(store_action);
+						stencil_attachment_descriptor->setResolveTexture(nullptr);
 						descriptor->setStencilAttachment(stencil_attachment_descriptor.get());
 					}
 					break;

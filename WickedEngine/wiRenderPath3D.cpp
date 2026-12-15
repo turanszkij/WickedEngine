@@ -653,9 +653,11 @@ namespace wi
 			frameCB.temporalaa_samplerotation = (x & 0x000000FF) | ((y & 0x000000FF) << 8);
 		}
 
+		const bool use_visibility_shading = visibility_shading_in_compute && getMSAASampleCount() == 1;
+
 		// Check whether visibility resources are required:
 		if (
-			visibility_shading_in_compute ||
+			use_visibility_shading ||
 			getSSREnabled() ||
 			getSSGIEnabled() ||
 			getRaytracedReflectionEnabled() ||
@@ -1502,7 +1504,8 @@ namespace wi
 				);
 			}
 
-			if (visibility_shading_in_compute)
+			const bool use_visibility_shading = visibility_shading_in_compute && getMSAASampleCount() == 1;
+			if (use_visibility_shading)
 			{
 				wi::renderer::Visibility_Shade(
 					visibilityResources,
@@ -1559,7 +1562,7 @@ namespace wi
 			uint32_t rp_count = 0;
 			rp[rp_count++] = RenderPassImage::RenderTarget(
 				&rtMain_render,
-				visibility_shading_in_compute ? RenderPassImage::LoadOp::LOAD : RenderPassImage::LoadOp::CLEAR
+				use_visibility_shading ? RenderPassImage::LoadOp::LOAD : RenderPassImage::LoadOp::CLEAR
 			);
 			if (getMSAASampleCount() > 1 && mesh_blend_active)
 			{
@@ -1580,7 +1583,7 @@ namespace wi
 			);
 			device->RenderPassBegin(rp, rp_count, cmd, RenderPassFlags::ALLOW_UAV_WRITES);
 
-			if (visibility_shading_in_compute)
+			if (use_visibility_shading)
 			{
 				// In visibility compute shading, the impostors must still be drawn using rasterization:
 				wi::renderer::DrawScene(
