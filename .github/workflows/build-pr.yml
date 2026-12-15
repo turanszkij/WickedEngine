@@ -34,8 +34,8 @@ jobs:
     - name: Install Ccache
       run: |
         curl -sOSL https://github.com/ccache/ccache/releases/download/v$Env:CCACHE_VERSION/ccache-$Env:CCACHE_VERSION-windows-x86_64.zip
-        unzip -qj ccache-$Env:CCACHE_VERSION-windows-x86_64.zip ccache-$Env:CCACHE_VERSION-windows-x86_64/ccache.exe
-        mv ccache.exe cl.exe
+        Expand-Archive -LiteralPath "ccache-$env:CCACHE_VERSION-windows-x86_64.zip" -DestinationPath ".\ccache" -Force
+        Move-Item ".\ccache\ccache-$env:CCACHE_VERSION-windows-x86_64\ccache.exe" ".\cl.exe" -Force
         mv .github/workflows/Directory.Build.props.ghbuild Directory.Build.props
 
     - name: Initial compile
