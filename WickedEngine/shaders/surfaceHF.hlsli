@@ -465,9 +465,6 @@ struct Surface
 			uvsets_dx = uvsets - attribute_at_bary(uv0, uv1, uv2, bary_quad_x);
 			uvsets_dy = uvsets - attribute_at_bary(uv0, uv1, uv2, bary_quad_y);
 			write_mipmap_feedback(materialIndex, uvsets_dx, uvsets_dy);
-#ifdef SVT_FEEDBACK_ONLY
-			material.textures[BASECOLORMAP].WriteVirtualFeedback(uvsets, uvsets_dx, uvsets_dy);
-#endif // SVT_FEEDBACK_ONLY
 #endif // SURFACE_LOAD_QUAD_DERIVATIVES
 		}
 

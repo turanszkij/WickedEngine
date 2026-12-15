@@ -1,7 +1,5 @@
 #define PRIMITIVEID_FROM_MESHLET_OPTIMIZED
 #define TEXTURE_SLOT_NONUNIFORM
-#define SURFACE_LOAD_QUAD_DERIVATIVES
-#define SVT_FEEDBACK_ONLY
 #include "globals.hlsli"
 #include "ShaderInterop_Renderer.h"
 #include "surfaceHF.hlsli"
@@ -60,8 +58,6 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 #endif // PRIMITIVEID_UNIFORM
 	
 	RayDesc ray = CreateCameraRay(pixel);
-	float3 rayDirection_quad_x = QuadReadAcrossX(ray.Direction);
-	float3 rayDirection_quad_y = QuadReadAcrossY(ray.Direction);
 
 	float depth = 0; // sky default
 	uint bin = SHADERTYPE_BIN_COUNT; // sky default
@@ -81,7 +77,7 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 		surface.init();
 
 		[branch]
-		if (surface.load(prim, ray.Origin, ray.Direction, rayDirection_quad_x, rayDirection_quad_y))
+		if (surface.load(prim, ray.Origin, ray.Direction))
 		{
 			float4 tmp = mul(camera.view_projection, float4(surface.P, 1));
 			tmp.xyz /= max(0.0001, tmp.w); // max: avoid nan
