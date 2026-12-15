@@ -26,10 +26,6 @@
 #define EARLY_DEPTH_STENCIL
 #endif // DISABLE_ALPHATEST
 
-#ifdef EARLY_DEPTH_STENCIL
-#define SVT_FEEDBACK
-#endif // EARLY_DEPTH_STENCIL
-
 #ifdef TERRAINBLENDED
 #define TEXTURE_SLOT_NONUNIFORM
 #endif // TERRAINBLENDED
@@ -573,10 +569,6 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 #ifdef OBJECTSHADER_USE_UVSETS
 	float4 uvsets = input.GetUVSets();
 #endif // OBJECTSHADER_USE_UVSETS
-
-#ifdef TILEDFORWARD
-	write_mipmap_feedback(push.materialIndex, ddx_coarse(uvsets), ddy_coarse(uvsets));
-#endif // TILEDFORWARD
 
 #ifdef OBJECTSHADER_USE_INSTANCEINDEX
 	ShaderMeshInstance meshinstance = load_instance(input.GetInstanceIndex());

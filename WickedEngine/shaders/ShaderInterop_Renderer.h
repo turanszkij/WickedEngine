@@ -421,6 +421,26 @@ struct alignas(16) ShaderTextureSlot
 
 		return tex.SampleGrad(sam, uv, uv_dx, uv_dy);
 	}
+	void WriteVirtualFeedback(in float4 uvsets, in float4 uvsets_dx, in float4 uvsets_dy)
+	{
+#ifndef DISABLE_SVT
+		[branch]
+		if (sparse_feedbackmap_descriptor >= 0 && sparse_residencymap_descriptor >= 0)
+		{
+			Texture2D<uint4> residency_map = bindless_textures_uint4[MakeUniformResourceIndex(sparse_residencymap_descriptor)];
+			float2 virtual_tile_count;
+			residency_map.GetDimensions(virtual_tile_count.x, virtual_tile_count.y);
+			float2 virtual_image_dim = virtual_tile_count * SVT_TILE_SIZE;
+			float2 uv = GetUVSet() == 0 ? uvsets.xy : uvsets.zw;
+			float2 uv_dx = GetUVSet() == 0 ? uvsets_dx.xy : uvsets_dx.zw;
+			float2 uv_dy = GetUVSet() == 0 ? uvsets_dy.xy : uvsets_dy.zw;
+			float virtual_lod = max(0, get_lod(virtual_image_dim, uv_dx, uv_dy, GetAnisotropy()) + SVT_MIP_BIAS);
+			RWTexture2D<uint> feedback_map = bindless_rwtextures_uint[MakeUniformResourceIndex(sparse_feedbackmap_descriptor)];
+			uint2 feedback_pixel = uv * virtual_tile_count;
+			InterlockedMin(feedback_map[feedback_pixel], uint(virtual_lod));
+		}
+#endif // DISABLE_SVT
+	}
 #endif // __cplusplus
 };
 
