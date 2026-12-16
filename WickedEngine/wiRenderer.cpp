@@ -3731,7 +3731,7 @@ void UpdateVisibility(Visibility& vis)
 					{
 						// Local stream compaction:
 						stream_compaction.list[stream_compaction.count++] = args.groupIndex;
-						if (light.IsVolumetricsEnabled())
+						if (light.IsVolumetricsEnabled() && !light.IsStatic())
 						{
 							vis.volumetriclight_request.store(true);
 						}
@@ -4657,6 +4657,8 @@ void UpdatePerFrameData(
 
 			const uint32_t decalIndex = vis.visibleDecals[vis.visibleDecals.size() - 1 - i]; // note: reverse order, for correct blending!
 			const DecalComponent& decal = vis.scene->decals[decalIndex];
+			if (decal.range < FLT_EPSILON)
+				continue;
 
 			shaderentity.layerMask = ~0u;
 
@@ -4738,6 +4740,8 @@ void UpdatePerFrameData(
 
 			const uint32_t probeIndex = vis.visibleEnvProbes[vis.visibleEnvProbes.size() - 1 - i]; // note: reverse order, for correct blending!
 			const EnvironmentProbeComponent& probe = vis.scene->probes[probeIndex];
+			if (probe.range < FLT_EPSILON)
+				continue;
 
 			shaderentity = {}; // zero out!
 			shaderentity.layerMask = ~0u;
@@ -4827,7 +4831,7 @@ void UpdatePerFrameData(
 
 			const uint32_t max_viewport_count = std::min(device->GetMaxViewportCount(), 16u);
 			const uint cascade_count = std::min(std::min(uint(light.cascade_distances.size() + vis.scene->character_dedicated_shadows.size()), MATRIXARRAY_COUNT - matrixCounter), max_viewport_count);
-			shaderentity.SetShadowCascadeCount(cascade_count);
+			shaderentity.SetShadowCascadeCount(shadowmap ? cascade_count : 0);
 
 			if (shadowmap && cascade_count > 0)
 			{
@@ -4849,7 +4853,7 @@ void UpdatePerFrameData(
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_STATIC);
 			}
 
-			if (light.IsVolumetricCloudsEnabled())
+			if (light.IsVolumetricCloudsEnabled() && !light.IsStatic())
 			{
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_VOLUMETRICCLOUDS);
 			}
@@ -4944,7 +4948,7 @@ void UpdatePerFrameData(
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_STATIC);
 			}
 
-			if (light.IsVolumetricCloudsEnabled())
+			if (light.IsVolumetricCloudsEnabled() && !light.IsStatic())
 			{
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_VOLUMETRICCLOUDS);
 			}
@@ -5033,7 +5037,7 @@ void UpdatePerFrameData(
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_STATIC);
 			}
 
-			if (light.IsVolumetricCloudsEnabled())
+			if (light.IsVolumetricCloudsEnabled() && !light.IsStatic())
 			{
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_VOLUMETRICCLOUDS);
 			}
@@ -5115,7 +5119,7 @@ void UpdatePerFrameData(
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_STATIC);
 			}
 
-			if (light.IsVolumetricCloudsEnabled())
+			if (light.IsVolumetricCloudsEnabled() && !light.IsStatic())
 			{
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_VOLUMETRICCLOUDS);
 			}
@@ -5147,6 +5151,8 @@ void UpdatePerFrameData(
 			ShaderEntity shaderentity = {};
 
 			const ColliderComponent& collider = vis.visibleColliders[i];
+			if (collider.shape == ColliderComponent::Shape::Sphere && collider.sphere.radius < FLT_EPSILON)
+				continue;
 			shaderentity.layerMask = collider.layerMask;
 
 			bool cullsphere_required = false;
@@ -6680,7 +6686,7 @@ void DrawVolumeLights(
 				continue;
 			type_idx++;
 
-			if (!light.IsVolumetricsEnabled())
+			if (!light.IsVolumetricsEnabled() || light.IsStatic())
 				continue;
 
 			switch (type)

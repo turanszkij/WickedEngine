@@ -397,6 +397,8 @@ void main(uint3 Gid : SV_GroupID, uint3 DTid : SV_DispatchThreadID, uint3 GTid :
 	for (uint i = begin + groupIndex; i < end; i += TILED_CULLING_THREADSIZE * TILED_CULLING_THREADSIZE)
 	{
 		ShaderSphere sphere = load_entityculling(i);
+		if (sphere.radius <= 0)
+			continue;
 		sphere.center = mul(camera.view, float4(sphere.center, 1)).xyz; // we can't store view space cullspheres because the array must work with any camera
 		if (SphereInsideFrustum(sphere, GroupFrustum, nearClipVS, maxDepthVS))
 		{

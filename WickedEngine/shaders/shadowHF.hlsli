@@ -352,11 +352,12 @@ inline bool furthest_cascade_volumetrics(inout ShaderEntity light, inout uint fu
 		return false;
 
 	light = load_entity(iterator.first_item());
-	furthestCascade = light.GetShadowCascadeCount() - 1;
+	const uint cascade_count = light.GetShadowCascadeCount();
 	
-	if (!light.IsStaticLight() && light.IsCastingShadow() && furthestCascade >= 0)
+	if (!light.IsStaticLight() && light.IsCastingShadow() && cascade_count > 0)
 	{
 		// We consider this light useless if it is static, is not casting shadow and if there are no available cascades
+		furthestCascade = cascade_count - 1;
 		return true;
 	}
 	

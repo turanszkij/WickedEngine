@@ -190,6 +190,8 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 		for (uint entity_index = iterator.first_item(); entity_index < iterator.end_item(); ++entity_index)
 		{
 			ShaderEntity light = load_entity(entity_index);
+			if (light.IsStaticLight())
+				continue;
 
 			half shadow_mask = 1;
 #if defined(SHADOW_MASK_ENABLED) && !defined(TRANSPARENT)
