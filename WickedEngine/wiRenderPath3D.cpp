@@ -1032,6 +1032,7 @@ namespace wi
 
 			device->RenderPassEnd(cmd);
 
+			RenderPrepassCustom(cmd);
 		});
 
 		// Main camera compute effects:
@@ -1056,6 +1057,8 @@ namespace wi
 				rtPrimitiveID_render,
 				cmd
 			);
+
+			RenderVisibilityCustom(cmd);
 
 			wi::renderer::ComputeTiledLightCulling(
 				tiledLightResources,
@@ -1625,6 +1628,8 @@ namespace wi
 				);
 				wi::profiler::EndRange(range); // Opaque Scene
 			}
+
+			RenderOpaqueCustom(cmd);
 
 			wi::renderer::DrawSky(*scene, cmd, false); // Note: volumetric cloud sampling disabled in sky shader, instead the postprocess will be used for a high quality effect
 

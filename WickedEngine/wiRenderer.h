@@ -318,6 +318,10 @@ namespace wi::renderer
 		const Visibility& vis,
 		wi::graphics::CommandList cmd
 	);
+	// Called once per shadow map batch in DrawShadowmaps(), inside the shadow atlas render pass, after the scene was drawn.
+	//	The batch's view_count cameras are bound in CameraCB (CBSLOT_RENDERER_CAMERA) and its viewports and scissors are bound, as for RENDERPASS_SHADOW.
+	using CustomShadowCallback = void(*)(const Visibility& vis, uint32_t view_count, wi::graphics::CommandList cmd, void* user_data);
+	void SetCustomShadowCallback(CustomShadowCallback callback, void* user_data);
 	// Draw debug world. You must also enable what parts to draw, eg. SetToDrawGridHelper, etc, see implementation for details what can be enabled.
 	void DrawDebugWorld(
 		const wi::scene::Scene& scene,
