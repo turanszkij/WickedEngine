@@ -6356,6 +6356,9 @@ Luna<SpringComponent_BindLua>::PropertyType SpringComponent_BindLua::properties[
 	lunaproperty(SpringComponent_BindLua, HitRadius),
 	lunaproperty(SpringComponent_BindLua, GravityPower),
 	lunaproperty(SpringComponent_BindLua, GravityDirection),
+	lunaproperty(SpringComponent_BindLua, LimitAngle),
+	lunaproperty(SpringComponent_BindLua, Stretchiness),
+	lunaproperty(SpringComponent_BindLua, Inertia),
 	{ NULL, NULL }
 };
 
@@ -6414,7 +6417,7 @@ int SpringComponent_BindLua::SetWindAffection(lua_State* L)
 int SpringComponent_BindLua::GetWindAffection(lua_State* L)
 {
 	wi::lua::SSetFloat(L, component->windForce);
-	return 0;
+	return 1;
 }
 
 

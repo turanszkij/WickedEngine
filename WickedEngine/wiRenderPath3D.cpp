@@ -1784,6 +1784,35 @@ namespace wi
 			});
 		}
 
+		// Determine whether distortion pass is needed before dispatching parallel RenderTransparents and RenderPostprocessChain jobs:
+		{
+			bool has_distortion = scene->weather.rain_amount > 0;
+			if (!has_distortion)
+			{
+				for (uint32_t emitterIndex : visibility_main.visibleEmitters)
+				{
+					if (scene->emitters[emitterIndex].shaderType == wi::EmittedParticleSystem::SOFT_DISTORTION)
+					{
+						has_distortion = true;
+						break;
+					}
+				}
+			}
+			if (!has_distortion)
+			{
+				for (size_t i = 0; i < scene->sprites.GetCount(); ++i)
+				{
+					const wi::Sprite& sprite = scene->sprites[i];
+					if (!sprite.IsHidden() && sprite.params.isExtractNormalMapEnabled())
+					{
+						has_distortion = true;
+						break;
+					}
+				}
+			}
+			distortion_rendered = has_distortion;
+		}
+
 		// Transparents, post processes, etc:
 		cmd = device->BeginCommandList();
 		if (cmd_ocean.IsValid())
@@ -2359,83 +2388,54 @@ namespace wi
 		device->RenderPassEnd(cmd);
 
 		// Distortion particles:
+		if (distortion_rendered)
 		{
-			bool has_distortion = scene->weather.rain_amount > 0;
-			if (!has_distortion)
+			if (rtWaterRipple.IsValid())
 			{
-				for (uint32_t emitterIndex : visibility_main.visibleEmitters)
-				{
-					if (scene->emitters[emitterIndex].shaderType == wi::EmittedParticleSystem::SOFT_DISTORTION)
-					{
-						has_distortion = true;
-						break;
-					}
-				}
-			}
-			if (!has_distortion)
-			{
-				for (size_t i = 0; i < scene->sprites.GetCount(); ++i)
-				{
-					const wi::Sprite& sprite = scene->sprites[i];
-					if (!sprite.IsHidden() && sprite.params.isExtractNormalMapEnabled())
-					{
-						has_distortion = true;
-						break;
-					}
-				}
+				device->Barrier(GPUBarrier::Aliasing(&rtWaterRipple, &rtParticleDistortion), cmd);
 			}
 
-			distortion_rendered = has_distortion;
-
-			if (has_distortion)
+			if (getMSAASampleCount() > 1)
 			{
-				if (rtWaterRipple.IsValid())
-				{
-					device->Barrier(GPUBarrier::Aliasing(&rtWaterRipple, &rtParticleDistortion), cmd);
-				}
-
-				if (getMSAASampleCount() > 1)
-				{
-					RenderPassImage rp[] = {
-						RenderPassImage::RenderTarget(&rtParticleDistortion_render, RenderPassImage::LoadOp::CLEAR, RenderPassImage::StoreOp::DONTCARE, ResourceState::RENDERTARGET, ResourceState::RENDERTARGET),
-						RenderPassImage::Resolve(&rtParticleDistortion),
-						RenderPassImage::DepthStencil(
-							&depthBuffer_Main,
-							RenderPassImage::LoadOp::LOAD,
-							RenderPassImage::StoreOp::STORE,
-							ResourceState::DEPTHSTENCIL,
-							ResourceState::DEPTHSTENCIL,
-							ResourceState::DEPTHSTENCIL
-						),
-					};
-					device->RenderPassBegin(rp, arraysize(rp), cmd);
-				}
-				else
-				{
-					RenderPassImage rp[] = {
-						RenderPassImage::RenderTarget(&rtParticleDistortion, RenderPassImage::LoadOp::CLEAR),
-						RenderPassImage::DepthStencil(
-							&depthBuffer_Main,
-							RenderPassImage::LoadOp::LOAD,
-							RenderPassImage::StoreOp::STORE,
-							ResourceState::DEPTHSTENCIL,
-							ResourceState::DEPTHSTENCIL,
-							ResourceState::DEPTHSTENCIL
-						),
-					};
-					device->RenderPassBegin(rp, arraysize(rp), cmd);
-				}
-
-				Viewport vp;
-				vp.width = (float)rtParticleDistortion.GetDesc().width;
-				vp.height = (float)rtParticleDistortion.GetDesc().height;
-				device->BindViewports(1, &vp, cmd);
-
-				wi::renderer::DrawSoftParticles(visibility_main, true, cmd);
-				wi::renderer::DrawSpritesAndFonts(*scene, *camera, true, cmd);
-
-				device->RenderPassEnd(cmd);
+				RenderPassImage rp[] = {
+					RenderPassImage::RenderTarget(&rtParticleDistortion_render, RenderPassImage::LoadOp::CLEAR, RenderPassImage::StoreOp::DONTCARE, ResourceState::RENDERTARGET, ResourceState::RENDERTARGET),
+					RenderPassImage::Resolve(&rtParticleDistortion),
+					RenderPassImage::DepthStencil(
+						&depthBuffer_Main,
+						RenderPassImage::LoadOp::LOAD,
+						RenderPassImage::StoreOp::STORE,
+						ResourceState::DEPTHSTENCIL,
+						ResourceState::DEPTHSTENCIL,
+						ResourceState::DEPTHSTENCIL
+					),
+				};
+				device->RenderPassBegin(rp, arraysize(rp), cmd);
 			}
+			else
+			{
+				RenderPassImage rp[] = {
+					RenderPassImage::RenderTarget(&rtParticleDistortion, RenderPassImage::LoadOp::CLEAR),
+					RenderPassImage::DepthStencil(
+						&depthBuffer_Main,
+						RenderPassImage::LoadOp::LOAD,
+						RenderPassImage::StoreOp::STORE,
+						ResourceState::DEPTHSTENCIL,
+						ResourceState::DEPTHSTENCIL,
+						ResourceState::DEPTHSTENCIL
+					),
+				};
+				device->RenderPassBegin(rp, arraysize(rp), cmd);
+			}
+
+			Viewport vp;
+			vp.width = (float)rtParticleDistortion.GetDesc().width;
+			vp.height = (float)rtParticleDistortion.GetDesc().height;
+			device->BindViewports(1, &vp, cmd);
+
+			wi::renderer::DrawSoftParticles(visibility_main, true, cmd);
+			wi::renderer::DrawSpritesAndFonts(*scene, *camera, true, cmd);
+
+			device->RenderPassEnd(cmd);
 		}
 
 		wi::renderer::Postprocess_Downsample4x(rtMain, rtSceneCopy, cmd);

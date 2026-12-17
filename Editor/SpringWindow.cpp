@@ -120,6 +120,33 @@ void SpringWindow::Create(EditorComponent* _editor)
 	}));
 	AddWidget(&hitradiusSlider);
 
+	limitAngleSlider.Create(0, 180, 0, 1800, "Cone limit (deg): ");
+	limitAngleSlider.SetTooltip("Maximum angle in degrees that the spring can deviate from its rest direction (0 = unlimited).");
+	limitAngleSlider.SetPos(XMFLOAT2(x, y += step));
+	limitAngleSlider.SetSize(XMFLOAT2(siz, hei));
+	limitAngleSlider.OnSlide(forEachSelected([] (auto spring, auto args) {
+		spring->limitAngle = wi::math::DegreesToRadians(args.fValue);
+	}));
+	AddWidget(&limitAngleSlider);
+
+	stretchinessSlider.Create(0, 1, 0, 100000, "Stretch: ");
+	stretchinessSlider.SetTooltip("Elastic stretch-squish factor (0 = rigid, >0 = soft).");
+	stretchinessSlider.SetPos(XMFLOAT2(x, y += step));
+	stretchinessSlider.SetSize(XMFLOAT2(siz, hei));
+	stretchinessSlider.OnSlide(forEachSelected([] (auto spring, auto args) {
+		spring->stretchiness = args.fValue;
+	}));
+	AddWidget(&stretchinessSlider);
+
+	inertiaSlider.Create(0, 1, 1, 100000, "World inertia: ");
+	inertiaSlider.SetTooltip("How much world-space root movement affects the spring (1 = full world space, 0 = local translation space).");
+	inertiaSlider.SetPos(XMFLOAT2(x, y += step));
+	inertiaSlider.SetSize(XMFLOAT2(siz, hei));
+	inertiaSlider.OnSlide(forEachSelected([] (auto spring, auto args) {
+		spring->inertia = args.fValue;
+	}));
+	AddWidget(&inertiaSlider);
+
 
 	SetMinimized(true);
 	SetVisible(false);
@@ -144,6 +171,9 @@ void SpringWindow::SetEntity(Entity entity)
 		windSlider.SetValue(spring->windForce);
 		gravitySlider.SetValue(spring->gravityPower);
 		hitradiusSlider.SetValue(spring->hitRadius);
+		limitAngleSlider.SetValue(wi::math::RadiansToDegrees(spring->limitAngle));
+		stretchinessSlider.SetValue(spring->stretchiness);
+		inertiaSlider.SetValue(spring->inertia);
 	}
 	else
 	{
@@ -164,5 +194,8 @@ void SpringWindow::ResizeLayout()
 	layout.add(windSlider);
 	layout.add(gravitySlider);
 	layout.add(hitradiusSlider);
+	layout.add(limitAngleSlider);
+	layout.add(stretchinessSlider);
+	layout.add(inertiaSlider);
 
 }

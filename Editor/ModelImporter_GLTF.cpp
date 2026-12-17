@@ -2302,11 +2302,14 @@ void Import_Extension_VRM(LoaderState& state)
 							component.gravityDir.z = -float(value.Get("z").GetNumberAsDouble());
 						}
 					}
-					//if (boneGroup.Has("center"))
-					//{
-					//	auto& value = boneGroup.Get("center");
-					//	center = float(value.GetNumberAsDouble());
-					//}
+					if (boneGroup.Has("center"))
+					{
+						int node = boneGroup.Get("center").GetNumberAsInt();
+						if (node >= 0 && node < (int)state.entityMap.size())
+						{
+							component.inertia = 0.0f;
+						}
+					}
 					if (boneGroup.Has("gravityPower"))
 					{
 						auto& value = boneGroup.Get("gravityPower");
@@ -3052,6 +3055,15 @@ void Import_Extension_VRMC(LoaderState& state)
 				//		}
 				//	}
 				//}
+				float spring_inertia = 1.0f;
+				if (spring.Has("center"))
+				{
+					int node = spring.Get("center").GetNumberAsInt();
+					if (node >= 0 && node < (int)state.entityMap.size())
+					{
+						spring_inertia = 0.0f;
+					}
+				}
 				if (spring.Has("joints"))
 				{
 					const auto& joints = spring.Get("joints");
@@ -3066,6 +3078,7 @@ void Import_Extension_VRMC(LoaderState& state)
 						component.gravityPower = 0.0f;
 						component.gravityDir = XMFLOAT3(0, -1, 0);
 						component.hitRadius = 0.0f;
+						component.inertia = spring_inertia;
 						//component.colliders = colliderIDs; // for now, we will just use all colliders in the scene for every spring
 
 						if (joint.Has("dragForce"))
@@ -3094,6 +3107,48 @@ void Import_Extension_VRMC(LoaderState& state)
 						{
 							auto& value = joint.Get("stiffness");
 							component.stiffnessForce = float(value.GetNumberAsDouble());
+						}
+						if (joint.Has("extensions"))
+						{
+							const auto& extensions = joint.Get("extensions");
+							if (extensions.Has("VRMC_springBone_limit"))
+							{
+								const auto& limit = extensions.Get("VRMC_springBone_limit");
+								if (limit.Has("limit"))
+								{
+									const auto& limit_obj = limit.Get("limit");
+									if (limit_obj.Has("cone") && limit_obj.Get("cone").Has("angle"))
+									{
+										component.limitAngle = clamp(float(limit_obj.Get("cone").Get("angle").GetNumberAsDouble()), 0.0f, XM_PI);
+									}
+									else if (limit_obj.Has("hinge") && limit_obj.Get("hinge").Has("angle"))
+									{
+										component.limitAngle = clamp(float(limit_obj.Get("hinge").Get("angle").GetNumberAsDouble()), 0.0f, XM_PI);
+									}
+									else if (limit_obj.Has("spherical"))
+									{
+										const auto& sph = limit_obj.Get("spherical");
+										float pitch = sph.Has("pitch") ? float(sph.Get("pitch").GetNumberAsDouble()) : 0.0f;
+										float yaw = sph.Has("yaw") ? float(sph.Get("yaw").GetNumberAsDouble()) : 0.0f;
+										component.limitAngle = clamp(std::max(pitch, yaw), 0.0f, XM_PI);
+									}
+								}
+								else if (limit.Has("cone") && limit.Get("cone").Has("angle"))
+								{
+									component.limitAngle = clamp(float(limit.Get("cone").Get("angle").GetNumberAsDouble()), 0.0f, XM_PI);
+								}
+								else if (limit.Has("hinge") && limit.Get("hinge").Has("angle"))
+								{
+									component.limitAngle = clamp(float(limit.Get("hinge").Get("angle").GetNumberAsDouble()), 0.0f, XM_PI);
+								}
+								else if (limit.Has("spherical"))
+								{
+									const auto& sph = limit.Get("spherical");
+									float pitch = sph.Has("pitch") ? float(sph.Get("pitch").GetNumberAsDouble()) : 0.0f;
+									float yaw = sph.Has("yaw") ? float(sph.Get("yaw").GetNumberAsDouble()) : 0.0f;
+									component.limitAngle = clamp(std::max(pitch, yaw), 0.0f, XM_PI);
+								}
+							}
 						}
 						if (joint.Has("node"))
 						{

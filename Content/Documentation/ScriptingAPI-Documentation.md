@@ -6080,6 +6080,9 @@ Describes an Inverse Kinematics effector.
     ---@field HitRadius number
     ---@field GravityPower number
     ---@field GravityDirection Vector
+    ---@field LimitAngle number
+    ---@field Stretchiness number
+    ---@field Inertia number
     local SpringComponent = {}
 
     --- Sets the stiffness.

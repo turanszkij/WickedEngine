@@ -941,6 +941,9 @@ namespace wi::lua::scene
 			HitRadius = FloatProperty(&component->hitRadius);
 			GravityPower = FloatProperty(&component->gravityPower);
 			GravityDirection = VectorProperty(&component->gravityDir);
+			LimitAngle = FloatProperty(&component->limitAngle);
+			Stretchiness = FloatProperty(&component->stretchiness);
+			Inertia = FloatProperty(&component->inertia);
 		}
 		
 		SpringComponent_BindLua(wi::scene::SpringComponent* component) :component(component)
@@ -955,12 +958,18 @@ namespace wi::lua::scene
 		FloatProperty DragForce;
 		FloatProperty HitRadius;
 		FloatProperty GravityPower;
+		FloatProperty LimitAngle;
+		FloatProperty Stretchiness;
+		FloatProperty Inertia;
 		VectorProperty GravityDirection;
 		
 		PropertyFunction(DragForce)
 		PropertyFunction(HitRadius)
 		PropertyFunction(GravityPower)
 		PropertyFunction(GravityDirection)
+		PropertyFunction(LimitAngle)
+		PropertyFunction(Stretchiness)
+		PropertyFunction(Inertia)
 
 		int SetStiffness(lua_State* L);
 		int SetDamping(lua_State* L);

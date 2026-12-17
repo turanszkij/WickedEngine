@@ -4167,6 +4167,8 @@ namespace wi::physics
 			if (!result.IsValid())
 				return;
 			Body* body = (Body*)result.physicsobject;
+			if (body->IsRigidBody() && !body->IsDynamic())
+				return;
 
 			auto internal_state = wi::allocator::make_shared<PickDragOperation_Jolt>();
 			internal_state->physics_scene = scene.physics_scene;

@@ -433,6 +433,24 @@ namespace wi::math
 	void ConstructTriangleEquilateral(float radius, XMFLOAT4& A, XMFLOAT4& B, XMFLOAT4& C);
 	void GetBarycentric(const XMVECTOR& p, const XMVECTOR& a, const XMVECTOR& b, const XMVECTOR& c, float &u, float &v, float &w, bool clamp = false);
 
+	inline XMVECTOR RotationFromTo(XMVECTOR from, XMVECTOR to)
+	{
+		const float dot = clamp(XMVectorGetX(XMVector3Dot(from, to)), -1.0f, 1.0f);
+		if (dot >= 0.99999f)
+			return XMQuaternionIdentity();
+		if (dot <= -0.99999f)
+		{
+			XMVECTOR fallback = std::abs(XMVectorGetY(from)) < 0.99f ? XMVectorSet(0, 1, 0, 0) : XMVectorSet(1, 0, 0, 0);
+			XMVECTOR axis = XMVector3Normalize(XMVector3Cross(from, fallback));
+			return XMQuaternionNormalize(XMQuaternionRotationNormal(axis, XM_PI));
+		}
+		XMVECTOR cross = XMVector3Cross(from, to);
+		const float cross_len_sq = XMVectorGetX(XMVector3LengthSq(cross));
+		if (cross_len_sq <= 1e-10f)
+			return XMQuaternionIdentity();
+		return XMQuaternionNormalize(XMQuaternionRotationNormal(cross / std::sqrt(cross_len_sq), XMScalarACos(dot)));
+	}
+
 	inline XMFLOAT3 GetPosition(const XMFLOAT4X4& _m)
 	{
 		return *((XMFLOAT3*)&_m._41);

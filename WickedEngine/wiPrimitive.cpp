@@ -356,10 +356,16 @@ namespace wi::primitive
 		XMVECTOR A = XMLoadFloat3(&center);
 		XMVECTOR B = XMLoadFloat3(&b.center);
 		XMVECTOR DIR = A - B;
-		XMVECTOR DIST = XMVector3Length(DIR);
-		DIR = DIR / DIST;
+		dist = XMVectorGetX(XMVector3Length(DIR));
+		if (dist > 1e-6f)
+		{
+			DIR /= dist;
+		}
+		else
+		{
+			DIR = XMVectorSet(0, 1, 0, 0);
+		}
 		XMStoreFloat3(&direction, DIR);
-		dist = XMVectorGetX(DIST);
 		dist = dist - radius - b.radius;
 		return dist < 0;
 	}
@@ -390,7 +396,14 @@ namespace wi::primitive
 		XMVECTOR C = XMLoadFloat3(&center);
 		XMVECTOR D = C - wi::math::ClosestPointOnLineSegment(A, B, C);
 		dist = XMVectorGetX(XMVector3Length(D));
-		D /= dist;
+		if (dist > 1e-6f)
+		{
+			D /= dist;
+		}
+		else
+		{
+			D = XMVectorSet(0, 1, 0, 0);
+		}
 		XMStoreFloat3(&direction, D);
 		dist = dist - radius - b.radius;
 		return dist < 0;

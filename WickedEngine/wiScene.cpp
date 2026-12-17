@@ -3284,27 +3284,38 @@ namespace wi::scene
 				continue;
 			}
 			if (character.left_foot != INVALID_ENTITY && character.right_foot != INVALID_ENTITY)
+			{
+				if (inverse_kinematics.Contains(character.left_foot))
+				{
+					inverse_kinematics.GetComponent(character.left_foot)->SetDisabled(false);
+				}
+				if (inverse_kinematics.Contains(character.right_foot))
+				{
+					inverse_kinematics.GetComponent(character.right_foot)->SetDisabled(false);
+				}
 				continue;
+			}
 			HumanoidComponent* humanoid = humanoids.GetComponent(character.humanoidEntity);
 			if (humanoid == nullptr)
 				continue;
 			character.left_foot = humanoid->bones[size_t(HumanoidComponent::HumanoidBone::LeftFoot)];
-			if (!inverse_kinematics.Contains(character.left_foot))
+			if (character.left_foot != INVALID_ENTITY && !inverse_kinematics.Contains(character.left_foot))
 			{
 				InverseKinematicsComponent& ik = inverse_kinematics.Create(character.left_foot);
 				ik.use_target_position = true;
 				ik.chain_length = 2;
-				ik.iteration_count = 10;
+				ik.iteration_count = 1;
 			}
 			character.right_foot = humanoid->bones[size_t(HumanoidComponent::HumanoidBone::RightFoot)];
-			if (!inverse_kinematics.Contains(character.right_foot))
+			if (character.right_foot != INVALID_ENTITY && !inverse_kinematics.Contains(character.right_foot))
 			{
 				InverseKinematicsComponent& ik = inverse_kinematics.Create(character.right_foot);
 				ik.use_target_position = true;
 				ik.chain_length = 2;
-				ik.iteration_count = 10;
+				ik.iteration_count = 1;
 			}
 		}
+		std::atomic_bool recompute_hierarchy{ false };
 		wi::jobsystem::Dispatch(ctx, (uint32_t)characters.GetCount(), 1, [&](wi::jobsystem::JobArgs args) {
 			CharacterComponent& character = characters[args.jobIndex];
 			if (!character.IsActive())
@@ -3325,9 +3336,8 @@ namespace wi::scene
 				layer = layercomponent->GetLayerMask();
 			}
 
-			float base_y = character.position.y;
-			Entity ik_foot = INVALID_ENTITY;
-			XMFLOAT3 ik_pos = XMFLOAT3(0, 0, 0);
+			const float base_y = character.position.y;
+			const float prev_foot_offset = character.foot_offset;
 			XMFLOAT3 left_pos = XMFLOAT3(0, 0, 0);
 			XMFLOAT3 right_pos = XMFLOAT3(0, 0, 0);
 			TransformComponent* left_transform = transforms.GetComponent(character.left_foot);
@@ -3338,99 +3348,145 @@ namespace wi::scene
 				right_pos = right_transform->GetPosition();
 			}
 
+			// Measure each foot's current animated height above the character's floor plane
+			const float anim_floor_y = base_y + prev_foot_offset;
+			const float left_anim_height = std::max(0.0f, left_pos.y - anim_floor_y);
+			const float right_anim_height = std::max(0.0f, right_pos.y - anim_floor_y);
+
+			const float root_blend = dt == 0.0f ? 1.0f : (1.0f - std::exp(-12.0f * dt));
+			const float foot_blend = dt == 0.0f ? 1.0f : (1.0f - std::exp(-20.0f * dt));
+
+			RayIntersectionResult left_result;
+			RayIntersectionResult right_result;
+			bool left_hit = false;
+			bool right_hit = false;
+
 			if (character.IsFootPlacementEnabled() && character.ground_intersect)
 			{
-				// Compute root offset :
-				// I determine which foot wants to step on lower ground, that will offset whole root downwards
-				// 	The other foot will be the upper foot which will be later attached an Inverse Kinematics(IK) effector
 				Capsule character_capsule = character.GetCapsule();
-				Ray left_ray(XMFLOAT3(left_pos.x, character_capsule.base.y + 0.5f, left_pos.z), XMFLOAT3(0, -1, 0), 0, 1);
-				Ray right_ray(XMFLOAT3(right_pos.x, character_capsule.base.y + 0.5f, right_pos.z), XMFLOAT3(0, -1, 0), 0, 1);
-				RayIntersectionResult left_result = Intersects(left_ray, FILTER_NAVIGATION_MESH | FILTER_COLLIDER, ~layer);
-				RayIntersectionResult right_result = Intersects(right_ray, FILTER_NAVIGATION_MESH | FILTER_COLLIDER, ~layer);
-				float left_diff = 0;
-				float right_diff = 0;
-				if (left_result.entity != INVALID_ENTITY)
+				const float ray_height = std::max(0.5f, character.height * 0.4f);
+				Ray left_ray(XMFLOAT3(left_pos.x, character_capsule.base.y + ray_height, left_pos.z), XMFLOAT3(0, -1, 0), 0, ray_height * 2.0f);
+				Ray right_ray(XMFLOAT3(right_pos.x, character_capsule.base.y + ray_height, right_pos.z), XMFLOAT3(0, -1, 0), 0, ray_height * 2.0f);
+				left_result = Intersects(left_ray, FILTER_NAVIGATION_MESH | FILTER_COLLIDER, ~layer);
+				right_result = Intersects(right_ray, FILTER_NAVIGATION_MESH | FILTER_COLLIDER, ~layer);
+				left_hit = left_result.entity != INVALID_ENTITY;
+				right_hit = right_result.entity != INVALID_ENTITY;
+
+				const float max_step = character.height * 0.4f;
+				const float left_diff = left_hit ? clamp(left_result.position.y - base_y, -max_step, max_step) : 0.0f;
+				const float right_diff = right_hit ? clamp(right_result.position.y - base_y, -max_step, max_step) : 0.0f;
+
+				float diff = 0.0f;
+				if (left_hit && right_hit)
 				{
-					left_diff = left_result.position.y - base_y;
+					diff = std::min(left_diff, right_diff);
 				}
-				if (right_result.entity != INVALID_ENTITY)
+				else if (left_hit)
 				{
-					right_diff = right_result.position.y - base_y;
+					diff = left_diff;
 				}
-				float diff = left_diff;
-				if (left_result.position.y > right_result.position.y + 0.01f)
+				else if (right_hit)
 				{
 					diff = right_diff;
-					if (left_result.entity != INVALID_ENTITY)
-					{
-						ik_foot = character.left_foot;
-						ik_pos = left_result.position;
-					}
 				}
-				else
-				{
-					if (right_result.entity != INVALID_ENTITY)
-					{
-						ik_foot = character.right_foot;
-						ik_pos = right_result.position;
-					}
-				}
-				character.foot_offset = wi::math::Lerp(character.foot_offset, diff, saturate(5 * dt));
+				character.foot_offset = wi::math::Lerp(character.foot_offset, diff, root_blend);
 			}
 			else
 			{
-				character.foot_offset = wi::math::Lerp(character.foot_offset, 0.0f, saturate(5 * dt));
+				character.foot_offset = wi::math::Lerp(character.foot_offset, 0.0f, root_blend);
 			}
 
 			TransformComponent* humanoid_transform = transforms.GetComponent(character.humanoidEntity);
 			if (humanoid_transform != nullptr)
 			{
-				// Offset root transform to lower foot pos:
-				humanoid_transform->translation_local.y = character.foot_offset;
-				humanoid_transform->SetDirty();
+				if (std::abs(humanoid_transform->translation_local.y - character.foot_offset) > 1e-5f)
+				{
+					humanoid_transform->translation_local.y = character.foot_offset;
+					humanoid_transform->SetDirty();
+					recompute_hierarchy.store(true);
+				}
 			}
 
-			const float foot_blend = dt == 0.0f ? 1.0f : saturate(0.5f * dt * 60.0f); // teleport immediately when dt is 0 (initial placement)
+			// Compute post-root-offset animated foot positions and raise either foot that is below terrain:
+			const float offset_delta = character.foot_offset - prev_foot_offset;
+			auto update_foot_ik = [&](Entity foot_entity, const XMFLOAT3& foot_pos, float anim_height, bool hit, const RayIntersectionResult& result) {
+				if (!inverse_kinematics.Contains(foot_entity))
+					return;
+				InverseKinematicsComponent& ik = *inverse_kinematics.GetComponent(foot_entity);
+				XMFLOAT3 anim_pos = foot_pos;
+				anim_pos.y += offset_delta;
 
-			// Ease out inverse kinematics by default:
-			if (inverse_kinematics.Contains(character.left_foot))
-			{
-				InverseKinematicsComponent& ik = *inverse_kinematics.GetComponent(character.left_foot);
-				ik.target_position = wi::math::Lerp(ik.target_position, left_pos, foot_blend);
-			}
-			if (inverse_kinematics.Contains(character.right_foot))
-			{
-				InverseKinematicsComponent& ik = *inverse_kinematics.GetComponent(character.right_foot);
-				ik.target_position = wi::math::Lerp(ik.target_position, right_pos, foot_blend);
-			}
+				float desired_y_offset = 0.0f;
+				XMFLOAT3 desired_normal = XMFLOAT3(0, 1, 0);
+				float desired_normal_weight = 0.0f;
 
-			// The upper foot will use IK:
-			if (ik_foot != INVALID_ENTITY && inverse_kinematics.Contains(ik_foot))
-			{
-				InverseKinematicsComponent& ik = *inverse_kinematics.GetComponent(ik_foot);
-				ik_pos.y += 0.16f;
-				ik.target_position = wi::math::Lerp(ik.target_position, ik_pos, foot_blend);
-#if 0
-				// Debug draw foot target:
-				locker.lock();
-				wi::renderer::RenderablePoint point;
-				point.position = ik.target_position;
-				point.color = XMFLOAT4(1, 1, 0, 1);
-				point.size = 0.1f;
-				wi::renderer::DrawPoint(point);
-				locker.unlock();
-#endif
-			}
+				if (hit)
+				{
+					const float ground_target_y = result.position.y + anim_height;
+					if (ground_target_y > anim_pos.y + 0.002f)
+					{
+						desired_y_offset = ground_target_y - anim_pos.y;
+					}
+					if (result.normal.y > 0.5f)
+					{
+						desired_normal = result.normal;
+						// Fade out slope alignment as the foot lifts off the ground during walk/run:
+						const float foot_lift = std::max(0.0f, anim_height - character.height * 0.1f);
+						desired_normal_weight = saturate(1.0f - foot_lift / std::max(0.05f, character.height * 0.1f));
+					}
+				}
+
+				ik.target_y_offset = wi::math::Lerp(ik.target_y_offset, desired_y_offset, foot_blend);
+				ik.target_position = anim_pos;
+				ik.target_position.y += ik.target_y_offset;
+
+				XMVECTOR N = XMVector3Normalize(XMVectorLerp(XMLoadFloat3(&ik.target_normal), XMLoadFloat3(&desired_normal), foot_blend));
+				XMStoreFloat3(&ik.target_normal, N);
+				ik.normal_align_weight = wi::math::Lerp(ik.normal_align_weight, desired_normal_weight, foot_blend);
+			};
+
+			update_foot_ik(character.left_foot, left_pos, left_anim_height, left_hit, left_result);
+			update_foot_ik(character.right_foot, right_pos, right_anim_height, right_hit, right_result);
 		});
 		wi::jobsystem::Wait(ctx);
 
 		if (inverse_kinematics.GetCount() > 0 || humanoids.GetCount() > 0)
 		{
 			transforms_temp = transforms.GetComponentArray(); // make copy
-		}
 
-		std::atomic_bool recompute_hierarchy{ false };
+			// Refresh transforms_temp for characters whose foot_offset modified humanoidEntity so IK solves on current-frame root height:
+			auto refresh_world_recursive = [&](auto&& self, Entity e) -> void {
+				size_t idx = transforms.GetIndex(e);
+				if (idx == INVALID_INDEX)
+					return;
+				const HierarchyComponent* h = hierarchy.GetComponent(e);
+				if (h != nullptr && h->parentID != INVALID_ENTITY)
+				{
+					self(self, h->parentID);
+					size_t pidx = transforms.GetIndex(h->parentID);
+					if (pidx != INVALID_INDEX)
+					{
+						transforms_temp[idx].UpdateTransform_Parented(transforms_temp[pidx]);
+						return;
+					}
+				}
+				transforms_temp[idx].UpdateTransform();
+			};
+			for (size_t i = 0; i < characters.GetCount(); ++i)
+			{
+				const CharacterComponent& character = characters[i];
+				if (!character.IsActive() || character.humanoidEntity == INVALID_ENTITY)
+					continue;
+				if (character.left_foot != INVALID_ENTITY)
+				{
+					refresh_world_recursive(refresh_world_recursive, character.left_foot);
+				}
+				if (character.right_foot != INVALID_ENTITY)
+				{
+					refresh_world_recursive(refresh_world_recursive, character.right_foot);
+				}
+			}
+		}
 
 		wi::jobsystem::Dispatch(ctx,(uint32_t)inverse_kinematics.GetCount(),1,[this, &recompute_hierarchy](wi::jobsystem::JobArgs args){
 			const InverseKinematicsComponent& ik = inverse_kinematics[args.jobIndex];
@@ -3455,6 +3511,170 @@ namespace wi::scene
 					return;
 				TransformComponent& target = transforms_temp[target_index];
 				target_pos = target.GetPositionV();
+			}
+
+			auto apply_world_rotation = [&](TransformComponent& t, Entity e, XMVECTOR Q) {
+				t.ApplyTransform();
+				t.Rotate(Q);
+				t.UpdateTransform();
+				const HierarchyComponent* h = hierarchy.GetComponent(e);
+				if (h != nullptr)
+				{
+					size_t parent_index = transforms.GetIndex(h->parentID);
+					if (parent_index != INVALID_INDEX)
+					{
+						XMMATRIX pinv = XMMatrixInverse(nullptr, XMLoadFloat4x4(&transforms_temp[parent_index].world));
+						t.MatrixTransform(pinv);
+					}
+				}
+			};
+
+			// Analytical (non-iterative) 2-bone leg IK for humanoid feet:
+			if (ik.chain_length == 2)
+			{
+				const HumanoidComponent* matched_humanoid = nullptr;
+				for (size_t humanoid_idx = 0; humanoid_idx < humanoids.GetCount(); ++humanoid_idx)
+				{
+					const HumanoidComponent& humanoid = humanoids[humanoid_idx];
+					if (entity == humanoid.bones[(size_t)HumanoidComponent::HumanoidBone::LeftFoot] ||
+						entity == humanoid.bones[(size_t)HumanoidComponent::HumanoidBone::RightFoot])
+					{
+						matched_humanoid = &humanoid;
+						break;
+					}
+				}
+
+				if (matched_humanoid != nullptr)
+				{
+					Entity lower_entity = hier->parentID;
+					size_t lower_index = transforms.GetIndex(lower_entity);
+					const HierarchyComponent* hier_lower = hierarchy.GetComponent(lower_entity);
+					if (lower_index != INVALID_INDEX && hier_lower != nullptr)
+					{
+						Entity upper_entity = hier_lower->parentID;
+						size_t upper_index = transforms.GetIndex(upper_entity);
+						if (upper_index != INVALID_INDEX)
+						{
+							recompute_hierarchy.store(true);
+
+							TransformComponent& upper_transform = transforms_temp[upper_index];
+							TransformComponent& lower_transform = transforms_temp[lower_index];
+							TransformComponent& foot_transform = transform;
+
+							const XMVECTOR P_A = upper_transform.GetPositionV();
+							const XMVECTOR P_B = lower_transform.GetPositionV();
+							const XMVECTOR P_C = foot_transform.GetPositionV();
+
+							const XMVECTOR AB = P_B - P_A;
+							const XMVECTOR BC = P_C - P_B;
+							const float L1 = XMVectorGetX(XMVector3Length(AB));
+							const float L2 = XMVectorGetX(XMVector3Length(BC));
+							const XMVECTOR AT = target_pos - P_A;
+							const float D = XMVectorGetX(XMVector3Length(AT));
+							const bool needs_leg_ik = XMVectorGetX(XMVector3LengthSq(target_pos - P_C)) > 1e-6f;
+
+							if (needs_leg_ik && L1 > 1e-5f && L2 > 1e-5f && D > 1e-5f)
+							{
+								const XMVECTOR u = AT / D;
+								const float D_min = std::abs(L1 - L2) + 0.001f * (L1 + L2);
+								const float D_max = (L1 + L2) * 0.999f;
+								const float D_clamped = clamp(D, D_min, D_max);
+
+								// Law of cosines for hip bend angle:
+								const float cos_alpha = clamp((L1 * L1 + D_clamped * D_clamped - L2 * L2) / (2.0f * L1 * D_clamped), -1.0f, 1.0f);
+								const float sin_alpha = std::sqrt(std::max(0.0f, 1.0f - cos_alpha * cos_alpha));
+
+								// Compute rig-independent character forward vector from hip span (RightHip - LeftHip) x Up:
+								XMVECTOR pole_forward = XMVectorSet(0, 0, 1, 0);
+								size_t lhip_idx = transforms.GetIndex(matched_humanoid->bones[(size_t)HumanoidComponent::HumanoidBone::LeftUpperLeg]);
+								size_t rhip_idx = transforms.GetIndex(matched_humanoid->bones[(size_t)HumanoidComponent::HumanoidBone::RightUpperLeg]);
+								if (lhip_idx != INVALID_INDEX && rhip_idx != INVALID_INDEX)
+								{
+									XMVECTOR right_vec = transforms_temp[rhip_idx].GetPositionV() - transforms_temp[lhip_idx].GetPositionV();
+									XMVECTOR up_vec = XMVectorSet(0, 1, 0, 0);
+									XMVECTOR fwd = XMVector3Cross(right_vec, up_vec);
+									if (XMVectorGetX(XMVector3LengthSq(fwd)) > 1e-8f)
+									{
+										pole_forward = XMVector3Normalize(fwd);
+									}
+								}
+
+								// Blend with current animated knee bend if it bends forward, so natural side-step/turn knee orientation is preserved:
+								XMVECTOR pole = pole_forward;
+								const XMVECTOR AC = P_C - P_A;
+								const float AC_len_sq = XMVectorGetX(XMVector3LengthSq(AC));
+								if (AC_len_sq > 1e-8f)
+								{
+									const XMVECTOR ac_dir = AC / std::sqrt(AC_len_sq);
+									const XMVECTOR anim_bend = AB - ac_dir * XMVector3Dot(AB, ac_dir);
+									const float bend_len_sq = XMVectorGetX(XMVector3LengthSq(anim_bend));
+									if (bend_len_sq > (0.02f * L1) * (0.02f * L1))
+									{
+										const XMVECTOR anim_bend_dir = anim_bend / std::sqrt(bend_len_sq);
+										if (XMVectorGetX(XMVector3Dot(anim_bend_dir, pole_forward)) > 0.0f)
+										{
+											pole = XMVector3Normalize(pole_forward * 0.5f + anim_bend_dir * 0.5f);
+										}
+									}
+								}
+
+								// Project pole perpendicular to hip->target axis:
+								XMVECTOR pole_perp = pole - u * XMVector3Dot(pole, u);
+								float pole_len_sq = XMVectorGetX(XMVector3LengthSq(pole_perp));
+								if (pole_len_sq <= 1e-8f)
+								{
+									XMVECTOR fallback_up = XMVectorSet(0, 1, 0, 0);
+									pole_perp = fallback_up - u * XMVector3Dot(fallback_up, u);
+									pole_len_sq = XMVectorGetX(XMVector3LengthSq(pole_perp));
+								}
+								if (pole_len_sq > 1e-8f)
+								{
+									const XMVECTOR p = pole_perp / std::sqrt(pole_len_sq);
+									const XMVECTOR v1 = XMVector3Normalize(u * cos_alpha + p * sin_alpha);
+									const XMVECTOR P_B_new = P_A + v1 * L1;
+									const XMVECTOR P_C_new = P_A + u * D_clamped;
+									const XMVECTOR v2 = XMVector3Normalize(P_C_new - P_B_new);
+
+									// 1. Rotate UpperLeg to point toward new knee position:
+									const XMVECTOR Q_upper = wi::math::RotationFromTo(AB / L1, v1);
+									apply_world_rotation(upper_transform, upper_entity, Q_upper);
+									lower_transform.UpdateTransform_Parented(upper_transform);
+									foot_transform.UpdateTransform_Parented(lower_transform);
+
+									// 2. Rotate LowerLeg to point toward new foot position:
+									const XMVECTOR BC_after = foot_transform.GetPositionV() - lower_transform.GetPositionV();
+									const float BC_after_len = XMVectorGetX(XMVector3Length(BC_after));
+									if (BC_after_len > 1e-5f)
+									{
+										const XMVECTOR Q_lower = wi::math::RotationFromTo(BC_after / BC_after_len, v2);
+										apply_world_rotation(lower_transform, lower_entity, Q_lower);
+										foot_transform.UpdateTransform_Parented(lower_transform);
+									}
+								}
+							}
+
+							// 3. Align foot to ground slope normal when planted:
+							if (ik.normal_align_weight > 0.001f)
+							{
+								const XMVECTOR up = XMVectorSet(0, 1, 0, 0);
+								const XMVECTOR target_n = XMVector3Normalize(XMLoadFloat3(&ik.target_normal));
+								const float dot_n = clamp(XMVectorGetX(XMVector3Dot(up, target_n)), -1.0f, 1.0f);
+								if (dot_n < 0.9999f)
+								{
+									XMVECTOR cross_n = XMVector3Cross(up, target_n);
+									const float cross_len_sq = XMVectorGetX(XMVector3LengthSq(cross_n));
+									if (cross_len_sq > 1e-8f)
+									{
+										const float tilt_angle = std::min(XMScalarACos(dot_n), XM_PIDIV4) * clamp(ik.normal_align_weight, 0.0f, 1.0f);
+										const XMVECTOR Q_foot = XMQuaternionNormalize(XMQuaternionRotationNormal(cross_n / std::sqrt(cross_len_sq), tilt_angle));
+										apply_world_rotation(foot_transform, entity, Q_foot);
+									}
+								}
+							}
+							return;
+						}
+					}
+				}
 			}
 
 			struct ChainLink
@@ -3485,8 +3705,12 @@ namespace wi::scene
 						continue;
 					TransformComponent& parent_transform = transforms_temp[parent_index];
 					const XMVECTOR parent_pos = parent_transform.GetPositionV();
-					const XMVECTOR dir_parent_to_ik = XMVector3Normalize(transform.GetPositionV() - parent_pos);
-					const XMVECTOR dir_parent_to_target = XMVector3Normalize(target_pos - parent_pos);
+					const XMVECTOR to_ik = transform.GetPositionV() - parent_pos;
+					const XMVECTOR to_target = target_pos - parent_pos;
+					if (XMVectorGetX(XMVector3LengthSq(to_ik)) <= 1e-10f || XMVectorGetX(XMVector3LengthSq(to_target)) <= 1e-10f)
+						continue;
+					const XMVECTOR dir_parent_to_ik = XMVector3Normalize(to_ik);
+					const XMVECTOR dir_parent_to_target = XMVector3Normalize(to_target);
 
 					// Check if this transform is part of a humanoid and need some constraining:
 					if (iteration == 0)
@@ -3542,9 +3766,13 @@ namespace wi::scene
 							const float axis_min = ((float*)&link.constraint_min)[axis_idx] * iteration_count_rcp;
 							const float axis_max = ((float*)&link.constraint_max)[axis_idx] * iteration_count_rcp;
 							axis = XMVector3Normalize(XMVector3TransformNormal(axis, W));
-							const XMVECTOR projA = XMVector3Normalize(dir_parent_to_ik - axis * XMVector3Dot(axis, dir_parent_to_ik));
-							const XMVECTOR projB = XMVector3Normalize(dir_parent_to_target - axis * XMVector3Dot(axis, dir_parent_to_target));
-							float angle = XMVectorGetX(XMVector3AngleBetweenNormals(projA, projB));
+							const XMVECTOR projA_raw = dir_parent_to_ik - axis * XMVector3Dot(axis, dir_parent_to_ik);
+							const XMVECTOR projB_raw = dir_parent_to_target - axis * XMVector3Dot(axis, dir_parent_to_target);
+							if (XMVectorGetX(XMVector3LengthSq(projA_raw)) <= 1e-10f || XMVectorGetX(XMVector3LengthSq(projB_raw)) <= 1e-10f)
+								continue;
+							const XMVECTOR projA = XMVector3Normalize(projA_raw);
+							const XMVECTOR projB = XMVector3Normalize(projB_raw);
+							float angle = XMScalarACos(clamp(XMVectorGetX(XMVector3Dot(projA, projB)), -1.0f, 1.0f));
 							if (XMVectorGetX(XMVector3Dot(XMVector3Cross(projA, projB), axis)) < 0)
 							{
 								angle = XM_2PI - std::min(angle, axis_min);
@@ -3562,30 +3790,11 @@ namespace wi::scene
 					else
 					{
 						// Simple shortest rotation without constraint:
-						const XMVECTOR axis = XMVector3Normalize(XMVector3Cross(dir_parent_to_ik, dir_parent_to_target));
-						const float angle = XMScalarACos(XMVectorGetX(XMVector3Dot(dir_parent_to_ik, dir_parent_to_target)));
-						Q = XMQuaternionNormalize(XMQuaternionRotationNormal(axis, angle));
+						Q = wi::math::RotationFromTo(dir_parent_to_ik, dir_parent_to_target);
 					}
 
 					// parent to world space:
-					parent_transform.ApplyTransform();
-					// rotate parent:
-					parent_transform.Rotate(Q);
-					parent_transform.UpdateTransform();
-					// parent back to local space (if parent has parent):
-					const HierarchyComponent* hier_parent = hierarchy.GetComponent(parent_entity);
-					if (hier_parent != nullptr)
-					{
-						Entity parent_of_parent_entity = hier_parent->parentID;
-						size_t parent_of_parent_index = transforms.GetIndex(parent_of_parent_entity);
-						if (parent_of_parent_index != INVALID_INDEX)
-						{
-							const TransformComponent* transform_parent_of_parent = &transforms_temp[parent_of_parent_index];
-							XMMATRIX parent_of_parent_inverse = XMMatrixInverse(nullptr, XMLoadFloat4x4(&transform_parent_of_parent->world));
-							parent_transform.MatrixTransform(parent_of_parent_inverse);
-							// Do not call UpdateTransform() here, to keep parent world matrix in world space!
-						}
-					}
+					apply_world_rotation(parent_transform, parent_entity, Q);
 
 					// update chain from parent to children:
 					const TransformComponent* recurse_parent = &parent_transform;
@@ -3595,6 +3804,7 @@ namespace wi::scene
 						recurse_parent = stack[recurse_chain].transform;
 					}
 
+					const HierarchyComponent* hier_parent = hierarchy.GetComponent(parent_entity);
 					if (hier_parent == nullptr)
 					{
 						// chain root reached, exit
@@ -3910,12 +4120,55 @@ namespace wi::scene
 
 		// Springs:
 		wi::jobsystem::Wait(spring_dependency_scan_workload);
-		if (dt > 0)
+		if (dt > 0 && !spring_queues.empty())
 		{
-			wi::jobsystem::Dispatch(ctx, (uint32_t)spring_queues.size(), 1, [this](wi::jobsystem::JobArgs args) {
-				UpdateSpringsTopDownRecursive(nullptr, *spring_queues[args.jobIndex]);
+			const float clamped_dt = std::min(dt, 0.15f);
+			constexpr float max_step_dt = 1.0f / 60.0f;
+			const int substeps = std::min(10, std::max(1, (int)std::ceil(clamped_dt / max_step_dt)));
+			const float sub_dt = clamped_dt / float(substeps);
+			const float initial_prev_dt = std::max(spring_prev_dt, 1e-5f);
+
+			wi::jobsystem::Dispatch(ctx, (uint32_t)spring_queues.size(), 1, [this, substeps, sub_dt, initial_prev_dt](wi::jobsystem::JobArgs args) {
+				SpringComponent& root_spring = *spring_queues[args.jobIndex];
+				if (!root_spring.IsResetting())
+				{
+					// World/local translation inertia blend:
+					const float world_inertia = clamp(root_spring.inertia, 0.0f, 1.0f);
+					if (world_inertia < 1.0f && root_spring.transform != nullptr)
+					{
+						if (root_spring.parent_transform != nullptr)
+						{
+							root_spring.transform->UpdateTransform_Parented(*root_spring.parent_transform);
+						}
+						const XMVECTOR target_root = root_spring.transform->GetPositionV();
+						const XMVECTOR prev_root = XMLoadFloat3(&root_spring.prevRoot);
+						const XMVECTOR shift = (target_root - prev_root) * (1.0f - world_inertia);
+						auto apply_shift = [&](auto&& self, SpringComponent& s) -> void {
+							if (!s.IsResetting())
+							{
+								XMStoreFloat3(&s.currentTail, XMLoadFloat3(&s.currentTail) + shift);
+								XMStoreFloat3(&s.prevTail, XMLoadFloat3(&s.prevTail) + shift);
+								XMStoreFloat3(&s.prevRoot, XMLoadFloat3(&s.prevRoot) + shift);
+							}
+							for (SpringComponent* child : s.children)
+							{
+								self(self, *child);
+							}
+						};
+						apply_shift(apply_shift, root_spring);
+					}
+				}
+
+				for (int step = 0; step < substeps; ++step)
+				{
+					const float prev_dt = (step == 0) ? initial_prev_dt : sub_dt;
+					const float substep_alpha = float(step + 1) / float(substeps);
+					const bool is_last_substep = (step == substeps - 1);
+					UpdateSpringsTopDownRecursive(nullptr, root_spring, sub_dt, prev_dt, substep_alpha, is_last_substep);
+				}
 			});
 			wi::jobsystem::Wait(ctx);
+			spring_prev_dt = sub_dt;
 		}
 
 		if (collider_count_cpu > 0)
@@ -9745,7 +9998,7 @@ namespace wi::scene
 
 		// We don't wait for this job here, it will be waited just before spring update
 	}
-	void Scene::UpdateSpringsTopDownRecursive(SpringComponent* parent_spring, SpringComponent& spring)
+	void Scene::UpdateSpringsTopDownRecursive(SpringComponent* parent_spring, SpringComponent& spring, float step_dt, float prev_dt, float substep_alpha, bool is_last_substep)
 	{
 		Entity entity = spring.entity;
 		TransformComponent& transform = *spring.transform;
@@ -9820,6 +10073,7 @@ namespace wi::scene
 			XMStoreFloat3(&spring.boneAxis, axis);
 			XMStoreFloat3(&spring.currentTail, tail_currentpose);
 			spring.prevTail = spring.currentTail;
+			XMStoreFloat3(&spring.prevRoot, position_root_currentpose);
 		}
 
 		XMMATRIX parentWorldMatrix = XMMatrixIdentity();
@@ -9837,16 +10091,33 @@ namespace wi::scene
 		{
 			position_root = XMLoadFloat3(&parent_spring->currentTail);
 		}
+		else
+		{
+			// Interpolate root position across substeps so large low-FPS jumps don't inject false velocity spikes:
+			const XMVECTOR target_root = position_root;
+			const XMVECTOR start_root = XMLoadFloat3(&spring.prevRoot);
+			position_root = XMVectorLerp(start_root, target_root, substep_alpha);
+			if (is_last_substep)
+			{
+				XMStoreFloat3(&spring.prevRoot, target_root);
+			}
+		}
 
 		XMVECTOR boneAxis = XMLoadFloat3(&spring.boneAxis);
 		boneAxis = XMVector3TransformNormal(boneAxis, parentWorldMatrix);
 
 		const float boneLength = XMVectorGetX(XMVector3Length(boneAxis));
-		if (boneLength > 0.0001f)
+		if (boneLength <= 1e-5f)
 		{
-			boneAxis /= boneLength;
+			for (SpringComponent* child : spring.children)
+			{
+				UpdateSpringsTopDownRecursive(&spring, *child, step_dt, prev_dt, substep_alpha, is_last_substep);
+			}
+			return;
 		}
-		const float dragForce = spring.dragForce;
+		boneAxis /= boneLength;
+
+		const float dragForce = clamp(spring.dragForce, 0.0f, 1.0f);
 		const float stiffnessForce = spring.stiffnessForce;
 		const XMVECTOR gravityDir = XMLoadFloat3(&spring.gravityDir);
 		const float gravityPower = spring.gravityPower;
@@ -9854,8 +10125,10 @@ namespace wi::scene
 		const XMVECTOR tail_current = XMLoadFloat3(&spring.currentTail);
 		const XMVECTOR tail_prev = XMLoadFloat3(&spring.prevTail);
 
-		XMVECTOR inertia = (tail_current - tail_prev) * (1 - dragForce);
-		XMVECTOR stiffness = boneAxis * stiffnessForce;
+		const float damping = std::pow(std::max(0.0f, 1.0f - dragForce), step_dt * 60.0f);
+		const XMVECTOR velocity = (tail_current - tail_prev) / prev_dt;
+		const XMVECTOR inertia = velocity * (damping * step_dt);
+		const XMVECTOR stiffness = boneAxis * stiffnessForce;
 		XMVECTOR external = XMVectorZero();
 
 		if (spring.windForce > 0)
@@ -9868,11 +10141,73 @@ namespace wi::scene
 			external += gravityDir * gravityPower;
 		}
 
-		XMVECTOR tail_next = tail_current + inertia + dt * (stiffness + external);
-		XMVECTOR to_tail = XMVector3Normalize(tail_next - position_root);
+		const float accel_scale = 60.0f * step_dt * step_dt;
+		XMVECTOR tail_next = tail_current + inertia + (stiffness + external) * accel_scale;
 
-		// Limit offset to keep distance from parent:
-		tail_next = position_root + to_tail * boneLength;
+		const float stretch = clamp(spring.stretchiness, 0.0f, 1.0f);
+		const float max_stretch = stretch * 0.5f;
+		const float min_len = boneLength * (1.0f - max_stretch);
+		const float max_len = boneLength * (1.0f + max_stretch);
+
+		float elastic_len_target = boneLength;
+		if (stretch > 0.0f)
+		{
+			const float curr_len = XMVectorGetX(XMVector3Length(tail_current - position_root));
+			const XMVECTOR tail_no_stiffness = tail_current + inertia + external * accel_scale;
+			const float raw_len = XMVectorGetX(XMVector3Length(tail_no_stiffness - position_root));
+			const float radial_restore = ((boneLength - curr_len) / boneLength) * stiffnessForce * accel_scale;
+			const float retain = std::pow(stretch, step_dt * 60.0f);
+			elastic_len_target = clamp(wi::math::Lerp(boneLength, raw_len + radial_restore, retain), min_len, max_len);
+		}
+
+		auto apply_cone_limit = [&](XMVECTOR& dir) {
+			if (spring.limitAngle > 0.0f)
+			{
+				const float max_angle = clamp(spring.limitAngle, 0.0f, XM_PI);
+				const float cos_limit = std::cos(max_angle);
+				const float cos_angle = clamp(XMVectorGetX(XMVector3Dot(boneAxis, dir)), -1.0f, 1.0f);
+				if (cos_angle < cos_limit)
+				{
+					XMVECTOR perp = dir - boneAxis * cos_angle;
+					const float perp_len_sq = XMVectorGetX(XMVector3LengthSq(perp));
+					if (perp_len_sq > 1e-10f)
+					{
+						perp = perp / std::sqrt(perp_len_sq);
+					}
+					else
+					{
+						const XMVECTOR fallback = std::abs(XMVectorGetY(boneAxis)) < 0.99f ? XMVectorSet(0, 1, 0, 0) : XMVectorSet(1, 0, 0, 0);
+						perp = XMVector3Normalize(XMVector3Cross(boneAxis, fallback));
+					}
+					dir = XMVector3Normalize(boneAxis * cos_limit + perp * std::sin(max_angle));
+				}
+			}
+		};
+
+		auto constrain_tail = [&](XMVECTOR& pos_tail, XMVECTOR& out_dir, float target_len) {
+			const XMVECTOR delta = pos_tail - position_root;
+			const float raw_len_sq = XMVectorGetX(XMVector3LengthSq(delta));
+			float raw_len = boneLength;
+			if (raw_len_sq > 1e-10f)
+			{
+				raw_len = std::sqrt(raw_len_sq);
+				out_dir = delta / raw_len;
+			}
+			else
+			{
+				out_dir = boneAxis;
+			}
+
+			apply_cone_limit(out_dir);
+			if (target_len < 0.0f)
+			{
+				target_len = stretch > 0.0f ? clamp(raw_len, min_len, max_len) : boneLength;
+			}
+			pos_tail = position_root + out_dir * target_len;
+		};
+
+		XMVECTOR to_tail = boneAxis;
+		constrain_tail(tail_next, to_tail, elastic_len_target);
 
 #if 1
 		// Collider checks:
@@ -9885,8 +10220,8 @@ namespace wi::scene
 
 		if (colliders_cpu != nullptr && collider_bvh.IsValid())
 		{
-			collider_bvh.Intersects(tail_sphere, 0, [&](uint32_t collider_index) {
-				if (colliders.GetCount() <= collider_index)
+			collider_bvh.Intersects(tail_sphere, 0, [this, &tail_sphere, &tail_next, &to_tail, &constrain_tail, hitRadius](uint32_t collider_index) {
+				if (collider_count_cpu <= collider_index)
 					return;
 				const ColliderComponent& collider = colliders_cpu[collider_index];
 
@@ -9909,10 +10244,7 @@ namespace wi::scene
 				if (dist < 0)
 				{
 					tail_next = tail_next - XMLoadFloat3(&direction) * dist;
-					to_tail = XMVector3Normalize(tail_next - position_root);
-
-					// Limit offset to keep distance from parent:
-					tail_next = position_root + to_tail * boneLength;
+					constrain_tail(tail_next, to_tail, -1.0f);
 
 					XMStoreFloat3(&tail_sphere.center, tail_next);
 					tail_sphere.radius = hitRadius;
@@ -9925,9 +10257,28 @@ namespace wi::scene
 		XMStoreFloat3(&spring.currentTail, tail_next);
 
 		// Rotate to face tail position:
-		const XMVECTOR axis = XMVector3Normalize(XMVector3Cross(boneAxis, to_tail));
-		const float angle = XMScalarACos(XMVectorGetX(XMVector3Dot(boneAxis, to_tail)));
-		const XMVECTOR Q = XMQuaternionNormalize(XMQuaternionRotationNormal(axis, angle));
+		const float dot = clamp(XMVectorGetX(XMVector3Dot(boneAxis, to_tail)), -1.0f, 1.0f);
+		XMVECTOR Q = XMQuaternionIdentity();
+		if (dot < 0.99999f)
+		{
+			if (dot > -0.99999f)
+			{
+				const XMVECTOR cross = XMVector3Cross(boneAxis, to_tail);
+				const float cross_len_sq = XMVectorGetX(XMVector3LengthSq(cross));
+				if (cross_len_sq > 1e-10f)
+				{
+					const XMVECTOR axis = cross / std::sqrt(cross_len_sq);
+					const float angle = XMScalarACos(dot);
+					Q = XMQuaternionNormalize(XMQuaternionRotationNormal(axis, angle));
+				}
+			}
+			else
+			{
+				const XMVECTOR fallback = std::abs(XMVectorGetY(boneAxis)) < 0.99f ? XMVectorSet(0, 1, 0, 0) : XMVectorSet(1, 0, 0, 0);
+				const XMVECTOR axis = XMVector3Normalize(XMVector3Cross(boneAxis, fallback));
+				Q = XMQuaternionNormalize(XMQuaternionRotationNormal(axis, XM_PI));
+			}
+		}
 
 		// Modify world matrix:
 		XMMATRIX M = XMLoadFloat4x4(&transform.world);
@@ -9935,6 +10286,13 @@ namespace wi::scene
 		XMMatrixDecompose(&S, &R, &T, M);
 
 		T = position_root;
+		if (parent_spring == nullptr && stretch > 0.0f)
+		{
+			const XMVECTOR tail_rigid = position_root + to_tail * boneLength;
+			const XMVECTOR radial_offset = tail_next - tail_rigid;
+			const XMVECTOR sway_offset = (to_tail - boneAxis) * (boneLength * 0.25f * stretch);
+			T += radial_offset + sway_offset;
+		}
 		R = XMQuaternionMultiply(R, Q);
 		R = XMQuaternionNormalize(R);
 
@@ -9956,7 +10314,7 @@ namespace wi::scene
 
 		for (SpringComponent* child : spring.children)
 		{
-			UpdateSpringsTopDownRecursive(&spring, *child);
+			UpdateSpringsTopDownRecursive(&spring, *child, step_dt, prev_dt, substep_alpha, is_last_substep);
 		}
 	}
 
