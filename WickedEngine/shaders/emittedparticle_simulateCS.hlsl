@@ -344,6 +344,14 @@ void main(uint3 DTid : SV_DispatchThreadID, uint Gid : SV_GroupIndex)
 			culledIndirectionBuffer[prevCount] = prevCount;
 			culledIndirectionBuffer2[prevCount] = particleIndex;
 
+			// Compute screen-space projected billboard size for texture streaming mipmap feedback:
+			ShaderCamera camera = GetCamera();
+			float4 clipPos = mul(camera.view_projection, float4(particle.position, 1));
+			float dist = max(0.0001, clipPos.w);
+			float2 pixel_size = (particleSize * abs(float2(camera.projection._11, camera.projection._22)) / dist) * camera.internal_resolution;
+			float2 uv_per_pixel = xEmitterTexMul / max(1.0, pixel_size);
+			write_mipmap_feedback(EmitterGetGeometry().materialIndex, float4(uv_per_pixel.x, 0, uv_per_pixel.x, 0), float4(0, uv_per_pixel.y, 0, uv_per_pixel.y));
+
 #ifdef SORTING
 			// store squared distance to main camera:
 			float3 eyeVector = particle.position - GetCamera().position;

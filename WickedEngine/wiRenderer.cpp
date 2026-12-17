@@ -5767,6 +5767,12 @@ void UpdateRenderDataAsync(
 		VolumetricClouds_Capture(*vis.scene, cmd);
 	}
 
+	if (vis.scene->textureStreamingFeedbackBuffer.IsValid())
+	{
+		device->ClearUAV(&vis.scene->textureStreamingFeedbackBuffer, 0, cmd);
+		device->Barrier(GPUBarrier::Memory(&vis.scene->textureStreamingFeedbackBuffer), cmd);
+	}
+
 	// GPU Particle systems simulation/sorting/culling:
 	if (!vis.visibleEmitters.empty() || vis.scene->weather.rain_amount > 0)
 	{
@@ -5786,11 +5792,6 @@ void UpdateRenderDataAsync(
 			vis.scene->rainEmitter.UpdateGPU(vis.scene->rainInstanceOffset, nullptr, cmd);
 		}
 		wi::profiler::EndRange(range);
-	}
-
-	if (vis.scene->textureStreamingFeedbackBuffer.IsValid())
-	{
-		device->ClearUAV(&vis.scene->textureStreamingFeedbackBuffer, 0, cmd);
 	}
 
 	device->EventEnd(cmd);
