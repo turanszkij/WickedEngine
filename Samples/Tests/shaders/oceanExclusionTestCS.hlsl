@@ -17,6 +17,7 @@ void main(uint3 tid : SV_DispatchThreadID)
 		ocean_exclusion_check(ray.start.xyz) ? 1.0 : 0.0,
 		ocean_exclusion_check(ray.end.xyz) ? 1.0 : 0.0,
 		ocean_unexcluded_fraction(ray.start.xyz, ray.end.xyz),
-		ocean.IsValid() && ocean_blocks_rain(ray.start.xyz, ocean.water_height) ? 1.0 : 0.0
+		(ocean.IsValid() && ocean_blocks_rain(ray.start.xyz, ocean.water_height) ? 1.0 : 0.0) +
+		(ocean_exclusion_intersects_segment(ray.start.xyz, ray.end.xyz) ? 2.0 : 0.0)
 	);
 }

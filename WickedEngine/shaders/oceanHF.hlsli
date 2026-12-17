@@ -216,6 +216,28 @@ inline bool ocean_exclusion_interval(ByteAddressBuffer buffer, ShaderOceanExclus
 	return false;
 }
 
+// Select exclusion-aware postprocessing only for rays that actually touch a
+// dry volume. A volume elsewhere in the scene must not change the waterline.
+inline bool ocean_exclusion_intersects_segment(float3 O, float3 end)
+{
+	const ShaderOcean ocean = GetWeather().ocean;
+	if (!ocean_has_exclusions(ocean))
+		return false;
+	if (ocean_exclusion_check(O) || ocean_exclusion_check(end))
+		return true;
+	ByteAddressBuffer buffer = bindless_buffers[descriptor_index(ocean.exclusion_buffer)];
+	const float3 D = end - O;
+	[loop]
+	for (uint i = 0; i < ocean.exclusion_count; ++i)
+	{
+		const ShaderOceanExclusion volume = buffer.Load<ShaderOceanExclusion>(i * sizeof(ShaderOceanExclusion));
+		float2 interval = float2(0, 1);
+		if (ocean_exclusion_interval(buffer, volume, O, D, interval))
+			return true;
+	}
+	return false;
+}
+
 // Fraction of a below-sea-level segment occupied by ocean, subtracting the UNION
 // of dry intervals. Advancing to the next dry exit handles overlaps, nesting and
 // multiple spans of a concave prism without a per-pixel intersection array or a sampling step.

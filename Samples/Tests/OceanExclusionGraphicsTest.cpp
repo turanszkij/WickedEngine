@@ -89,7 +89,9 @@ namespace
 			const auto excluded = [&](const XMFLOAT4& p) { return has_ocean && scene.IsOceanExcludedAt(XMFLOAT3(p.x, p.y, p.z)); };
 			if (!Check((value.x != 0) == excluded(rays[i].start) && (value.y != 0) == excluded(rays[i].end), "GPU point membership differs from CPU") ||
 				!Check(std::abs(value.z - fractions[i]) < 1e-4f, "wrong wet segment fraction") ||
-				!Check((value.w != 0) == rain_blocked[i], "wrong ocean rain blocker"))
+				!Check((int(value.w) & 1) == int(rain_blocked[i]), "wrong ocean rain blocker") ||
+				!Check(((int(value.w) & 2) != 0) == (fractions[i] < 1 || excluded(rays[i].start) || excluded(rays[i].end)),
+					"wrong exclusion-aware waterline path selection"))
 			{
 				std::cerr << "Ray " << i << ": " << value.x << ", " << value.y << ", " << value.z << ", " << value.w
 					<< " (expected fraction " << fractions[i] << ", rain blocker " << rain_blocked[i] << ")\n";
@@ -129,9 +131,11 @@ namespace
 			{ XMFLOAT4(0, -6, 30, 0), XMFLOAT4(0, -1, 30, 0) }, // dry cabin into open water, intact surface blocks rain
 			{ XMFLOAT4(20, -1, 0, 0), XMFLOAT4(24, -1, 0, 0) }, // no intersections; then place the moving box here
 			{ XMFLOAT4(2, 0, 20, 0), XMFLOAT4(2, 0, 20, 0) }, // zero-length segment in the prism
+			{ XMFLOAT4(50, 0.01f, 0, 0), XMFLOAT4(50, -2, 40, 0) }, // partial waterline far from every pocket
+			{ XMFLOAT4(0, 0.01f, -8, 0), XMFLOAT4(0, -2, 8, 0) }, // waterline ray through a pocket
 		};
-		const float first[] = { 0.4f, 0.4f, 0, 0.5f, 0.5f, 0.6f, 0.6f, 0.25f, 0.6f, 1, 0 };
-		const bool first_rain[] = { false, false, false, true, false, false, false, false, true, true, false };
+		const float first[] = { 0.4f, 0.4f, 0, 0.5f, 0.5f, 0.6f, 0.6f, 0.25f, 0.6f, 1, 0, 1, 0.75f };
+		const bool first_rain[] = { false, false, false, true, false, false, false, false, true, true, false, false, false };
 		scene.Update(0);
 		Check(scene.oceanExclusionCount == 5, "scene didn't upload exactly the valid volumes");
 		Check(!scene.IsUnderOcean(XMFLOAT3(0, -6, 30)), "fully submerged dry cabin is treated as water");
@@ -145,8 +149,8 @@ namespace
 		scene.Update(0);
 		Check(scene.oceanExclusionCount == 5, "disabled volume is still uploaded or the new one is missing");
 		Check(scene.IsUnderOcean(XMFLOAT3(0, -1, 0)) && !scene.IsUnderOcean(XMFLOAT3(22, -1, 0)), "CPU query didn't follow the moving dry pocket");
-		const float moved[] = { 1, 1, 1, 0.5f, 0.5f, 0.6f, 0.6f, 0.25f, 0.6f, 0, 0 };
-		const bool moved_rain[] = { false, false, true, true, false, false, false, false, true, false, false };
+		const float moved[] = { 1, 1, 1, 0.5f, 0.5f, 0.6f, 0.6f, 0.25f, 0.6f, 0, 0, 1, 1 };
+		const bool moved_rain[] = { false, false, true, true, false, false, false, false, true, false, false, false, false };
 		CheckGPU(device, shader, scene, rays, moved, moved_rain);
 
 		for (size_t i = 0; i < scene.ocean_exclusions.GetCount(); ++i)
@@ -155,15 +159,15 @@ namespace
 		}
 		scene.Update(0);
 		Check(scene.oceanExclusionCount == 0 && scene.ocean.IsValid(), "ocean doesn't stay active with all volumes disabled");
-		const float disabled[] = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 };
-		const bool intact_rain[] = { false, false, true, true, false, false, false, true, true, true, false };
+		const float disabled[] = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 };
+		const bool intact_rain[] = { false, false, true, true, false, false, false, true, true, true, false, false, false };
 		CheckGPU(device, shader, scene, rays, disabled, intact_rain);
 
 		weather.SetOceanEnabled(false);
 		scene.Update(0);
 		Check(scene.shaderscene.weather.ocean.exclusion_count == 0 && scene.shaderscene.weather.ocean.exclusion_buffer < 0, "disabling ocean left a stale GPU binding");
 		Check(!scene.IsUnderOcean(XMFLOAT3(0, -1, 30)), "disabled ocean still reports underwater");
-		const bool disabled_rain[11] = {};
+		const bool disabled_rain[13] = {};
 		CheckGPU(device, shader, scene, rays, disabled, disabled_rain);
 	}
 
@@ -298,6 +302,18 @@ int main(int argc, char** argv)
 		input.stage = ShaderStage::CS;
 		input.shadersourcefilename = WICKED_OCEAN_TEST_SHADER;
 		input.include_directories.push_back(WICKED_ENGINE_SHADER_DIR);
+		// Compile the actual underwater postprocess too: the regression shader below
+		// exercises its shared ray-selection helper, not the full postprocess entry point.
+		wi::shadercompiler::CompilerInput underwater_input = input;
+		underwater_input.shadersourcefilename = std::string(WICKED_ENGINE_SHADER_DIR) + "/underwaterCS.hlsl";
+		wi::shadercompiler::CompilerOutput underwater_compiled;
+		wi::shadercompiler::Compile(underwater_input, underwater_compiled);
+		Shader underwater_shader;
+		if (!Check(underwater_compiled.IsValid(), "couldn't compile underwater postprocess shader") ||
+			!Check(device->CreateShader(ShaderStage::CS, underwater_compiled.shaderdata, underwater_compiled.shadersize, &underwater_shader), "couldn't create underwater postprocess shader"))
+		{
+			std::cerr << underwater_compiled.error_message << '\n';
+		}
 		wi::shadercompiler::CompilerOutput compiled;
 		wi::shadercompiler::Compile(input, compiled);
 		Shader shader;

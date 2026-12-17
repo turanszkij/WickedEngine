@@ -110,7 +110,16 @@ void main(uint3 DTid : SV_DispatchThreadID)
 	// The rasterized ocean uses this near cutoff for the waterline. Lens
 	// distortion belongs to the viewing medium, not to a distant wet surface.
 	const ShaderCamera camera = GetCamera();
-	const bool has_exclusions = ocean_has_exclusions(ocean);
+	// The legacy near-plane waterline must remain unchanged on rays that do
+	// not touch a dry pocket, even when another part of the scene has one.
+	bool has_exclusions = false;
+	if (ocean_has_exclusions(ocean))
+	{
+		const float depth = texture_depth.SampleLevel(sampler_linear_clamp, original_uv, 0);
+		const float3 ray_start = camera.IsOrtho() ? reconstruct_position(original_uv, 1.0) : camera.position;
+		const float3 ray_end = reconstruct_position(original_uv, depth);
+		has_exclusions = ocean_exclusion_intersects_segment(ray_start, ray_end);
+	}
 	float3 world_pos = reconstruct_position(uv, OCEAN_NEARPLANE_CUTOFF);
 	float water_height = ocean_height_at(ocean, world_pos.xz);
 	float waterline_blend = 1 - smoothstep(0.0, 0.025, saturate(world_pos.y - water_height - 0.01));
