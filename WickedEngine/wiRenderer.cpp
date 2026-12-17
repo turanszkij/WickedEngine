@@ -1951,7 +1951,7 @@ void LoadShaders()
 				wi::jobsystem::Execute(object_pso_job_ctx, [=](wi::jobsystem::JobArgs args) {
 					for (uint32_t blendMode = 0; blendMode < BLENDMODE_COUNT; ++blendMode)
 					{
-						for (uint32_t cullMode = 0; cullMode <= 3; ++cullMode)
+						for (uint32_t cullMode = 0; cullMode < 3; ++cullMode)
 						{
 							for (uint32_t tessellation = 0; tessellation <= 1; ++tessellation)
 							{
