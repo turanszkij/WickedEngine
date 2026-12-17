@@ -1373,7 +1373,7 @@ void EditorComponent::Load()
 		ss += "Look: Right mouse button / arrow keys / controller right stick\n";
 		ss += "Select: Left mouse button\n";
 		ss += "Select top-level parent: Alt + Left mouse button\n";
-		ss += "Interact with physics/water/grass: Middle mouse button\n";
+		ss += "Interact with physics/water/grass/spring: Middle mouse button\n";
 		ss += "Faster camera: Left Shift button or controller R2/RT\n";
 		ss += "Snap to grid transform: Ctrl (hold while transforming)\n";
 		ss += "Snap to surface transform: Shift (hold while transforming)\n";
@@ -1750,9 +1750,13 @@ void EditorComponent::Update(float dt)
 	translator.is2D = is_2D_mode;
 	wi::renderer::SetGridHelper2D(is_2D_mode);
 
-	if (scene.forces.Contains(grass_interaction_entity))
+	if (grass_interaction_entity != INVALID_ENTITY && scene.forces.Contains(grass_interaction_entity))
 	{
 		scene.Entity_Remove(grass_interaction_entity);
+	}
+	if (!wi::input::Down(wi::input::MOUSE_BUTTON_MIDDLE) || drive_mode || wi::backlog::isActive() || GetGUI().HasFocus())
+	{
+		StopInteractions();
 	}
 
 	cameraWnd.UpdateData();
@@ -1995,6 +1999,8 @@ void EditorComponent::Update(float dt)
 			originalMouse = currentMouse;
 		}
 
+		const bool mouse_in_viewport = viewport3D_hitbox.intersects(XMFLOAT2(currentMouse.x, currentMouse.y));
+
 		// This check whether pressing left mouse can modify selection:
 		const bool leftmouse_select =
 			!translator.IsInteracting() && // translator shouldn't be active
@@ -2002,7 +2008,7 @@ void EditorComponent::Update(float dt)
 			(!componentsWnd.decalWnd.IsEnabled() || !componentsWnd.decalWnd.placementCheckBox.GetCheck()) && // decal placement shouldn't be active
 			!(wi::input::Down(wi::input::KEYBOARD_BUTTON_LCONTROL) && wi::input::Down(wi::input::KEYBOARD_BUTTON_LSHIFT)) && // instance placement shouldn't be active
 			!wi::input::Down(wi::input::KEYBOARD_BUTTON_ALT) &&
-			viewport3D_hitbox.intersects(XMFLOAT2(currentMouse.x, currentMouse.y)) &&
+			mouse_in_viewport &&
 			wi::input::Press(wi::input::MOUSE_BUTTON_LEFT);
 
 		// Alt+Click to select parent entity:
@@ -2011,7 +2017,7 @@ void EditorComponent::Update(float dt)
 			paintToolWnd.GetMode() == PaintToolWindow::MODE::MODE_DISABLED &&
 			(!componentsWnd.decalWnd.IsEnabled() || !componentsWnd.decalWnd.placementCheckBox.GetCheck()) &&
 			wi::input::Down(wi::input::KEYBOARD_BUTTON_ALT) &&
-			viewport3D_hitbox.intersects(XMFLOAT2(currentMouse.x, currentMouse.y)) &&
+			mouse_in_viewport &&
 			wi::input::Press(wi::input::MOUSE_BUTTON_LEFT);
 
 		// After originalMouse is saved, currentMouse is remapped inside 3D viewport:
@@ -2685,7 +2691,9 @@ void EditorComponent::Update(float dt)
 			// Interact:
 			if (CheckInput(EditorActions::RAGDOLL_AND_PHYSICS_IMPULSE_TESTER))
 			{
-				if (wi::input::Press(wi::input::MOUSE_BUTTON_MIDDLE))
+				StopInteractions();
+				interact_pick_allowed = false;
+				if (mouse_in_viewport && wi::input::Press(wi::input::MOUSE_BUTTON_MIDDLE))
 				{
 					// Physics impulse tester:
 					wi::physics::RayIntersectionResult result = wi::physics::Intersects(scene, pickRay);
@@ -2712,7 +2720,6 @@ void EditorComponent::Update(float dt)
 								wi::physics::ApplyImpulseAt(*rigidbody, impulse, result.position_local);
 							}
 						}
-						interact_pick_allowed = false;
 					}
 				}
 			}
@@ -2721,12 +2728,48 @@ void EditorComponent::Update(float dt)
 				// Physics pick dragger:
 				if (wi::input::Down(wi::input::MOUSE_BUTTON_MIDDLE))
 				{
-					wi::physics::PickDrag(scene, pickRay, physicsDragOp);
+					if (physicsDragOp.IsValid() || (mouse_in_viewport && wi::input::Press(wi::input::MOUSE_BUTTON_MIDDLE)))
+					{
+						wi::physics::PickDrag(scene, pickRay, physicsDragOp);
+					}
 					interact_pick_allowed = !physicsDragOp.IsValid();
 				}
 				else
 				{
 					physicsDragOp = {};
+				}
+
+				// Spring interaction:
+				if (interact_pick_allowed && !dummy_enabled && scene.springs.GetCount() > 0 && wi::input::Down(wi::input::MOUSE_BUTTON_MIDDLE))
+				{
+					bool spring_interacting = spring_interaction_entity != INVALID_ENTITY && scene.colliders.Contains(spring_interaction_entity);
+					if (!spring_interacting && mouse_in_viewport && wi::input::Press(wi::input::MOUSE_BUTTON_MIDDLE))
+					{
+						if (spring_interaction_entity == INVALID_ENTITY)
+						{
+							spring_interaction_entity = CreateEntity();
+						}
+						ColliderComponent& collider = scene.colliders.Create(spring_interaction_entity);
+						TransformComponent& transform = scene.transforms.Create(spring_interaction_entity);
+						transform.ClearTransform();
+						transform.UpdateTransform();
+						collider.shape = ColliderComponent::Shape::Capsule;
+						collider.SetCPUEnabled(true);
+						collider.SetGPUEnabled(false);
+						collider.radius = 0.03f;
+						spring_interacting = true;
+					}
+
+					if (spring_interacting)
+					{
+						ColliderComponent* collider = scene.colliders.GetComponent(spring_interaction_entity);
+						if (collider != nullptr)
+						{
+							const float capsule_length = std::min(camera.zFarP, 100.0f);
+							collider->offset = pickRay.origin;
+							XMStoreFloat3(&collider->tail, XMLoadFloat3(&pickRay.origin) + XMLoadFloat3(&pickRay.direction) * capsule_length);
+						}
+					}
 				}
 			}
 
@@ -2761,10 +2804,22 @@ void EditorComponent::Update(float dt)
 			}
 
 			// Other:
-			if (interact_pick_allowed && wi::input::Down(wi::input::MOUSE_BUTTON_MIDDLE))
+			if (interact_pick_allowed && mouse_in_viewport && wi::input::Down(wi::input::MOUSE_BUTTON_MIDDLE))
 			{
 				hovered = wi::scene::Pick(pickRay, wi::enums::FILTER_OBJECT_ALL, ~0u, scene);
-				if (hovered.entity != INVALID_ENTITY)
+				bool water_rippled = false;
+				if (!dummy_enabled && scene.weather.IsOceanEnabled() && std::abs(pickRay.direction.y) > 0.0001f)
+				{
+					float t = (scene.weather.oceanParameters.waterHeight - pickRay.origin.y) / pickRay.direction.y;
+					if (t > 0 && t < hovered.distance)
+					{
+						XMFLOAT3 ocean_hit;
+						XMStoreFloat3(&ocean_hit, XMLoadFloat3(&pickRay.origin) + XMLoadFloat3(&pickRay.direction) * t);
+						scene.PutWaterRipple(ocean_hit);
+						water_rippled = true;
+					}
+				}
+				if (!water_rippled && hovered.entity != INVALID_ENTITY)
 				{
 					if (dummy_enabled)
 					{
@@ -2788,7 +2843,7 @@ void EditorComponent::Update(float dt)
 									Entity entity = scene.hairs.GetEntity(i);
 									const wi::HairParticleSystem& hair = scene.hairs[i];
 									HierarchyComponent* hier = scene.hierarchy.GetComponent(entity);
-									if (hair.meshID == hovered.entity || (hier != nullptr && hier->parentID == hovered.entity))
+									if (hair.meshID == object->meshID || (hier != nullptr && hier->parentID == hovered.entity))
 									{
 										XMVECTOR P = XMLoadFloat3(&hovered.position);
 										P += XMLoadFloat3(&hovered.normal) * 2;
@@ -3422,27 +3477,30 @@ void EditorComponent::Update(float dt)
 
 	if (navtest_enabled)
 	{
-		if (wi::input::Down(wi::input::MOUSE_BUTTON_MIDDLE))
+		if (!drive_mode && !wi::backlog::isActive() && !GetGUI().HasFocus())
 		{
-			hovered = wi::scene::Pick(pickRay, wi::enums::FILTER_OBJECT_ALL, ~0u, scene);
-		}
-		if (hovered.entity != INVALID_ENTITY && wi::input::Down(wi::input::KEYBOARD_BUTTON_F5))
-		{
-			navtest_start_pick = hovered;
-		}
-		if (hovered.entity != INVALID_ENTITY && wi::input::Down(wi::input::KEYBOARD_BUTTON_F6))
-		{
-			navtest_goal_pick = hovered;
-		}
-		if (wi::input::Down(wi::input::KEYBOARD_BUTTON_F7) && wi::input::Down(wi::input::MOUSE_BUTTON_MIDDLE))
-		{
-			navtest_start_pick.entity = INVALID_ENTITY;
-			XMStoreFloat3(&navtest_start_pick.position, XMLoadFloat3(&pickRay.origin) + XMLoadFloat3(&pickRay.direction) * 2);
-		}
-		if (wi::input::Down(wi::input::KEYBOARD_BUTTON_F8) && wi::input::Down(wi::input::MOUSE_BUTTON_MIDDLE))
-		{
-			navtest_goal_pick.entity = INVALID_ENTITY;
-			XMStoreFloat3(&navtest_goal_pick.position, XMLoadFloat3(&pickRay.origin) + XMLoadFloat3(&pickRay.direction) * 2);
+			if (wi::input::Down(wi::input::MOUSE_BUTTON_MIDDLE) && hovered.entity == INVALID_ENTITY && viewport3D_hitbox.intersects(XMFLOAT2(wi::input::GetPointer().x, wi::input::GetPointer().y)))
+			{
+				hovered = wi::scene::Pick(pickRay, wi::enums::FILTER_OBJECT_ALL, ~0u, scene);
+			}
+			if (hovered.entity != INVALID_ENTITY && wi::input::Down(wi::input::KEYBOARD_BUTTON_F5))
+			{
+				navtest_start_pick = hovered;
+			}
+			if (hovered.entity != INVALID_ENTITY && wi::input::Down(wi::input::KEYBOARD_BUTTON_F6))
+			{
+				navtest_goal_pick = hovered;
+			}
+			if (wi::input::Down(wi::input::KEYBOARD_BUTTON_F7) && wi::input::Down(wi::input::MOUSE_BUTTON_MIDDLE))
+			{
+				navtest_start_pick.entity = INVALID_ENTITY;
+				XMStoreFloat3(&navtest_start_pick.position, XMLoadFloat3(&pickRay.origin) + XMLoadFloat3(&pickRay.direction) * 2);
+			}
+			if (wi::input::Down(wi::input::KEYBOARD_BUTTON_F8) && wi::input::Down(wi::input::MOUSE_BUTTON_MIDDLE))
+			{
+				navtest_goal_pick.entity = INVALID_ENTITY;
+				XMStoreFloat3(&navtest_goal_pick.position, XMLoadFloat3(&pickRay.origin) + XMLoadFloat3(&pickRay.direction) * 2);
+			}
 		}
 
 		navtest_pathquery.flying = false;
@@ -5821,6 +5879,7 @@ void EditorComponent::Open(std::string filename)
 }
 void EditorComponent::Save(const std::string& filename)
 {
+	StopInteractions();
 	struct SetAndClearFlagOnExit {
 		bool& flag;
 		SetAndClearFlagOnExit(bool& flag) : flag(flag) { flag = true; }
@@ -6762,8 +6821,26 @@ void EditorComponent::UpdateDynamicWidgets()
 	is2DModeButton.Update(*this, 0);
 }
 
+void EditorComponent::StopInteractions()
+{
+	physicsDragOp = {};
+	if (current_scene >= 0 && current_scene < (int)scenes.size())
+	{
+		Scene& scene = GetCurrentScene();
+		if (grass_interaction_entity != INVALID_ENTITY && scene.forces.Contains(grass_interaction_entity))
+		{
+			scene.Entity_Remove(grass_interaction_entity);
+		}
+		if (spring_interaction_entity != INVALID_ENTITY && scene.colliders.Contains(spring_interaction_entity))
+		{
+			scene.Entity_Remove(spring_interaction_entity);
+		}
+	}
+}
+
 void EditorComponent::SetCurrentScene(int index)
 {
+	StopInteractions();
 	current_scene = index;
 	this->renderPath->scene = &scenes[current_scene].get()->scene;
 	this->renderPath->camera = &scenes[current_scene].get()->camera;

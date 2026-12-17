@@ -96,6 +96,7 @@ namespace wi
 		mutable bool prerender_happened = false;
 		bool ocean_visible = false;
 		bool ocean_behind_clouds = false;
+		mutable bool distortion_rendered = false;
 
 		void RenderCameraComponents(wi::jobsystem::context& ctx) const;
 
@@ -192,6 +193,14 @@ namespace wi
 		virtual void RenderSceneMIPChain(wi::graphics::CommandList cmd) const;
 		virtual void RenderTransparents(wi::graphics::CommandList cmd) const;
 		virtual void RenderPostprocessChain(wi::graphics::CommandList cmd) const;
+
+		// Extension points for geometry drawn outside the scene (GPU-driven renderers). They do nothing by default.
+		//	Graphics queue, right after the main camera Z-prepass render pass ended. Draw depth into depthBuffer_Main in a render pass of your own.
+		virtual void RenderPrepassCustom(wi::graphics::CommandList cmd) const {}
+		//	Compute queue, right after Visibility_Prepare() and before tiled light culling: depthBuffer_Copy and its mips only hold scene geometry here.
+		virtual void RenderVisibilityCustom(wi::graphics::CommandList cmd) const {}
+		//	Graphics queue, inside the main camera opaque color pass (rtMain_render + depthBuffer_Main bound), after the opaque scene and before the sky.
+		virtual void RenderOpaqueCustom(wi::graphics::CommandList cmd) const {}
 
 		void DeleteGPUResources() override;
 		void ResizeBuffers() override;

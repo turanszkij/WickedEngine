@@ -564,12 +564,12 @@ namespace metal_internal
 		}
 		
 		MTL::ResourceOptions resource_options = {};
-		if (has_flag(desc.misc_flags, ResourceMiscFlag::TRANSIENT_ATTACHMENT))
+		if (has_flag(desc.misc_flags, ResourceMiscFlag::TRANSIENT_ATTACHMENT) && device->supportsFamily(MTL::GPUFamilyApple1))
 		{
 			resource_options |= MTL::ResourceStorageModeMemoryless;
 			descriptor->setStorageMode(MTL::StorageModeMemoryless);
 		}
-		if (desc.usage == Usage::DEFAULT && !device->hasUnifiedMemory())
+		else if (desc.usage == Usage::DEFAULT && !device->hasUnifiedMemory())
 		{
 			// Discrete GPU path:
 			resource_options |= MTL::ResourceStorageModePrivate;
@@ -988,6 +988,7 @@ namespace metal_internal
 	{
 		wi::allocator::shared_ptr<GraphicsDevice_Metal::AllocationHandler> allocationhandler;
 		ColorSpace colorSpace = ColorSpace::SRGB;
+		void* window = nullptr;
 		NS::SharedPtr<CA::MetalLayer> layer;
 		NS::SharedPtr<CA::MetalDrawable> current_drawable;
 		NS::SharedPtr<MTL::Texture> current_texture;
@@ -1628,7 +1629,6 @@ using namespace metal_internal;
 		capabilities |= GraphicsDeviceCapability::SPARSE_TEXTURE3D;
 		capabilities |= GraphicsDeviceCapability::SPARSE_NULL_MAPPING;
 		capabilities |= GraphicsDeviceCapability::DEPTH_RESOLVE_MIN_MAX;
-		capabilities |= GraphicsDeviceCapability::STENCIL_RESOLVE_MIN_MAX;
 		capabilities |= GraphicsDeviceCapability::MESH_SHADER;
 		capabilities |= GraphicsDeviceCapability::COPY_BETWEEN_DIFFERENT_IMAGE_ASPECTS_NOT_SUPPORTED;
 		capabilities |= GraphicsDeviceCapability::VIDEO_DECODE_H264;
@@ -1863,6 +1863,36 @@ using namespace metal_internal;
 		internal_state->layer->setDrawableSize(size);
 		internal_state->layer->setDisplaySyncEnabled(desc->vsync);
 		internal_state->layer->setPixelFormat(_ConvertPixelFormat(desc->format));
+
+		if (window != nullptr)
+		{
+			internal_state->window = window;
+		}
+
+		const bool hdr = desc->allow_hdr && IsSwapChainSupportsHDR(swapchain);
+		wi::apple::MetalLayerColorSpace layer_colorspace = wi::apple::MetalLayerColorSpace::SDR;
+		ColorSpace colorspace = ColorSpace::SRGB;
+		if (hdr)
+		{
+			switch (desc->format)
+			{
+			case Format::R10G10B10A2_UNORM:
+				layer_colorspace = wi::apple::MetalLayerColorSpace::HDR10_ST2084;
+				colorspace = ColorSpace::HDR10_ST2084;
+				break;
+			case Format::R16G16B16A16_FLOAT:
+				layer_colorspace = wi::apple::MetalLayerColorSpace::HDR_LINEAR;
+				colorspace = ColorSpace::HDR_LINEAR;
+				break;
+			default:
+				break;
+			}
+		}
+		internal_state->colorSpace = ColorSpace::SRGB;
+		if (wi::apple::SetMetalLayerColorSpace(internal_state->layer.get(), layer_colorspace))
+		{
+			internal_state->colorSpace = colorspace;
+		}
 
 		return internal_state->layer.get() != nullptr;
 	}
@@ -2153,7 +2183,21 @@ using namespace metal_internal;
 					region.size.width = width;
 					region.size.height = height;
 					region.size.depth = depth;
-					if (internal_state->buffer.get() != nullptr)
+					if (subresourceData.data_ptr == nullptr)
+					{
+						// skip initialization of this subresource
+						if (descriptor->storageMode() == MTL::StorageModePrivate)
+						{
+							width = std::max(1u, width / 2);
+							height = std::max(1u, height / 2);
+						}
+						else if (internal_state->buffer.get() == nullptr)
+						{
+							width = std::max(block_size, width / 2);
+							height = std::max(block_size, height / 2);
+						}
+					}
+					else if (internal_state->buffer.get() != nullptr)
 					{
 						// readback or upload, linear memory:
 						std::memcpy(upload_data + src_offset, subresourceData.data_ptr, datasize);
@@ -3682,8 +3726,10 @@ using namespace metal_internal;
 	}
 	bool GraphicsDevice_Metal::IsSwapChainSupportsHDR(const SwapChain* swapchain) const
 	{
-		// TODO
-		return false;
+		auto internal_state = to_internal(swapchain);
+		if (internal_state == nullptr || internal_state->window == nullptr)
+			return false;
+		return wi::apple::IsWindowHDRCapable(internal_state->window);
 	}
 
 	void GraphicsDevice_Metal::SparseUpdate(QUEUE_TYPE queue, const SparseUpdateCommand* commands, uint32_t command_count)
@@ -3760,7 +3806,25 @@ using namespace metal_internal;
 			auto src_internal = to_internal(command.src);
 			cmd.encoder->copyFromBuffer(src_internal->buffer.get(), command.src_offset, dst_internal->buffer.get(), command.dst_offset, command.size);
 		}
-		
+
+		copyAllocator.submit(cmd, false);
+	}
+	void GraphicsDevice_Metal::CopyTextureAsync(const TextureCopyCommand* commands, uint32_t command_count, const char* name) const
+	{
+		if (command_count == 0)
+			return;
+		NS::SharedPtr<NS::AutoreleasePool> autorelease_pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init()); // scoped drain!
+
+		CopyAllocator::CopyCMD cmd = copyAllocator.allocate(0);
+
+		for (uint32_t i = 0; i < command_count; ++i)
+		{
+			const TextureCopyCommand& command = commands[i];
+			auto dst_internal = to_internal(command.dst);
+			auto src_internal = to_internal(command.src);
+			cmd.encoder->copyFromTexture(src_internal->texture.get(), command.src_slice, command.src_mip, dst_internal->texture.get(), command.dst_slice, command.dst_mip, 1, 1);
+		}
+
 		copyAllocator.submit(cmd, false);
 	}
 
@@ -3929,9 +3993,12 @@ using namespace metal_internal;
 					{
 						stencil_attachment_descriptor = NS::TransferPtr(MTL::RenderPassStencilAttachmentDescriptor::alloc()->init());
 						stencil_attachment_descriptor->setTexture(internal_state->texture.get());
+						stencil_attachment_descriptor->setLevel(subresource.firstMip);
+						stencil_attachment_descriptor->setSlice(subresource.firstSlice);
 						stencil_attachment_descriptor->setClearStencil(image.texture->desc.clear.depth_stencil.stencil);
 						stencil_attachment_descriptor->setLoadAction(load_action);
 						stencil_attachment_descriptor->setStoreAction(store_action);
+						stencil_attachment_descriptor->setResolveTexture(nullptr);
 						descriptor->setStencilAttachment(stencil_attachment_descriptor.get());
 					}
 					break;
@@ -3951,11 +4018,37 @@ using namespace metal_internal;
 				case RenderPassImage::Type::RESOLVE_DEPTH:
 				{
 					Texture_Metal::Subresource& subresource = image.subresource < 0 ? internal_state->dsv : internal_state->subresources_dsv[image.subresource];
-					depth_attachment_descriptor->setResolveTexture(internal_state->texture.get());
-					depth_attachment_descriptor->setResolveLevel(subresource.firstMip);
-					depth_attachment_descriptor->setResolveSlice(subresource.firstSlice);
-					depth_attachment_descriptor->setStoreAction(depth_attachment_descriptor->storeAction() == MTL::StoreActionStore ? MTL::StoreActionStoreAndMultisampleResolve : MTL::StoreActionMultisampleResolve);
-					descriptor->setDepthAttachment(depth_attachment_descriptor.get());
+					if (image.depth_resolve_mode != RenderPassImage::DepthResolveMode::None)
+					{
+						depth_attachment_descriptor->setResolveTexture(internal_state->texture.get());
+						depth_attachment_descriptor->setResolveLevel(subresource.firstMip);
+						depth_attachment_descriptor->setResolveSlice(subresource.firstSlice);
+						switch (image.depth_resolve_mode)
+						{
+						default:
+						case RenderPassImage::DepthResolveMode::Min:
+							depth_attachment_descriptor->setDepthResolveFilter(MTL::MultisampleDepthResolveFilterMin);
+							break;
+						case RenderPassImage::DepthResolveMode::Max:
+							depth_attachment_descriptor->setDepthResolveFilter(MTL::MultisampleDepthResolveFilterMax);
+							break;
+						}
+						depth_attachment_descriptor->setStoreAction(depth_attachment_descriptor->storeAction() == MTL::StoreActionStore ? MTL::StoreActionStoreAndMultisampleResolve : MTL::StoreActionMultisampleResolve);
+						descriptor->setDepthAttachment(depth_attachment_descriptor.get());
+					}
+					if (image.stencil_resolve_mode != RenderPassImage::StencilResolveMode::None && stencil_attachment_descriptor)
+					{
+						stencil_attachment_descriptor->setResolveTexture(internal_state->texture.get());
+						stencil_attachment_descriptor->setResolveLevel(subresource.firstMip);
+						stencil_attachment_descriptor->setResolveSlice(subresource.firstSlice);
+						stencil_attachment_descriptor->setStencilResolveFilter(
+							image.depth_resolve_mode != RenderPassImage::DepthResolveMode::None ?
+							MTL::MultisampleStencilResolveFilterDepthResolvedSample :
+							MTL::MultisampleStencilResolveFilterSample0
+						);
+						stencil_attachment_descriptor->setStoreAction(stencil_attachment_descriptor->storeAction() == MTL::StoreActionStore ? MTL::StoreActionStoreAndMultisampleResolve : MTL::StoreActionMultisampleResolve);
+						descriptor->setStencilAttachment(stencil_attachment_descriptor.get());
+					}
 					break;
 				}
 				default:

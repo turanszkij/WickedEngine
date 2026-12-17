@@ -30,6 +30,7 @@ namespace wi::lua
 		lunamethod(Vector_BindLua, QuaternionSlerp),
 		lunamethod(Vector_BindLua, Slerp),
 		lunamethod(Vector_BindLua, Clamp),
+		lunamethod(Vector_BindLua, Saturate),
 		lunamethod(Vector_BindLua, QuaternionIdentity),
 		lunamethod(Vector_BindLua, QuaternionInverse),
 		lunamethod(Vector_BindLua, QuaternionNormalize),
@@ -361,7 +362,7 @@ namespace wi::lua
 	int Vector_BindLua::Saturate(lua_State* L)
 	{
 		int argc = wi::lua::SGetArgCount(L);
-		if (argc > 1)
+		if (argc > 0)
 		{
 			Vector_BindLua* vec = Luna<Vector_BindLua>::lightcheck(L, 1);
 			if (vec)
@@ -814,9 +815,9 @@ namespace wi::lua
 	{
 		int argc = wi::lua::SGetArgCount(L);
 		int row = 0;
-		if (argc > 1)
+		if (argc > 0)
 		{
-			row = wi::lua::SGetInt(L, 2);
+			row = wi::lua::SGetInt(L, 1);
 			if (row < 0 || row > 3)
 				row = 0;
 		}
@@ -942,10 +943,10 @@ namespace wi::lua
 			if (pos != nullptr && dir != nullptr)
 			{
 				XMVECTOR Up;
-				if (argc > 3)
+				if (argc > 2)
 				{
 					Vector_BindLua* up = Luna<Vector_BindLua>::lightcheck(L, 3);
-					Up = XMLoadFloat4(&up->data);
+					Up = up ? XMLoadFloat4(&up->data) : XMVectorSet(0, 1, 0, 0);
 				}
 				else
 					Up = XMVectorSet(0, 1, 0, 0);
@@ -966,13 +967,13 @@ namespace wi::lua
 		{
 			Vector_BindLua* pos = Luna<Vector_BindLua>::lightcheck(L, 1);
 			Vector_BindLua* dir = Luna<Vector_BindLua>::lightcheck(L, 2);
-			if (dir != nullptr)
+			if (pos != nullptr && dir != nullptr)
 			{
 				XMVECTOR Up;
-				if (argc > 3)
+				if (argc > 2)
 				{
 					Vector_BindLua* up = Luna<Vector_BindLua>::lightcheck(L, 3);
-					Up = XMLoadFloat4(&up->data);
+					Up = up ? XMLoadFloat4(&up->data) : XMVectorSet(0, 1, 0, 0);
 				}
 				else
 					Up = XMVectorSet(0, 1, 0, 0);

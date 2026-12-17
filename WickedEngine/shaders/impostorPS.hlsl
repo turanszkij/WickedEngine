@@ -32,7 +32,7 @@ float4 main(VSOut input) : SV_Target
 	surface.init();
 	surface.SetReceiveShadow(true);
 	surface.roughness = roughness;
-	surface.albedo = baseColor.rgb * (1 - max(reflectance, metalness));
+	surface.albedo = baseColor.rgb * (1 - metalness); // dielectric Fresnel loss is applied as (1 - F) in the diffuse terms, not here
 	surface.f0 = lerp(reflectance.xxx, baseColor.rgb, metalness);
 	surface.occlusion = occlusion;
 	surface.P = input.GetPos3D();

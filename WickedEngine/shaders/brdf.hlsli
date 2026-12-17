@@ -89,7 +89,7 @@ half f0ToIor(half f0)
 
 struct SurfaceToLight
 {
-	half3 L;		// surface to light vector (normalized)
+	highp float3 L;		// surface to light vector (normalized)
 	highp float3 H;		// half-vector between view vector and light vector
 	half NdotL;		// cos angle between normal and light direction
 	half3 NdotL_sss;// NdotL with subsurface parameters applied
@@ -105,7 +105,7 @@ struct SurfaceToLight
 	float BdotH;
 #endif // ANISOTROPIC
 
-	inline void create(in Surface surface, in half3 Lnormalized)
+	inline void create(in Surface surface, in highp float3 Lnormalized)
 	{
 		L = Lnormalized;
 		H = normalize(L + surface.V);
@@ -165,7 +165,7 @@ half3 BRDF_GetSpecular(in Surface surface, in SurfaceToLight surface_to_light)
 	half Vis = V_SmithGGXCorrelated(roughnessBRDF, surface.NdotV, surface_to_light.NdotL);
 #endif // ANISOTROPIC
 
-	half3 specular = D * Vis * surface_to_light.F;
+	half3 specular = D * Vis * surface_to_light.F * (1 + surface.f0 * surface.multiscatter);
 
 #ifdef SHEEN
 	specular *= surface.sheen.albedoScaling;

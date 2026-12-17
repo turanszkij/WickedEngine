@@ -11,7 +11,7 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
 	uint2 dim;
 	uint sampleCount;
 	input.GetDimensions(dim.x, dim.y, sampleCount);
-	if (dispatchThreadId.x > dim.x || dispatchThreadId.y > dim.y)
+	if (dispatchThreadId.x >= dim.x || dispatchThreadId.y >= dim.y)
 	{
 		return;
 	}

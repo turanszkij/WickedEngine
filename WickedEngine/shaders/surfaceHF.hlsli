@@ -105,7 +105,8 @@ struct Surface
 	// These will be computed when calling Update():
 	half NdotV;				// cos(angle between normal and view vector)
 	half3 R;				// reflection vector
-	half3 F;				// fresnel term computed from NdotV
+	half3 F;				// fresnel term computed from NdotV, includes multi-scatter compensation
+	half multiscatter;		// 1/E - 1, specular energy lost to single scattering (E = directional albedo for f0 = 1)
 
 #ifdef SURFACE_LOAD_MIPCONE
 	RayCone raycone;
@@ -236,7 +237,7 @@ struct Surface
 			roughness = surfaceMap.g;
 			const half metalness = surfaceMap.b;
 			const half reflectance = surfaceMap.a;
-			albedo = baseColor.rgb * (1 - max(reflectance, metalness));
+			albedo = baseColor.rgb * (1 - metalness); // dielectric Fresnel loss is applied as (1 - F) in the diffuse terms, not here
 			f0 *= lerp(reflectance.xxx, baseColor.rgb, metalness);
 		}
 
@@ -266,8 +267,12 @@ struct Surface
 		
 #ifdef CARTOON
 		F = F_Schlick(f0, NdotV);
+		multiscatter = 0;
 #else
 		F = EnvBRDFApprox(f0, roughness, NdotV);
+		// Multi-scatter energy compensation: Fdez-Aguero 2019, Turquin 2019
+		multiscatter = 1.0 / EnvBRDFApprox(1, roughness, NdotV).x - 1;
+		F *= 1 + f0 * multiscatter;
 #endif // CARTOON
 
 		R = -reflect(V, N);
@@ -280,10 +285,11 @@ struct Surface
 
 #ifdef CLEARCOAT
 		float clearcoatNdotV = saturate(dot(clearcoat.N, V) + 1e-5);
+		const half3 clearcoat_f0 = 0.04; // the coat is its own dielectric layer (IOR 1.5, as in Filament), independent of the base
 #ifdef CARTOON
-		clearcoat.F = F_Schlick(f0, clearcoatNdotV);
+		clearcoat.F = F_Schlick(clearcoat_f0, clearcoatNdotV);
 #else
-		clearcoat.F = EnvBRDFApprox(f0, clearcoat.roughness, clearcoatNdotV);
+		clearcoat.F = EnvBRDFApprox(clearcoat_f0, clearcoat.roughness, clearcoatNdotV);
 #endif // CARTOON
 		clearcoat.F *= clearcoat.factor;
 		clearcoat.R = -reflect(V, clearcoat.N);
@@ -458,7 +464,10 @@ struct Surface
 #ifdef SURFACE_LOAD_QUAD_DERIVATIVES
 			uvsets_dx = uvsets - attribute_at_bary(uv0, uv1, uv2, bary_quad_x);
 			uvsets_dy = uvsets - attribute_at_bary(uv0, uv1, uv2, bary_quad_y);
+#ifdef TEXTURE_STREAMING_FEEDBACK
 			write_mipmap_feedback(materialIndex, uvsets_dx, uvsets_dy);
+			material.textures[BASECOLORMAP].WriteVirtualFeedback(uvsets, uvsets_dx, uvsets_dy);
+#endif // TEXTURE_STREAMING_FEEDBACK
 #endif // SURFACE_LOAD_QUAD_DERIVATIVES
 		}
 

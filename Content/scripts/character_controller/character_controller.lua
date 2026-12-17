@@ -272,7 +272,7 @@ local function Character(model_scene, start_transform, controllable, anim_scene,
 						elseif self.state == States.JUMP and not charactercomponent.IsGrounded() then
 							self:MoveDirection(moveInputDir)
 						elseif self.state == States.IDLE and (self.ground_intersect or charactercomponent.IsWallIntersect()) then
-							local analog_len = vector.Length(analog)
+							local analog_len = vector.Length(input.GetAnalog(GAMEPAD_ANALOG_THUMBSTICK_L))
 							if input.Down(KEYBOARD_BUTTON_LCONTROL) or (analog_len > 0 and analog_len < 0.75) then
 								self.state = States.WALK
 							else

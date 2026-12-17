@@ -158,6 +158,8 @@ public:
 	wi::scene::PickResult hovered;
 	bool inspector_mode = false;
 	wi::ecs::Entity grass_interaction_entity = wi::ecs::INVALID_ENTITY;
+	wi::ecs::Entity spring_interaction_entity = wi::ecs::INVALID_ENTITY;
+	void StopInteractions();
 
 	void ClearSelected();
 	void AddSelected(wi::ecs::Entity entity, bool allow_refocus = true);

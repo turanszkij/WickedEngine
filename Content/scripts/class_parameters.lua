@@ -26,10 +26,10 @@ weather.SetRealisticSky(true)
 weather.SetVolumetricClouds(true)
 weather.skyExposure = 1.2
 
-weather.VolumetricCloudParameters.CloudStartHeight = -100.0
-weather.VolumetricCloudParameters.WeatherScale = 0.04
-weather.VolumetricCloudParameters.WeatherDensityAmount = 0.5
-weather.VolumetricCloudParameters.SkewAlongWindDirection = 5.0
+-- Nested parameters: per-layer cloud settings end with First/Second (values close to the defaults)
+weather.VolumetricCloudParameters.cloudStartHeight = 1200.0
+weather.VolumetricCloudParameters.weatherScaleFirst = 0.00003
+weather.VolumetricCloudParameters.skewAlongWindDirectionFirst = 500.0
 
 runProcess(function()
     while true do

@@ -615,7 +615,6 @@
 		1ED577DB2F0115B40032621C /* ShaderInterop_DDGI.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ShaderInterop_DDGI.h; sourceTree = "<group>"; };
 		1ED577DC2F0115B40032621C /* ShaderInterop_EmittedParticle.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ShaderInterop_EmittedParticle.h; sourceTree = "<group>"; };
 		1ED577DD2F0115B40032621C /* ShaderInterop_FFTGenerator.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ShaderInterop_FFTGenerator.h; sourceTree = "<group>"; };
-		1ED577DE2F0115B40032621C /* ShaderInterop_Font.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ShaderInterop_Font.h; sourceTree = "<group>"; };
 		1ED577DF2F0115B40032621C /* ShaderInterop_FSR2.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ShaderInterop_FSR2.h; sourceTree = "<group>"; };
 		1ED577E12F0115B40032621C /* ShaderInterop_HairParticle.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ShaderInterop_HairParticle.h; sourceTree = "<group>"; };
 		1ED577E22F0115B40032621C /* ShaderInterop_Image.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ShaderInterop_Image.h; sourceTree = "<group>"; };
@@ -1537,7 +1536,6 @@
 				1ED577DB2F0115B40032621C /* ShaderInterop_DDGI.h */,
 				1ED577DC2F0115B40032621C /* ShaderInterop_EmittedParticle.h */,
 				1ED577DD2F0115B40032621C /* ShaderInterop_FFTGenerator.h */,
-				1ED577DE2F0115B40032621C /* ShaderInterop_Font.h */,
 				1ED577DF2F0115B40032621C /* ShaderInterop_FSR2.h */,
 				1ED577E12F0115B40032621C /* ShaderInterop_HairParticle.h */,
 				1ED577E22F0115B40032621C /* ShaderInterop_Image.h */,

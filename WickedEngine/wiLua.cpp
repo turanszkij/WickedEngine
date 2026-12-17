@@ -216,7 +216,7 @@ namespace wi::lua
 
 		std::string dynamic_inject = "--[[" + filepath + "--]]";
 		dynamic_inject += "local function script_file() return \"" + filepath + "\" end;";
-		dynamic_inject += "local function script_pid() return \"" + std::to_string(PID) + "\" end;";
+		dynamic_inject += "local function script_pid() return " + std::to_string(PID) + " end;";
 		dynamic_inject += "local function script_dir() return \"" + wi::helper::GetDirectoryFromPath(filepath) + "\" end;";
 		dynamic_inject += persistent_inject;
 		script = dynamic_inject + customparameters_prepend + script + customparameters_append;
@@ -245,7 +245,7 @@ namespace wi::lua
 			std::string customparameters_prepend;
 			if(argc >= 3) customparameters_prepend = SGetString(L, 3);
 			std::string customparameters_append;
-			if(argc >= 4) customparameters_prepend = SGetString(L, 4);
+			if(argc >= 4) customparameters_append = SGetString(L, 4);
 
 			wi::vector<uint8_t> filedata;
 
@@ -265,7 +265,7 @@ namespace wi::lua
 				if (status == 0)
 				{
 					int argc = lua_gettop(L);
-					SSetString(L, std::to_string(PID)); // the PID will be an extra return for dofile after all other returns
+					SSetLongLong(L, PID); // the PID will be an extra return for dofile after all other returns
 					return ++argc;
 				}
 				else

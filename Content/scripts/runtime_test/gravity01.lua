@@ -59,7 +59,7 @@ runProcess(function()
 		backlog_post("Test FAIL " .. script_file())
         signal("integration_test_fail")
 		vec = expectedRestingPos.Subtract(transform.GetPosition(), expectedRestingPos)
-		backlog_post("length: " .. length .. "," .. "pos: " .. vec.GetX() .. " " .. vec.GetY() .. " " .. vec.GetZ())
+		backlog_post("length: " .. vec.Length() .. "," .. "pos: " .. vec.GetX() .. " " .. vec.GetY() .. " " .. vec.GetZ())
 	else 
 		backlog_post("Test PASS " .. script_file())
         signal("integration_test_pass")

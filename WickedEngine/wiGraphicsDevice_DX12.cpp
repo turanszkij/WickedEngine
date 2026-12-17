@@ -3259,7 +3259,7 @@ std::mutex queue_locker;
 				break;
 			case Format::R16G16B16A16_FLOAT:
 				// This format is HDR (Linear):
-				colorSpace = DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709;
+				colorSpace = hdr ? DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
 				break;
 			default:
 				// Anything else will be SDR (SRGB):
@@ -3809,6 +3809,8 @@ std::mutex queue_locker;
 				for (size_t i = 0; i < internal_state->footprints.size(); ++i)
 				{
 					const SubresourceData& data = initial_data[i];
+					if (data.data_ptr == nullptr)
+						continue; // skip initialization of this subresource
 
 					hr = dx12_check(internal_state->resource->WriteToSubresource(
 						(UINT)i,
@@ -3837,6 +3839,8 @@ std::mutex queue_locker;
 
 				for (size_t i = 0; i < internal_state->footprints.size(); ++i)
 				{
+					if (initial_data[i].data_ptr == nullptr)
+						continue; // skip initialization of this subresource
 					D3D12_SUBRESOURCE_DATA data = _ConvertSubresourceData(initial_data[i]);
 
 					if (internal_state->rowSizesInBytes[i] > (SIZE_T)-1)
@@ -6025,6 +6029,34 @@ std::mutex queue_locker;
 		}
 		copyAllocator.submit(cmd, false);
 	}
+	void GraphicsDevice_DX12::CopyTextureAsync(const TextureCopyCommand* commands, uint32_t command_count, const char* name) const
+	{
+		if (command_count == 0)
+			return;
+		CopyAllocator::CopyCMD cmd = copyAllocator.allocate(0);
+		if (name != nullptr)
+		{
+			wchar_t text[128];
+			if (wi::helper::StringConvert(name, text, arraysize(text)) > 0)
+			{
+				PIXBeginEvent(cmd.commandList.Get(), 0xFF000000, text);
+			}
+		}
+		for (uint32_t i = 0; i < command_count; ++i)
+		{
+			const TextureCopyCommand& command = commands[i];
+			const TextureDesc& dst_desc = command.dst->GetDesc();
+			const TextureDesc& src_desc = command.src->GetDesc();
+			CD3DX12_TEXTURE_COPY_LOCATION dst(to_internal(command.dst)->resource.Get(), D3D12CalcSubresource(command.dst_mip, command.dst_slice, 0, dst_desc.mip_levels, dst_desc.array_size));
+			CD3DX12_TEXTURE_COPY_LOCATION src(to_internal(command.src)->resource.Get(), D3D12CalcSubresource(command.src_mip, command.src_slice, 0, src_desc.mip_levels, src_desc.array_size));
+			cmd.commandList->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+		}
+		if (name != nullptr)
+		{
+			PIXEndEvent(cmd.commandList.Get());
+		}
+		copyAllocator.submit(cmd, false);
+	}
 
 	void GraphicsDevice_DX12::WaitCommandList(CommandList cmd, CommandList wait_for)
 	{
@@ -6096,8 +6128,11 @@ std::mutex queue_locker;
 			commandlist.resolve_src[rt] = nullptr;
 		}
 		commandlist.resolve_subresources_dsv.clear();
+		commandlist.resolve_subresources_stencil.clear();
 		commandlist.resolve_dst_ds = nullptr;
 		commandlist.resolve_src_ds = nullptr;
+		commandlist.resolve_ds_format = DXGI_FORMAT_UNKNOWN;
+		commandlist.resolve_stencil_format = DXGI_FORMAT_UNKNOWN;
 
 		uint32_t rt_count = 0;
 		D3D12_RENDER_PASS_RENDER_TARGET_DESC RTVs[D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
@@ -6253,43 +6288,108 @@ std::mutex queue_locker;
 			case RenderPassImage::Type::RESOLVE_DEPTH:
 			{
 				descriptor = subresource < 0 ? internal_state->dsv : internal_state->subresources_dsv[subresource];
-				DSV.DepthEndingAccess.Type = D3D12_RENDER_PASS_ENDING_ACCESS_TYPE_RESOLVE;
-				DSV.DepthEndingAccess.Resolve.Format = clear_value.Format;
-				switch (image.depth_resolve_mode)
+				commandlist.resolve_dst_ds = internal_state->resource.Get();
+				commandlist.resolve_src_ds = DS_resolve_src_info.resource;
+
+				if (image.depth_resolve_mode != RenderPassImage::DepthResolveMode::None)
 				{
-				default:
-				case RenderPassImage::DepthResolveMode::Min:
-					DSV.DepthEndingAccess.Resolve.ResolveMode = D3D12_RESOLVE_MODE_MIN;
-					break;
-				case RenderPassImage::DepthResolveMode::Max:
-					DSV.DepthEndingAccess.Resolve.ResolveMode = D3D12_RESOLVE_MODE_MAX;
-					break;
-				}
-				DSV.DepthEndingAccess.Resolve.pDstResource = internal_state->resource.Get();
-				DSV.DepthEndingAccess.Resolve.pSrcResource = DS_resolve_src_info.resource;
-				DSV.DepthEndingAccess.Resolve.PreserveResolveSource = DS_resolve_src_info.preserve;
-				for (uint32_t mip = 0; mip < std::min(desc.mip_levels, descriptor.mipCount); ++mip)
-				{
-					for (uint32_t slice = 0; slice < std::min(desc.array_size, descriptor.sliceCount); ++slice)
+					DSV.DepthEndingAccess.Type = D3D12_RENDER_PASS_ENDING_ACCESS_TYPE_RESOLVE;
+					switch (desc.format)
 					{
-						D3D12_RENDER_PASS_ENDING_ACCESS_RESOLVE_SUBRESOURCE_PARAMETERS& params = commandlist.resolve_subresources_dsv.emplace_back();
-						params.SrcSubresource = D3D12CalcSubresource(DS_resolve_src_info.firstMip + mip, DS_resolve_src_info.firstSlice + slice, 0, DS_resolve_src_info.total_mipCount, DS_resolve_src_info.total_sliceCount);
-						params.DstSubresource = D3D12CalcSubresource(descriptor.firstMip + mip, descriptor.firstSlice + slice, 0, desc.mip_levels, desc.array_size);
-						params.SrcRect.left = 0;
-						params.SrcRect.top = 0;
-						params.SrcRect.right = (LONG)desc.width;
-						params.SrcRect.bottom = (LONG)desc.height;
+					case Format::D32_FLOAT_S8X24_UINT:
+						DSV.DepthEndingAccess.Resolve.Format = DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS;
+						break;
+					case Format::D32_FLOAT:
+						DSV.DepthEndingAccess.Resolve.Format = DXGI_FORMAT_R32_FLOAT;
+						break;
+					case Format::D24_UNORM_S8_UINT:
+						DSV.DepthEndingAccess.Resolve.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+						break;
+					case Format::D16_UNORM:
+						DSV.DepthEndingAccess.Resolve.Format = DXGI_FORMAT_R16_UNORM;
+						break;
+					default:
+						DSV.DepthEndingAccess.Resolve.Format = clear_value.Format;
+						break;
 					}
+					switch (image.depth_resolve_mode)
+					{
+					default:
+					case RenderPassImage::DepthResolveMode::Min:
+						DSV.DepthEndingAccess.Resolve.ResolveMode = D3D12_RESOLVE_MODE_MIN;
+						break;
+					case RenderPassImage::DepthResolveMode::Max:
+						DSV.DepthEndingAccess.Resolve.ResolveMode = D3D12_RESOLVE_MODE_MAX;
+						break;
+					}
+					DSV.DepthEndingAccess.Resolve.pDstResource = internal_state->resource.Get();
+					DSV.DepthEndingAccess.Resolve.pSrcResource = DS_resolve_src_info.resource;
+					DSV.DepthEndingAccess.Resolve.PreserveResolveSource = DS_resolve_src_info.preserve;
+					for (uint32_t mip = 0; mip < std::min(desc.mip_levels, descriptor.mipCount); ++mip)
+					{
+						for (uint32_t slice = 0; slice < std::min(desc.array_size, descriptor.sliceCount); ++slice)
+						{
+							D3D12_RENDER_PASS_ENDING_ACCESS_RESOLVE_SUBRESOURCE_PARAMETERS& params = commandlist.resolve_subresources_dsv.emplace_back();
+							params.SrcSubresource = D3D12CalcSubresource(DS_resolve_src_info.firstMip + mip, DS_resolve_src_info.firstSlice + slice, 0, DS_resolve_src_info.total_mipCount, DS_resolve_src_info.total_sliceCount);
+							params.DstSubresource = D3D12CalcSubresource(descriptor.firstMip + mip, descriptor.firstSlice + slice, 0, desc.mip_levels, desc.array_size);
+							params.SrcRect.left = 0;
+							params.SrcRect.top = 0;
+							params.SrcRect.right = (LONG)desc.width;
+							params.SrcRect.bottom = (LONG)desc.height;
+						}
+					}
+					DSV.DepthEndingAccess.Resolve.pSubresourceParameters = commandlist.resolve_subresources_dsv.data();
+					DSV.DepthEndingAccess.Resolve.SubresourceCount = (UINT)commandlist.resolve_subresources_dsv.size();
+					commandlist.resolve_ds_format = DSV.DepthEndingAccess.Resolve.Format;
+					commandlist.resolve_ds_mode = DSV.DepthEndingAccess.Resolve.ResolveMode;
 				}
-				DSV.DepthEndingAccess.Resolve.pSubresourceParameters = commandlist.resolve_subresources_dsv.data();
-				DSV.DepthEndingAccess.Resolve.SubresourceCount = (UINT)commandlist.resolve_subresources_dsv.size();
-				if (IsFormatStencilSupport(desc.format))
+
+				if (image.stencil_resolve_mode != RenderPassImage::StencilResolveMode::None && IsFormatStencilSupport(desc.format))
 				{
-					DSV.StencilEndingAccess = DSV.DepthEndingAccess;
+					DSV.StencilEndingAccess.Type = D3D12_RENDER_PASS_ENDING_ACCESS_TYPE_RESOLVE;
+					switch (desc.format)
+					{
+					case Format::D32_FLOAT_S8X24_UINT:
+						DSV.StencilEndingAccess.Resolve.Format = DXGI_FORMAT_X32_TYPELESS_G8X24_UINT;
+						break;
+					case Format::D24_UNORM_S8_UINT:
+						DSV.StencilEndingAccess.Resolve.Format = DXGI_FORMAT_X24_TYPELESS_G8_UINT;
+						break;
+					default:
+						assert(0);
+						break;
+					}
+					switch (image.stencil_resolve_mode)
+					{
+					default:
+					case RenderPassImage::StencilResolveMode::Min:
+						DSV.StencilEndingAccess.Resolve.ResolveMode = D3D12_RESOLVE_MODE_MIN;
+						break;
+					case RenderPassImage::StencilResolveMode::Max:
+						DSV.StencilEndingAccess.Resolve.ResolveMode = D3D12_RESOLVE_MODE_MAX;
+						break;
+					}
+					DSV.StencilEndingAccess.Resolve.pDstResource = internal_state->resource.Get();
+					DSV.StencilEndingAccess.Resolve.pSrcResource = DS_resolve_src_info.resource;
+					DSV.StencilEndingAccess.Resolve.PreserveResolveSource = DS_resolve_src_info.preserve;
+					for (uint32_t mip = 0; mip < std::min(desc.mip_levels, descriptor.mipCount); ++mip)
+					{
+						for (uint32_t slice = 0; slice < std::min(desc.array_size, descriptor.sliceCount); ++slice)
+						{
+							D3D12_RENDER_PASS_ENDING_ACCESS_RESOLVE_SUBRESOURCE_PARAMETERS& params = commandlist.resolve_subresources_stencil.emplace_back();
+							params.SrcSubresource = D3D12CalcSubresource(DS_resolve_src_info.firstMip + mip, DS_resolve_src_info.firstSlice + slice, 1, DS_resolve_src_info.total_mipCount, DS_resolve_src_info.total_sliceCount);
+							params.DstSubresource = D3D12CalcSubresource(descriptor.firstMip + mip, descriptor.firstSlice + slice, 1, desc.mip_levels, desc.array_size);
+							params.SrcRect.left = 0;
+							params.SrcRect.top = 0;
+							params.SrcRect.right = (LONG)desc.width;
+							params.SrcRect.bottom = (LONG)desc.height;
+						}
+					}
+					DSV.StencilEndingAccess.Resolve.pSubresourceParameters = commandlist.resolve_subresources_stencil.data();
+					DSV.StencilEndingAccess.Resolve.SubresourceCount = (UINT)commandlist.resolve_subresources_stencil.size();
+					commandlist.resolve_stencil_format = DSV.StencilEndingAccess.Resolve.Format;
+					commandlist.resolve_stencil_mode = DSV.StencilEndingAccess.Resolve.ResolveMode;
 				}
-				commandlist.resolve_dst_ds = DSV.DepthEndingAccess.Resolve.pDstResource;
-				commandlist.resolve_src_ds = DSV.DepthEndingAccess.Resolve.pSrcResource;
-				commandlist.resolve_ds_format = DSV.DepthEndingAccess.Resolve.Format;
 			}
 			break;
 
@@ -6492,6 +6592,15 @@ std::mutex queue_locker;
 				barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RESOLVE_SOURCE;
 				barrier.Transition.Subresource = resolve.SrcSubresource;
 			}
+			for (auto& resolve : commandlist.resolve_subresources_stencil)
+			{
+				D3D12_RESOURCE_BARRIER& barrier = commandlist.resolve_src_barriers.emplace_back();
+				barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+				barrier.Transition.pResource = commandlist.resolve_src_ds;
+				barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+				barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RESOLVE_SOURCE;
+				barrier.Transition.Subresource = resolve.SrcSubresource;
+			}
 		}
 		if (!commandlist.resolve_src_barriers.empty())
 		{
@@ -6516,12 +6625,30 @@ std::mutex queue_locker;
 		{
 			for (auto& resolve : commandlist.resolve_subresources_dsv)
 			{
-				commandlist.GetGraphicsCommandList()->ResolveSubresource(
+				commandlist.GetGraphicsCommandListLatest()->ResolveSubresourceRegion(
 					commandlist.resolve_dst_ds,
 					resolve.DstSubresource,
+					0,
+					0,
 					commandlist.resolve_src_ds,
 					resolve.SrcSubresource,
-					commandlist.resolve_ds_format
+					&resolve.SrcRect,
+					commandlist.resolve_ds_format,
+					commandlist.resolve_ds_mode
+				);
+			}
+			for (auto& resolve : commandlist.resolve_subresources_stencil)
+			{
+				commandlist.GetGraphicsCommandListLatest()->ResolveSubresourceRegion(
+					commandlist.resolve_dst_ds,
+					resolve.DstSubresource,
+					0,
+					0,
+					commandlist.resolve_src_ds,
+					resolve.SrcSubresource,
+					&resolve.SrcRect,
+					commandlist.resolve_stencil_format,
+					commandlist.resolve_stencil_mode
 				);
 			}
 		}

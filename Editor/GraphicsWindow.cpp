@@ -733,9 +733,9 @@ void GraphicsWindow::Create(EditorComponent* _editor)
 	raytraceBounceCountSlider.SetTooltip("How many light bounces to compute when doing these ray tracing effects:\n- Path tracing\n- Lightmap baking");
 	raytraceBounceCountSlider.SetSize(XMFLOAT2(wid, itemheight));
 	raytraceBounceCountSlider.SetPos(XMFLOAT2(x, y += step));
-	if (editor->main->config.GetSection("graphics").Has("raytracing_bounce_count"))
+	if (editor->main->config.GetSection("graphics").Has("raytracing_bounces"))
 	{
-		wi::renderer::SetRaytraceBounceCount(editor->main->config.GetSection("graphics").GetInt("raytracing_bounce_count"));
+		wi::renderer::SetRaytraceBounceCount(editor->main->config.GetSection("graphics").GetInt("raytracing_bounces"));
 	}
 	raytraceBounceCountSlider.SetValue((float)wi::renderer::GetRaytraceBounceCount());
 	raytraceBounceCountSlider.OnSlide([this](wi::gui::EventArgs args) {
@@ -785,6 +785,7 @@ void GraphicsWindow::Create(EditorComponent* _editor)
 	tonemapCombo.AddItem("Reinhard", (uint64_t)wi::renderer::Tonemap::Reinhard);
 	tonemapCombo.AddItem("ACES", (uint64_t)wi::renderer::Tonemap::ACES);
 	tonemapCombo.AddItem("Uchimura", (uint64_t)wi::renderer::Tonemap::Uchimura);
+	tonemapCombo.AddItem("Clamp", (uint64_t)wi::renderer::Tonemap::Clamp);
 	tonemapCombo.OnSelect([=](wi::gui::EventArgs args) {
 		editor->renderPath->setTonemap((wi::renderer::Tonemap)args.iValue);
 		editor->main->config.GetSection("graphics").Set("tonemap", args.iValue);
@@ -1775,7 +1776,7 @@ void GraphicsWindow::UpdateData()
 		editor->renderPath->resolutionScale = editor->resolutionScale;
 		editor->ResizeBuffers();
 	}
-	if (MSAAComboBox.GetItemUserData(MSAAComboBox.GetSelected()) != editor->renderPath->getMSAASampleCount())
+	if (editor->pathtracer == nullptr && MSAAComboBox.GetItemUserData(MSAAComboBox.GetSelected()) != editor->renderPath->getMSAASampleCount())
 	{
 		editor->renderPath->setMSAASampleCount((uint32_t)MSAAComboBox.GetItemUserData(MSAAComboBox.GetSelected()));
 		editor->ResizeBuffers();
@@ -1802,7 +1803,10 @@ void GraphicsWindow::UpdateData()
 	meshletDebugCheckBox.SetCheck(wi::renderer::GetDebugMeshlets());
 	resolutionScaleSlider.SetValue(editor->resolutionScale);
 	streamingSlider.SetValue(wi::resourcemanager::GetStreamingMemoryThreshold());
-	MSAAComboBox.SetSelectedByUserdataWithoutCallback(editor->renderPath->getMSAASampleCount());
+	if (editor->pathtracer == nullptr)
+	{
+		MSAAComboBox.SetSelectedByUserdataWithoutCallback(editor->renderPath->getMSAASampleCount());
+	}
 	tonemapCombo.SetSelectedByUserdataWithoutCallback((uint64_t)editor->renderPath->getTonemap());
 	exposureSlider.SetValue(editor->renderPath->getExposure());
 	brightnessSlider.SetValue(editor->renderPath->getBrightness());

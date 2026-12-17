@@ -2281,6 +2281,12 @@ namespace wi::scene
 				archive >> gravityPower;
 				archive >> gravityDir;
 			}
+			if (seri.GetVersion() >= 2)
+			{
+				archive >> limitAngle;
+				archive >> stretchiness;
+				archive >> inertia;
+			}
 
 			Reset();
 		}
@@ -2296,6 +2302,12 @@ namespace wi::scene
 				archive << hitRadius;
 				archive << gravityPower;
 				archive << gravityDir;
+			}
+			if (seri.GetVersion() >= 2)
+			{
+				archive << limitAngle;
+				archive << stretchiness;
+				archive << inertia;
 			}
 		}
 	}

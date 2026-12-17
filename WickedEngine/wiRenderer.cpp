@@ -398,34 +398,27 @@ wi::unordered_map<int, size_t> customShaderSlots;
 int nextCustomShaderID = 0;
 // Registry mutations are main-thread safe-point operations. RenderMeshes may
 // retain a pointer into customShaders for the duration of a draw, so no caller
-// may register, update, unregister, or reload shaders while rendering reads it.
-static const CustomShader* FindCustomShader(int customShaderID)
+// may register, update or unregister shaders while rendering reads it.
+const CustomShader* FindCustomShader(int customShaderID)
 {
 	const auto it = customShaderSlots.find(customShaderID);
 	return it == customShaderSlots.end() ? nullptr : &customShaders[it->second];
 }
 int RegisterCustomShader(const CustomShader& customShader)
 {
-	CustomShader registered = customShader;
-	if (nextCustomShaderID == std::numeric_limits<int>::max())
-		return -1;
 	const int id = nextCustomShaderID++;
-	registered.id = id;
-	const size_t slot = customShaders.size();
-	customShaders.push_back(std::move(registered));
-	customShaderSlots[id] = slot;
+	customShaderSlots[id] = customShaders.size();
+	customShaders.push_back(customShader);
+	customShaders.back().id = id;
 	return id;
 }
 bool UpdateCustomShader(int customShaderID, const CustomShader& customShader)
 {
-	CustomShader replacement = customShader;
-	replacement.id = customShaderID;
 	const auto it = customShaderSlots.find(customShaderID);
 	if (it == customShaderSlots.end())
 		return false;
-	CustomShader retired = std::move(customShaders[it->second]);
-	customShaders[it->second] = std::move(replacement);
-	// Wicked's existing PipelineState ownership retires the previous GPU resources.
+	customShaders[it->second] = customShader;
+	customShaders[it->second].id = customShaderID;
 	return true;
 }
 bool UnregisterCustomShader(int customShaderID)
@@ -436,7 +429,6 @@ bool UnregisterCustomShader(int customShaderID)
 
 	const size_t slot = it->second;
 	const size_t last = customShaders.size() - 1;
-	CustomShader retired = std::move(customShaders[slot]);
 	if (slot != last)
 	{
 		customShaders[slot] = std::move(customShaders[last]);
@@ -706,7 +698,10 @@ PipelineState PSO_lensflare;
 
 PipelineState PSO_downsampledepthbuffer;
 PipelineState PSO_upsample_bilateral;
+PipelineState PSO_upsample_bilateral_msaa;
 PipelineState PSO_volumetricclouds_upsample;
+PipelineState PSO_volumetricclouds_upsample_msaa;
+PipelineState PSO_aerialperspective_blend_msaa;
 PipelineState PSO_outline;
 PipelineState PSO_copyDepth;
 PipelineState PSO_copyStencilBit[8];
@@ -1022,9 +1017,12 @@ void LoadShaders()
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_RAYTRACE_DEBUGBVH], "raytrace_debugbvhPS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_DOWNSAMPLEDEPTHBUFFER], "downsampleDepthBuffer4xPS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_POSTPROCESS_UPSAMPLE_BILATERAL], "upsample_bilateralPS.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_POSTPROCESS_UPSAMPLE_BILATERAL_MSAA], "upsample_bilateralPS.cso", ShaderModel::SM_6_0, { "MSAA" }); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_POSTPROCESS_OUTLINE], "outlinePS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_LENSFLARE], "lensFlarePS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_POSTPROCESS_VOLUMETRICCLOUDS_UPSAMPLE], "volumetricCloud_upsamplePS.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_POSTPROCESS_VOLUMETRICCLOUDS_UPSAMPLE_MSAA], "volumetricCloud_upsamplePS.cso", ShaderModel::SM_6_0, { "MSAA" }); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_POSTPROCESS_AERIALPERSPECTIVE_BLEND_MSAA], "aerialPerspective_blendPS_MSAA.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_COPY_DEPTH], "copyDepthPS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_COPY_STENCIL_BIT], "copyStencilBitPS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_COPY_STENCIL_BIT_MSAA], "copyStencilBitPS.cso", ShaderModel::SM_6_0, {"MSAA"}); });
@@ -1149,6 +1147,7 @@ void LoadShaders()
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_UPSAMPLE_BILATERAL_FLOAT1], "upsample_bilateral_float1CS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_UPSAMPLE_BILATERAL_FLOAT4], "upsample_bilateral_float4CS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_DOWNSAMPLE4X], "downsample4xCS.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_DOWNSAMPLE4X_MSAA], "downsample4xCS.cso", ShaderModel::SM_6_0, { "MSAA" }); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_LINEARDEPTH], "lineardepthCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_NORMALSFROMDEPTH], "normalsfromdepthCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_SCREENSPACESHADOW], "screenspaceshadowCS.cso"); });
@@ -1595,6 +1594,9 @@ void LoadShaders()
 		desc.dss = &depthStencils[DSSTYPE_DEPTHDISABLED];
 
 		device->CreatePipelineState(&desc, &PSO_upsample_bilateral);
+
+		desc.ps = &shaders[PSTYPE_POSTPROCESS_UPSAMPLE_BILATERAL_MSAA];
+		device->CreatePipelineState(&desc, &PSO_upsample_bilateral_msaa);
 		});
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) {
 		PipelineStateDesc desc;
@@ -1605,6 +1607,12 @@ void LoadShaders()
 		desc.dss = &depthStencils[DSSTYPE_DEPTHDISABLED];
 
 		device->CreatePipelineState(&desc, &PSO_volumetricclouds_upsample);
+
+		desc.ps = &shaders[PSTYPE_POSTPROCESS_VOLUMETRICCLOUDS_UPSAMPLE_MSAA];
+		device->CreatePipelineState(&desc, &PSO_volumetricclouds_upsample_msaa);
+
+		desc.ps = &shaders[PSTYPE_POSTPROCESS_AERIALPERSPECTIVE_BLEND_MSAA];
+		device->CreatePipelineState(&desc, &PSO_aerialperspective_blend_msaa);
 		});
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) {
 		PipelineStateDesc desc;
@@ -1925,37 +1933,6 @@ void LoadShaders()
 	};
 #endif // RTREFLECTION_WITH_RAYTRACING_PIPELINE
 
-	// Reset the registry before built-in custom shaders are registered during renderer initialization/reload:
-	customShaders.clear();
-	customShaderSlots.clear();
-
-	// Hologram sample shader will be registered as custom shader:
-	//	It's best to register all custom shaders from the same thread, so under here
-	//	or after engine has been completely initialized
-	//	This is because RegisterCustomShader() will give out IDs in increasing order
-	//	and you can keep the order stable by ensuring they are registered in order.
-	{
-		SHADERTYPE realVS = GetVSTYPE(RENDERPASS_MAIN, false, false, true);
-
-		PipelineStateDesc desc;
-		desc.vs = &shaders[realVS];
-		desc.ps = &shaders[PSTYPE_OBJECT_HOLOGRAM];
-
-		desc.bs = &blendStates[BSTYPE_ADDITIVE];
-		desc.rs = &rasterizers[RSTYPE_FRONT];
-		desc.dss = &depthStencils[DSSTYPE_HOLOGRAM];
-		desc.pt = PrimitiveTopology::TRIANGLELIST;
-
-		PipelineState pso;
-		device->CreatePipelineState(&desc, &pso);
-
-		CustomShader customShader;
-		customShader.name = "Hologram";
-		customShader.filterMask = FILTER_TRANSPARENT;
-		customShader.pso[RENDERPASS_MAIN] = pso;
-		RegisterCustomShader(customShader);
-	}
-
 	wi::jobsystem::Wait(ctx);
 
 
@@ -1975,7 +1952,7 @@ void LoadShaders()
 				wi::jobsystem::Execute(object_pso_job_ctx, [=](wi::jobsystem::JobArgs args) {
 					for (uint32_t blendMode = 0; blendMode < BLENDMODE_COUNT; ++blendMode)
 					{
-						for (uint32_t cullMode = 0; cullMode <= 3; ++cullMode)
+						for (uint32_t cullMode = 0; cullMode < 3; ++cullMode)
 						{
 							for (uint32_t tessellation = 0; tessellation <= 1; ++tessellation)
 							{
@@ -2926,6 +2903,31 @@ void ReloadShaders()
 	wi::eventhandler::FireEvent(wi::eventhandler::EVENT_RELOAD_SHADERS, 0);
 }
 
+// Hologram sample custom shader, built and reloaded the same way an application would do it
+static CustomShader CreateHologramShader()
+{
+	PipelineStateDesc desc;
+	desc.vs = GetShader(GetVSTYPE(RENDERPASS_MAIN, false, false, true));
+	desc.ps = GetShader(PSTYPE_OBJECT_HOLOGRAM);
+	desc.bs = GetBlendState(BSTYPE_ADDITIVE);
+	desc.rs = GetRasterizerState(RSTYPE_FRONT);
+	desc.dss = GetDepthStencilState(DSSTYPE_HOLOGRAM);
+	desc.pt = PrimitiveTopology::TRIANGLELIST;
+
+	CustomShader customShader;
+	customShader.name = "Hologram";
+	customShader.filterMask = FILTER_TRANSPARENT;
+	device->CreatePipelineState(&desc, &customShader.pso[RENDERPASS_MAIN]);
+	return customShader;
+}
+static void RegisterHologramShader()
+{
+	// function-local statics: RegisterCustomShader and Subscribe only run once, at the first call
+	static const int id = RegisterCustomShader(CreateHologramShader());
+	// Subscribed after the renderer's own LoadShaders() handler, so the engine shaders are already reloaded when this runs
+	static wi::eventhandler::Handle handle = wi::eventhandler::Subscribe(wi::eventhandler::EVENT_RELOAD_SHADERS, [](uint64_t userdata) { UpdateCustomShader(id, CreateHologramShader()); });
+}
+
 void Initialize()
 {
 	wi::Timer timer;
@@ -2935,6 +2937,7 @@ void Initialize()
 
 	static wi::eventhandler::Handle handle2 = wi::eventhandler::Subscribe(wi::eventhandler::EVENT_RELOAD_SHADERS, [](uint64_t userdata) { LoadShaders(); });
 	LoadShaders();
+	RegisterHologramShader();
 
 	wilog("wi::renderer Initialized (%d ms)", (int)std::round(timer.elapsed()));
 	initialized.store(true);
@@ -3670,7 +3673,7 @@ void UpdateVisibility(Visibility& vis)
 	// Initialize visible indices:
 	vis.Clear();
 
-	vis.meshlet_counter.fetch_add(vis.scene->impostorMeshletCount);
+	vis.meshlet_counter.fetch_add(vis.scene->impostorMeshletCount, std::memory_order_relaxed);
 
 	if (!GetFreezeCullingCameraEnabled())
 	{
@@ -3729,7 +3732,7 @@ void UpdateVisibility(Visibility& vis)
 					{
 						// Local stream compaction:
 						stream_compaction.list[stream_compaction.count++] = args.groupIndex;
-						if (light.IsVolumetricsEnabled())
+						if (light.IsVolumetricsEnabled() && !light.IsStatic())
 						{
 							vis.volumetriclight_request.store(true);
 						}
@@ -3794,8 +3797,6 @@ void UpdateVisibility(Visibility& vis)
 					// Local stream compaction:
 					stream_compaction.list[stream_compaction.count++] = args.groupIndex;
 
-					vis.meshlet_counter.fetch_add(object.meshletCount);
-
 					if ((vis.flags & Visibility::ALLOW_REQUEST_REFLECTION) && object.IsRequestPlanarReflection())
 					{
 						// Planar reflection priority request:
@@ -3804,7 +3805,12 @@ void UpdateVisibility(Visibility& vis)
 						AtomicMin((volatile int64_t*)&vis.closest_ref, packed_ref);
 					}
 
-					if (object.GetFilterMask() & FILTER_TRANSPARENT)
+					const uint32_t filterMask = object.GetFilterMask();
+					if (filterMask & FILTER_OPAQUE)
+					{
+						vis.meshlet_counter.fetch_add(object.meshletCount, std::memory_order_relaxed);
+					}
+					if (filterMask & FILTER_TRANSPARENT)
 					{
 						vis.transparents_visible.store(true);
 					}
@@ -3974,7 +3980,7 @@ void UpdateVisibility(Visibility& vis)
 				if (!occluded)
 				{
 					vis.visibleHairs.push_back((uint32_t)i);
-					vis.meshlet_counter.fetch_add(hair.meshletCount);
+					vis.meshlet_counter.fetch_add(hair.meshletCount, std::memory_order_relaxed);
 				}
 			}
 		});
@@ -4494,7 +4500,7 @@ void UpdatePerFrameData(
 	frameCB.texture_wind_index = device->GetDescriptorIndex(&textures[TEXTYPE_3D_WIND], SubresourceType::SRV);
 	frameCB.cluster_lod_threshold = CLUSTER_LOD_ERROR_THRESHOLD;
 
-	const uint32_t meshletCount = vis.meshlet_counter.load();
+	const uint32_t meshletCount = vis.meshlet_counter.load(std::memory_order_acquire);
 	if (buffers[BUFFERTYPE_MESHLET].desc.size < meshletCount * sizeof(ShaderMeshlet))
 	{
 		GPUBufferDesc desc;
@@ -4508,6 +4514,14 @@ void UpdatePerFrameData(
 		wilog("meshlet buffer resized: %s", wi::helper::GetMemorySizeText(desc.size).c_str());
 	}
 	frameCB.meshletbuffer = device->GetDescriptorIndex(&buffers[BUFFERTYPE_MESHLET], SubresourceType::SRV);
+
+	wi::profiler::AddStat("visible meshlets", meshletCount);
+	wi::profiler::AddStat("visible objects", vis.visibleObjects.size());
+	wi::profiler::AddStat("visible lights", vis.visibleLights.size());
+	wi::profiler::AddStat("visible decals", vis.visibleDecals.size());
+	wi::profiler::AddStat("visible probes", vis.visibleEnvProbes.size());
+	wi::profiler::AddStat("visible hairs", vis.visibleHairs.size());
+	wi::profiler::AddStat("visible emitters", vis.visibleEmitters.size());
 
 	// See if indirect debug buffer needs to be resized:
 	if (indirectDebugStatsReadback_available[device->GetBufferIndex()] && indirectDebugStatsReadback[device->GetBufferIndex()].mapped_data != nullptr)
@@ -4644,6 +4658,8 @@ void UpdatePerFrameData(
 
 			const uint32_t decalIndex = vis.visibleDecals[vis.visibleDecals.size() - 1 - i]; // note: reverse order, for correct blending!
 			const DecalComponent& decal = vis.scene->decals[decalIndex];
+			if (decal.range < FLT_EPSILON)
+				continue;
 
 			shaderentity.layerMask = ~0u;
 
@@ -4725,6 +4741,8 @@ void UpdatePerFrameData(
 
 			const uint32_t probeIndex = vis.visibleEnvProbes[vis.visibleEnvProbes.size() - 1 - i]; // note: reverse order, for correct blending!
 			const EnvironmentProbeComponent& probe = vis.scene->probes[probeIndex];
+			if (probe.range < FLT_EPSILON)
+				continue;
 
 			shaderentity = {}; // zero out!
 			shaderentity.layerMask = ~0u;
@@ -4814,7 +4832,7 @@ void UpdatePerFrameData(
 
 			const uint32_t max_viewport_count = std::min(device->GetMaxViewportCount(), 16u);
 			const uint cascade_count = std::min(std::min(uint(light.cascade_distances.size() + vis.scene->character_dedicated_shadows.size()), MATRIXARRAY_COUNT - matrixCounter), max_viewport_count);
-			shaderentity.SetShadowCascadeCount(cascade_count);
+			shaderentity.SetShadowCascadeCount(shadowmap ? cascade_count : 0);
 
 			if (shadowmap && cascade_count > 0)
 			{
@@ -4836,7 +4854,7 @@ void UpdatePerFrameData(
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_STATIC);
 			}
 
-			if (light.IsVolumetricCloudsEnabled())
+			if (light.IsVolumetricCloudsEnabled() && !light.IsStatic())
 			{
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_VOLUMETRICCLOUDS);
 			}
@@ -4931,7 +4949,7 @@ void UpdatePerFrameData(
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_STATIC);
 			}
 
-			if (light.IsVolumetricCloudsEnabled())
+			if (light.IsVolumetricCloudsEnabled() && !light.IsStatic())
 			{
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_VOLUMETRICCLOUDS);
 			}
@@ -5020,7 +5038,7 @@ void UpdatePerFrameData(
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_STATIC);
 			}
 
-			if (light.IsVolumetricCloudsEnabled())
+			if (light.IsVolumetricCloudsEnabled() && !light.IsStatic())
 			{
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_VOLUMETRICCLOUDS);
 			}
@@ -5102,7 +5120,7 @@ void UpdatePerFrameData(
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_STATIC);
 			}
 
-			if (light.IsVolumetricCloudsEnabled())
+			if (light.IsVolumetricCloudsEnabled() && !light.IsStatic())
 			{
 				shaderentity.SetFlags(ENTITY_FLAG_LIGHT_VOLUMETRICCLOUDS);
 			}
@@ -5134,6 +5152,8 @@ void UpdatePerFrameData(
 			ShaderEntity shaderentity = {};
 
 			const ColliderComponent& collider = vis.visibleColliders[i];
+			if (collider.shape == ColliderComponent::Shape::Sphere && collider.sphere.radius < FLT_EPSILON)
+				continue;
 			shaderentity.layerMask = collider.layerMask;
 
 			bool cullsphere_required = false;
@@ -5431,9 +5451,10 @@ void UpdateRenderData(
 
 	// Hair particle systems GPU simulation:
 	//	(This must be non-async too, as prepass will render hairs!)
-	static thread_local wi::vector<HairParticleSystem::UpdateGPUItem> hair_updates;
 	if (!vis.visibleHairs.empty())
 	{
+		static thread_local wi::vector<HairParticleSystem::UpdateGPUItem> hair_updates;
+		hair_updates.clear();
 		auto range = wi::profiler::BeginRangeGPU("HairParticles - Simulate", cmd);
 		for (uint32_t hairIndex : vis.visibleHairs)
 		{
@@ -5456,7 +5477,6 @@ void UpdateRenderData(
 			}
 		}
 		HairParticleSystem::UpdateGPU(hair_updates.data(), (uint32_t)hair_updates.size(), cmd);
-		hair_updates.clear();
 		wi::profiler::EndRange(range);
 	}
 
@@ -5748,6 +5768,12 @@ void UpdateRenderDataAsync(
 		VolumetricClouds_Capture(*vis.scene, cmd);
 	}
 
+	if (vis.scene->textureStreamingFeedbackBuffer.IsValid())
+	{
+		device->ClearUAV(&vis.scene->textureStreamingFeedbackBuffer, 0, cmd);
+		device->Barrier(GPUBarrier::Memory(&vis.scene->textureStreamingFeedbackBuffer), cmd);
+	}
+
 	// GPU Particle systems simulation/sorting/culling:
 	if (!vis.visibleEmitters.empty() || vis.scene->weather.rain_amount > 0)
 	{
@@ -5767,11 +5793,6 @@ void UpdateRenderDataAsync(
 			vis.scene->rainEmitter.UpdateGPU(vis.scene->rainInstanceOffset, nullptr, cmd);
 		}
 		wi::profiler::EndRange(range);
-	}
-
-	if (vis.scene->textureStreamingFeedbackBuffer.IsValid())
-	{
-		device->ClearUAV(&vis.scene->textureStreamingFeedbackBuffer, 0, cmd);
 	}
 
 	device->EventEnd(cmd);
@@ -6155,7 +6176,7 @@ void DrawSoftParticles(
 	size_t emitterCount = vis.visibleEmitters.size();
 	if (emitterCount == 0 && vis.scene->weather.rain_amount == 0)
 		return;
-	
+
 	auto range = distortion ?
 		wi::profiler::BeginRangeGPU("EmittedParticles - Render (Distortion)", cmd) :
 		wi::profiler::BeginRangeGPU("EmittedParticles - Render", cmd);
@@ -6667,7 +6688,7 @@ void DrawVolumeLights(
 				continue;
 			type_idx++;
 
-			if (!light.IsVolumetricsEnabled())
+			if (!light.IsVolumetricsEnabled() || light.IsStatic())
 				continue;
 
 			switch (type)
@@ -6839,6 +6860,14 @@ void SetShadowProps2D(int resolution)
 void SetShadowPropsCube(int resolution)
 {
 	max_shadow_resolution_cube = resolution;
+}
+
+static CustomShadowCallback customShadowCallback = nullptr;
+static void* customShadowCallbackUserData = nullptr;
+void SetCustomShadowCallback(CustomShadowCallback callback, void* user_data)
+{
+	customShadowCallback = callback;
+	customShadowCallbackUserData = user_data;
 }
 
 void DrawShadowmaps(
@@ -7062,6 +7091,15 @@ void DrawShadowmaps(
 			{
 				vis.scene->ocean.RenderForShadowmap(cmd, camera_mask);
 			}
+		}
+
+		if (customShadowCallback != nullptr)
+		{
+			// Rebind: the draws above may have changed the camera buffer, viewports and scissors.
+			device->BindDynamicConstantBuffer(cb, CBSLOT_RENDERER_CAMERA, cmd);
+			device->BindViewports(view_count, viewports, cmd);
+			device->BindScissorRects(view_count, scissors, cmd);
+			customShadowCallback(vis, view_count, cmd, customShadowCallbackUserData);
 		}
 
 		// New view count batch is started after flushing current:
@@ -9760,6 +9798,7 @@ void RefreshEnvProbes(const Visibility& vis, CommandList cmd)
 
 			TextureDesc desc = envrenderingColorBuffer_Filtered.GetDesc();
 
+			static_assert(format_rendertarget_envprobe == Format::R11G11B10_FLOAT, "filterEnvMapCS pre-rounds its output with Pack/Unpack_R11G11B10_FLOAT, update it when changing this format");
 			device->BindComputeShader(&shaders[CSTYPE_FILTERENVMAP], cmd);
 
 			int mip_start = desc.mip_levels - 1;
@@ -9821,7 +9860,21 @@ void RefreshEnvProbes(const Visibility& vis, CommandList cmd)
 		else
 		{
 			// In this case, block compression is not used, simply copy render result into final probe tex:
+			{
+				GPUBarrier barriers[] = {
+					GPUBarrier::Image(&envrenderingColorBuffer_Filtered, envrenderingColorBuffer_Filtered.desc.layout, ResourceState::COPY_SRC),
+					GPUBarrier::Image(&probe.texture, probe.texture.desc.layout, ResourceState::COPY_DST),
+				};
+				device->Barrier(barriers, arraysize(barriers), cmd);
+			}
 			device->CopyResource(&probe.texture, &envrenderingColorBuffer_Filtered, cmd);
+			{
+				GPUBarrier barriers[] = {
+					GPUBarrier::Image(&envrenderingColorBuffer_Filtered, ResourceState::COPY_SRC, envrenderingColorBuffer_Filtered.desc.layout),
+					GPUBarrier::Image(&probe.texture, ResourceState::COPY_DST, probe.texture.desc.layout),
+				};
+				device->Barrier(barriers, arraysize(barriers), cmd);
+			}
 		}
 	};
 
@@ -10488,10 +10541,16 @@ void ResolveMSAADepthBuffer(const Texture& dst, const Texture& src, CommandList 
 	device->BindResource(&src, 0, cmd);
 	device->BindUAV(&dst, 0, cmd);
 
-	device->Barrier(GPUBarrier::Image(&dst, dst.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
-
-	device->ClearUAV(&dst, 0, cmd);
-	device->Barrier(GPUBarrier::Memory(&dst), cmd);
+	if (!has_flag(dst.desc.bind_flags, BindFlag::RENDER_TARGET) && !has_flag(dst.desc.bind_flags, BindFlag::DEPTH_STENCIL))
+	{
+		device->Barrier(GPUBarrier::Image(&dst, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS), cmd);
+	}
+	else
+	{
+		device->Barrier(GPUBarrier::Image(&dst, dst.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
+		device->ClearUAV(&dst, 0, cmd);
+		device->Barrier(GPUBarrier::Memory(&dst), cmd);
+	}
 
 	const TextureDesc& desc = src.GetDesc();
 
@@ -11927,7 +11986,7 @@ void Visibility_Prepare(
 		if (res.primitiveID_resolved)
 		{
 			device->BindUAV(res.primitiveID_resolved, 2, cmd);
-			device->Barrier(GPUBarrier::Image(res.primitiveID_resolved, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS), cmd);
+			device->Barrier(GPUBarrier::Image(res.primitiveID_resolved, res.primitiveID_resolved->desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
 			device->ClearUAV(res.primitiveID_resolved, 0, cmd);
 			device->Barrier(GPUBarrier::Memory(res.primitiveID_resolved), cmd);
 		}
@@ -17054,6 +17113,30 @@ void Postprocess_AerialPerspective(
 	wi::profiler::EndRange(range);
 	device->EventEnd(cmd);
 }
+void Postprocess_AerialPerspective_Blend(
+	const AerialPerspectiveResources& res,
+	CommandList cmd,
+	const Texture* primitiveID_msaa
+)
+{
+	device->EventBegin("Aerial Perspective Blend", cmd);
+	if (primitiveID_msaa != nullptr && primitiveID_msaa->IsValid() && primitiveID_msaa->desc.sample_count > 1)
+	{
+		BindCommonResources(cmd);
+		device->BindPipelineState(&PSO_aerialperspective_blend_msaa, cmd);
+		device->BindResource(&res.texture_output, 0, cmd);
+		device->BindResource(primitiveID_msaa, 1, cmd);
+		device->Draw(3, 0, cmd);
+	}
+	else
+	{
+		wi::image::Params fx;
+		fx.enableFullScreen();
+		fx.blendFlag = BLENDMODE_PREMULTIPLIED;
+		wi::image::Draw(&res.texture_output, fx, cmd);
+	}
+	device->EventEnd(cmd);
+}
 void CreateVolumetricCloudResources(VolumetricCloudResources& res, XMUINT2 resolution)
 {
 	res.ResetFrame();
@@ -17253,7 +17336,8 @@ void Postprocess_VolumetricClouds(
 }
 void Postprocess_VolumetricClouds_Upsample(
 	const VolumetricCloudResources& res,
-	CommandList cmd
+	CommandList cmd,
+	const Texture* primitiveID_msaa
 )
 {
 	device->EventBegin("Postprocess_VolumetricClouds_Upsample", cmd);
@@ -17280,13 +17364,30 @@ void Postprocess_VolumetricClouds_Upsample(
 
 	// Cloud upsample pass:
 	{
-		device->BindPipelineState(&PSO_volumetricclouds_upsample, cmd);
-		device->PushConstants(&postprocess, sizeof(postprocess), cmd);
-
 		device->BindResource(&res.texture_reproject[temporal_output], 0, cmd);
 		device->BindResource(&res.texture_reproject_depth[temporal_output], 1, cmd);
 
-		device->Draw(3, 0, cmd);
+		if (primitiveID_msaa != nullptr && primitiveID_msaa->IsValid() && primitiveID_msaa->desc.sample_count > 1)
+		{
+			device->BindPipelineState(&PSO_volumetricclouds_upsample_msaa, cmd);
+			device->BindResource(primitiveID_msaa, 2, cmd);
+
+			// Pass 1: shade interior and sample-0-matching edge samples
+			postprocess.params1.x = 0.0f;
+			device->PushConstants(&postprocess, sizeof(postprocess), cmd);
+			device->Draw(3, 0, cmd);
+
+			// Pass 2: shade remaining MSAA silhouette edge samples
+			postprocess.params1.x = 1.0f;
+			device->PushConstants(&postprocess, sizeof(postprocess), cmd);
+			device->Draw(3, 0, cmd);
+		}
+		else
+		{
+			device->BindPipelineState(&PSO_volumetricclouds_upsample, cmd);
+			device->PushConstants(&postprocess, sizeof(postprocess), cmd);
+			device->Draw(3, 0, cmd);
+		}
 	}
 
 	wi::profiler::EndRange(range);
@@ -17639,17 +17740,25 @@ void Postprocess_Tonemap(
 	{
 		tonemap_push.flags_hdrcalibration |= TONEMAP_FLAG_DITHER;
 	}
-	if (tonemap == Tonemap::ACES)
-	{
-		tonemap_push.flags_hdrcalibration |= TONEMAP_FLAG_ACES;
-	}
-	if (tonemap == Tonemap::Uchimura)
-	{
-		tonemap_push.flags_hdrcalibration |= TONEMAP_FLAG_UCHIMURA;
-	}
 	if (display_colorspace == ColorSpace::SRGB)
 	{
 		tonemap_push.flags_hdrcalibration |= TONEMAP_FLAG_SRGB;
+	}
+	switch (tonemap)
+	{
+	case wi::renderer::Tonemap::Reinhard:
+		break;
+	case wi::renderer::Tonemap::ACES:
+		tonemap_push.flags_hdrcalibration |= TONEMAP_FLAG_ACES;
+		break;
+	case wi::renderer::Tonemap::Uchimura:
+		tonemap_push.flags_hdrcalibration |= TONEMAP_FLAG_UCHIMURA;
+		break;
+	case wi::renderer::Tonemap::Clamp:
+		tonemap_push.flags_hdrcalibration |= TONEMAP_FLAG_CLAMP;
+		break;
+	default:
+		break;
 	}
 	tonemap_push.flags_hdrcalibration |= XMConvertFloatToHalf(hdr_calibration) << 16u;
 	tonemap_push.texture_input = device->GetDescriptorIndex(&input, SubresourceType::SRV);
@@ -18515,7 +18624,8 @@ void Postprocess_Upsample_Bilateral(
 	const Texture& output,
 	CommandList cmd,
 	bool pixelshader,
-	float threshold
+	float threshold,
+	const Texture* primitiveID_msaa
 )
 {
 	device->EventBegin("Postprocess_Upsample_Bilateral", cmd);
@@ -18543,10 +18653,29 @@ void Postprocess_Upsample_Bilateral(
 
 	if (pixelshader)
 	{
-		device->BindPipelineState(&PSO_upsample_bilateral, cmd);
-		device->PushConstants(&postprocess, sizeof(postprocess), cmd);
+		if (primitiveID_msaa != nullptr && primitiveID_msaa->IsValid() && primitiveID_msaa->desc.sample_count > 1)
+		{
+			BindCommonResources(cmd);
+			device->BindPipelineState(&PSO_upsample_bilateral_msaa, cmd);
+			device->BindResource(primitiveID_msaa, 3, cmd);
 
-		device->Draw(3, 0, cmd);
+			// Pass 1: shade interior and sample-0-matching edge samples
+			postprocess.params0.y = 0.0f;
+			device->PushConstants(&postprocess, sizeof(postprocess), cmd);
+			device->Draw(3, 0, cmd);
+
+			// Pass 2: shade remaining MSAA silhouette edge samples
+			postprocess.params0.y = 1.0f;
+			device->PushConstants(&postprocess, sizeof(postprocess), cmd);
+			device->Draw(3, 0, cmd);
+		}
+		else
+		{
+			device->BindPipelineState(&PSO_upsample_bilateral, cmd);
+			device->PushConstants(&postprocess, sizeof(postprocess), cmd);
+
+			device->Draw(3, 0, cmd);
+		}
 	}
 	else
 	{
@@ -18607,7 +18736,7 @@ void Postprocess_Downsample4x(
 {
 	device->EventBegin("Postprocess_Downsample4x", cmd);
 
-	device->BindComputeShader(&shaders[CSTYPE_POSTPROCESS_DOWNSAMPLE4X], cmd);
+	device->BindComputeShader(&shaders[input.desc.sample_count > 1 ? CSTYPE_POSTPROCESS_DOWNSAMPLE4X_MSAA : CSTYPE_POSTPROCESS_DOWNSAMPLE4X], cmd);
 
 	const TextureDesc& desc = output.GetDesc();
 
@@ -18626,10 +18755,18 @@ void Postprocess_Downsample4x(
 	};
 	device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
 
-	device->Barrier(GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
-
-	device->ClearUAV(&output, 0, cmd);
-	device->Barrier(GPUBarrier::Memory(&output), cmd);
+	const bool can_discard = !has_flag(output.desc.bind_flags, BindFlag::RENDER_TARGET) && !has_flag(output.desc.bind_flags, BindFlag::DEPTH_STENCIL);
+	const int mip = (can_discard && desc.mip_levels > 1) ? 0 : -1;
+	if (can_discard)
+	{
+		device->Barrier(GPUBarrier::Image(&output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS, mip), cmd);
+	}
+	else
+	{
+		device->Barrier(GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS, mip), cmd);
+		device->ClearUAV(&output, 0, cmd);
+		device->Barrier(GPUBarrier::Memory(&output), cmd);
+	}
 
 	device->Dispatch(
 		(desc.width + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE,
@@ -18638,7 +18775,7 @@ void Postprocess_Downsample4x(
 		cmd
 	);
 
-	device->Barrier(GPUBarrier::Image(&output, ResourceState::UNORDERED_ACCESS, output.desc.layout), cmd);
+	device->Barrier(GPUBarrier::Image(&output, ResourceState::UNORDERED_ACCESS, output.desc.layout, mip), cmd);
 
 	device->EventEnd(cmd);
 }

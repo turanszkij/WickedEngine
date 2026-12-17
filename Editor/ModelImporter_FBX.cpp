@@ -14,6 +14,7 @@ using namespace wi::ecs;
 void FlipZAxis(Scene& scene, Entity rootEntity, wi::unordered_map<size_t, TransformComponent>& transforms_original);
 void Import_Mixamo_Bone(Scene& scene, Entity rootEntity, Entity boneEntity);
 void Import_Makehuman_Bone(Scene& scene, Entity rootEntity, Entity boneEntity);
+void Import_AutoRigPro_Bone(Scene& scene, Entity rootEntity, Entity boneEntity);
 
 // File callbacks are implemented for platforms that don't support default c++ filesystem correctly (like UWP)
 struct FileDataStream
@@ -413,6 +414,7 @@ void ImportModel_FBX(const std::string& filename, wi::scene::Scene& scene)
 				subset.materialID = material_lookup[mesh->materials[part.index]];
 			}
 
+			const uint32_t prevVertexOffset = vertexOffset;
 			for (uint32_t index : indices)
 			{
 				meshcomponent.indices.push_back(vertexOffset + index);
@@ -427,46 +429,55 @@ void ImportModel_FBX(const std::string& filename, wi::scene::Scene& scene)
 			if (!normals.empty())
 			{
 				normals.resize(num_vertices);
+				meshcomponent.vertex_normals.resize(prevVertexOffset);
 				meshcomponent.vertex_normals.insert(meshcomponent.vertex_normals.end(), normals.begin(), normals.end());
 			}
 			if (!uvset0.empty())
 			{
 				uvset0.resize(num_vertices);
+				meshcomponent.vertex_uvset_0.resize(prevVertexOffset);
 				meshcomponent.vertex_uvset_0.insert(meshcomponent.vertex_uvset_0.end(), uvset0.begin(), uvset0.end());
 			}
 			if (!uvset1.empty())
 			{
 				uvset1.resize(num_vertices);
+				meshcomponent.vertex_uvset_1.resize(prevVertexOffset);
 				meshcomponent.vertex_uvset_1.insert(meshcomponent.vertex_uvset_1.end(), uvset1.begin(), uvset1.end());
 			}
 			if (!colors.empty())
 			{
 				colors.resize(num_vertices);
+				meshcomponent.vertex_colors.resize(prevVertexOffset);
 				meshcomponent.vertex_colors.insert(meshcomponent.vertex_colors.end(), colors.begin(), colors.end());
 			}
 			if (!boneindices.empty())
 			{
 				boneindices.resize(num_vertices);
+				meshcomponent.vertex_boneindices.resize(prevVertexOffset);
 				meshcomponent.vertex_boneindices.insert(meshcomponent.vertex_boneindices.end(), boneindices.begin(), boneindices.end());
 			}
 			if (!boneweights.empty())
 			{
 				boneweights.resize(num_vertices);
+				meshcomponent.vertex_boneweights.resize(prevVertexOffset);
 				meshcomponent.vertex_boneweights.insert(meshcomponent.vertex_boneweights.end(), boneweights.begin(), boneweights.end());
 			}
 			if (!boneindices2.empty())
 			{
 				boneindices2.resize(num_vertices);
+				meshcomponent.vertex_boneindices2.resize(prevVertexOffset);
 				meshcomponent.vertex_boneindices2.insert(meshcomponent.vertex_boneindices2.end(), boneindices2.begin(), boneindices2.end());
 			}
 			if (!boneweights2.empty())
 			{
 				boneweights2.resize(num_vertices);
+				meshcomponent.vertex_boneweights2.resize(prevVertexOffset);
 				meshcomponent.vertex_boneweights2.insert(meshcomponent.vertex_boneweights2.end(), boneweights2.begin(), boneweights2.end());
 			}
 			for (size_t i = 0; i < morphs.size(); ++i)
 			{
 				morphs[i].vertex_positions.resize(num_vertices);
+				meshcomponent.morph_targets[i].vertex_positions.resize(prevVertexOffset);
 				meshcomponent.morph_targets[i].vertex_positions.insert(meshcomponent.morph_targets[i].vertex_positions.end(), morphs[i].vertex_positions.begin(), morphs[i].vertex_positions.end());
 			}
 
@@ -507,6 +518,7 @@ void ImportModel_FBX(const std::string& filename, wi::scene::Scene& scene)
 		meshcomponent.CreateRenderData();
 	}
 
+	wi::vector<std::pair<Entity, Entity>> skinned_objects_to_attach;
 	for (const ufbx_node* node : fbxscene->nodes)
 	{
 		if (node->is_root)
@@ -518,22 +530,55 @@ void ImportModel_FBX(const std::string& filename, wi::scene::Scene& scene)
 			scene.names.Create(entity) = node->name.data;
 		}
 
+		const bool is_skinned_mesh = (node->mesh != nullptr && node->mesh->skin_deformers.count > 0);
+
 		TransformComponent& transform = scene.transforms.Create(entity);
-		transform.scale_local.x = node->local_transform.scale.x;
-		transform.scale_local.y = node->local_transform.scale.y;
-		transform.scale_local.z = node->local_transform.scale.z;
-		transform.rotation_local.x = node->local_transform.rotation.x;
-		transform.rotation_local.y = node->local_transform.rotation.y;
-		transform.rotation_local.z = node->local_transform.rotation.z;
-		transform.rotation_local.w = node->local_transform.rotation.w;
-		transform.translation_local.x = node->local_transform.translation.x;
-		transform.translation_local.y = node->local_transform.translation.y;
-		transform.translation_local.z = node->local_transform.translation.z;
+		if (!is_skinned_mesh || node->children.count > 0)
+		{
+			transform.scale_local.x = node->local_transform.scale.x;
+			transform.scale_local.y = node->local_transform.scale.y;
+			transform.scale_local.z = node->local_transform.scale.z;
+			transform.rotation_local.x = node->local_transform.rotation.x;
+			transform.rotation_local.y = node->local_transform.rotation.y;
+			transform.rotation_local.z = node->local_transform.rotation.z;
+			transform.rotation_local.w = node->local_transform.rotation.w;
+			transform.translation_local.x = node->local_transform.translation.x;
+			transform.translation_local.y = node->local_transform.translation.y;
+			transform.translation_local.z = node->local_transform.translation.z;
+		}
 
 		if (node->mesh)
 		{
-			ObjectComponent& object = scene.objects.Create(entity);
-			object.meshID = mesh_lookup[node->mesh];
+			if (is_skinned_mesh)
+			{
+				// In FBX, skinning (cluster->geometry_to_bone) already transforms vertices from geometry space
+				// to bone space and then to world space, so the mesh node's own transform must not be applied
+				// on top of skinning. Attach the skinned ObjectComponent to its armature with identity transform.
+				Entity armatureEntity = skin_lookup[node->mesh->skin_deformers[0]];
+				if (node->children.count > 0)
+				{
+					Entity objectEntity = CreateEntity();
+					if (node->name.length > 0)
+					{
+						scene.names.Create(objectEntity) = node->name.data;
+					}
+					scene.transforms.Create(objectEntity);
+					ObjectComponent& object = scene.objects.Create(objectEntity);
+					object.meshID = mesh_lookup[node->mesh];
+					skinned_objects_to_attach.push_back({ objectEntity, armatureEntity });
+				}
+				else
+				{
+					ObjectComponent& object = scene.objects.Create(entity);
+					object.meshID = mesh_lookup[node->mesh];
+					skinned_objects_to_attach.push_back({ entity, armatureEntity });
+				}
+			}
+			else
+			{
+				ObjectComponent& object = scene.objects.Create(entity);
+				object.meshID = mesh_lookup[node->mesh];
+			}
 		}
 		if (node->light)
 		{
@@ -572,6 +617,8 @@ void ImportModel_FBX(const std::string& filename, wi::scene::Scene& scene)
 		if (node->is_root)
 			continue;
 		Entity entity = node_lookup[node];
+		if (node->mesh != nullptr && node->mesh->skin_deformers.count > 0 && node->children.count == 0)
+			continue;
 		if (node->parent)
 		{
 			Entity parent = node_lookup[node->parent];
@@ -581,6 +628,10 @@ void ImportModel_FBX(const std::string& filename, wi::scene::Scene& scene)
 		{
 			scene.Component_Attach(entity, rootEntity, true);
 		}
+	}
+	for (const auto& pair : skinned_objects_to_attach)
+	{
+		scene.Component_Attach(pair.first, pair.second, true);
 	}
 
 	// After nodes are complete, fill bones:
@@ -616,6 +667,7 @@ void ImportModel_FBX(const std::string& filename, wi::scene::Scene& scene)
 
 			Import_Mixamo_Bone(scene, rootEntity, boneEntity);
 			Import_Makehuman_Bone(scene, rootEntity, boneEntity);
+			Import_AutoRigPro_Bone(scene, rootEntity, boneEntity);
 		}
 	}
 
@@ -656,6 +708,7 @@ void ImportModel_FBX(const std::string& filename, wi::scene::Scene& scene)
 
 			Import_Mixamo_Bone(scene, rootEntity, boneEntity);
 			Import_Makehuman_Bone(scene, rootEntity, boneEntity);
+			Import_AutoRigPro_Bone(scene, rootEntity, boneEntity);
 		}
 	}
 
@@ -1398,6 +1451,244 @@ void Import_Makehuman_Bone(Scene& scene, Entity rootEntity, Entity boneEntity)
 		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftToes)] = boneEntity;
 	}
 	else if (!name.compare("ball_r"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightToes)] = boneEntity;
+	}
+}
+
+void Import_AutoRigPro_Bone(Scene& scene, Entity rootEntity, Entity boneEntity)
+{
+	auto get_humanoid = [&]() -> HumanoidComponent& {
+		if (scene.humanoids.GetCount() == 0)
+		{
+			scene.humanoids.Create(rootEntity);
+		}
+		HumanoidComponent& component = scene.humanoids[0];
+		return component;
+	};
+
+	const NameComponent* namecomponent = scene.names.GetComponent(boneEntity);
+	if (namecomponent == nullptr)
+		return;
+	const std::string& name = namecomponent->name;
+
+	if (!name.compare("root.x"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::Hips)] = boneEntity;
+	}
+	else if (!name.compare("spine_01.x"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::Spine)] = boneEntity;
+	}
+	else if (!name.compare("spine_02.x"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::Chest)] = boneEntity;
+	}
+	else if (!name.compare("spine_03.x"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::UpperChest)] = boneEntity;
+	}
+	else if (!name.compare("neck.x"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::Neck)] = boneEntity;
+	}
+	else if (!name.compare("head.x"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::Head)] = boneEntity;
+	}
+	else if (!name.compare("eye.l") || !name.compare("c_eye.l"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftEye)] = boneEntity;
+	}
+	else if (!name.compare("eye.r") || !name.compare("c_eye.r"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightEye)] = boneEntity;
+	}
+	else if (!name.compare("jaw.x") || !name.compare("c_jawbone.x"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::Jaw)] = boneEntity;
+	}
+	else if (!name.compare("shoulder.l"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftShoulder)] = boneEntity;
+	}
+	else if (!name.compare("shoulder.r"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightShoulder)] = boneEntity;
+	}
+	else if (!name.compare("arm_stretch.l"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftUpperArm)] = boneEntity;
+	}
+	else if (!name.compare("arm_stretch.r"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightUpperArm)] = boneEntity;
+	}
+	else if (!name.compare("forearm_stretch.l"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftLowerArm)] = boneEntity;
+	}
+	else if (!name.compare("forearm_stretch.r"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightLowerArm)] = boneEntity;
+	}
+	else if (!name.compare("hand.l"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftHand)] = boneEntity;
+	}
+	else if (!name.compare("hand.r"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightHand)] = boneEntity;
+	}
+	else if (!name.compare("c_thumb1.l"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftThumbMetacarpal)] = boneEntity;
+	}
+	else if (!name.compare("c_thumb1.r"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightThumbMetacarpal)] = boneEntity;
+	}
+	else if (!name.compare("c_thumb2.l"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftThumbProximal)] = boneEntity;
+	}
+	else if (!name.compare("c_thumb2.r"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightThumbProximal)] = boneEntity;
+	}
+	else if (!name.compare("c_thumb3.l"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftThumbDistal)] = boneEntity;
+	}
+	else if (!name.compare("c_thumb3.r"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightThumbDistal)] = boneEntity;
+	}
+	else if (!name.compare("c_index1.l"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftIndexProximal)] = boneEntity;
+	}
+	else if (!name.compare("c_index1.r"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightIndexProximal)] = boneEntity;
+	}
+	else if (!name.compare("c_index2.l"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftIndexIntermediate)] = boneEntity;
+	}
+	else if (!name.compare("c_index2.r"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightIndexIntermediate)] = boneEntity;
+	}
+	else if (!name.compare("c_index3.l"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftIndexDistal)] = boneEntity;
+	}
+	else if (!name.compare("c_index3.r"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightIndexDistal)] = boneEntity;
+	}
+	else if (!name.compare("c_middle1.l"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftMiddleProximal)] = boneEntity;
+	}
+	else if (!name.compare("c_middle1.r"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightMiddleProximal)] = boneEntity;
+	}
+	else if (!name.compare("c_middle2.l"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftMiddleIntermediate)] = boneEntity;
+	}
+	else if (!name.compare("c_middle2.r"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightMiddleIntermediate)] = boneEntity;
+	}
+	else if (!name.compare("c_middle3.l"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftMiddleDistal)] = boneEntity;
+	}
+	else if (!name.compare("c_middle3.r"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightMiddleDistal)] = boneEntity;
+	}
+	else if (!name.compare("c_ring1.l"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftRingProximal)] = boneEntity;
+	}
+	else if (!name.compare("c_ring1.r"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightRingProximal)] = boneEntity;
+	}
+	else if (!name.compare("c_ring2.l"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftRingIntermediate)] = boneEntity;
+	}
+	else if (!name.compare("c_ring2.r"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightRingIntermediate)] = boneEntity;
+	}
+	else if (!name.compare("c_ring3.l"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftRingDistal)] = boneEntity;
+	}
+	else if (!name.compare("c_ring3.r"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightRingDistal)] = boneEntity;
+	}
+	else if (!name.compare("c_pinky1.l"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftLittleProximal)] = boneEntity;
+	}
+	else if (!name.compare("c_pinky1.r"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightLittleProximal)] = boneEntity;
+	}
+	else if (!name.compare("c_pinky2.l"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftLittleIntermediate)] = boneEntity;
+	}
+	else if (!name.compare("c_pinky2.r"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightLittleIntermediate)] = boneEntity;
+	}
+	else if (!name.compare("c_pinky3.l"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftLittleDistal)] = boneEntity;
+	}
+	else if (!name.compare("c_pinky3.r"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightLittleDistal)] = boneEntity;
+	}
+	else if (!name.compare("thigh_stretch.l"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftUpperLeg)] = boneEntity;
+	}
+	else if (!name.compare("thigh_stretch.r"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightUpperLeg)] = boneEntity;
+	}
+	else if (!name.compare("leg_stretch.l"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftLowerLeg)] = boneEntity;
+	}
+	else if (!name.compare("leg_stretch.r"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightLowerLeg)] = boneEntity;
+	}
+	else if (!name.compare("foot.l"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftFoot)] = boneEntity;
+	}
+	else if (!name.compare("foot.r"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightFoot)] = boneEntity;
+	}
+	else if (!name.compare("toes_01.l"))
+	{
+		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::LeftToes)] = boneEntity;
+	}
+	else if (!name.compare("toes_01.r"))
 	{
 		get_humanoid().bones[size_t(HumanoidComponent::HumanoidBone::RightToes)] = boneEntity;
 	}

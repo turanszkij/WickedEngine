@@ -450,7 +450,7 @@ namespace wi::graphics
 		VIDEO_DECODE_H265 = 1 << 21,
 		R9G9B9E5_SHAREDEXP_RENDERABLE = 1 << 22, // indicates supporting R9G9B9E5_SHAREDEXP format for rendering to
 		COPY_BETWEEN_DIFFERENT_IMAGE_ASPECTS_NOT_SUPPORTED = 1 << 23, // indicates that CopyTexture src and dst ImageAspect must match
-		
+
 		// Compat:
 		GENERIC_SPARSE_TILE_POOL = ALIASING_GENERIC,
 	};
@@ -985,9 +985,16 @@ namespace wi::graphics
 		ResourceState layout_after = ResourceState::UNDEFINED;	// layout after the render pass
 		enum class DepthResolveMode
 		{
+			None,
 			Min,
 			Max,
 		} depth_resolve_mode = DepthResolveMode::Min;
+		enum class StencilResolveMode
+		{
+			None,
+			Min,
+			Max,
+		} stencil_resolve_mode = StencilResolveMode::None;
 
 		static RenderPassImage RenderTarget(
 			const Texture* resource,
@@ -1054,17 +1061,59 @@ namespace wi::graphics
 			DepthResolveMode depth_resolve_mode = DepthResolveMode::Min,
 			ResourceState layout_before = ResourceState::SHADER_RESOURCE,
 			ResourceState layout_after = ResourceState::SHADER_RESOURCE,
-			int subresource_SRV = -1
+			int subresource_DSV = -1
 		)
 		{
 			RenderPassImage image;
 			image.type = Type::RESOLVE_DEPTH;
 			image.texture = resource;
 			image.layout_before = layout_before;
-			image.layout = ResourceState::COPY_DST;
+			image.layout = ResourceState::DEPTHSTENCIL;
 			image.layout_after = layout_after;
-			image.subresource = subresource_SRV;
+			image.subresource = subresource_DSV;
 			image.depth_resolve_mode = depth_resolve_mode;
+			image.stencil_resolve_mode = StencilResolveMode::None;
+			return image;
+		}
+
+		static RenderPassImage ResolveStencil(
+			const Texture* resource,
+			StencilResolveMode stencil_resolve_mode = StencilResolveMode::Max,
+			ResourceState layout_before = ResourceState::SHADER_RESOURCE,
+			ResourceState layout_after = ResourceState::SHADER_RESOURCE,
+			int subresource_DSV = -1
+		)
+		{
+			RenderPassImage image;
+			image.type = Type::RESOLVE_DEPTH;
+			image.texture = resource;
+			image.layout_before = layout_before;
+			image.layout = ResourceState::DEPTHSTENCIL;
+			image.layout_after = layout_after;
+			image.subresource = subresource_DSV;
+			image.depth_resolve_mode = DepthResolveMode::None;
+			image.stencil_resolve_mode = stencil_resolve_mode;
+			return image;
+		}
+
+		static RenderPassImage ResolveDepthStencil(
+			const Texture* resource,
+			DepthResolveMode depth_resolve_mode = DepthResolveMode::Min,
+			StencilResolveMode stencil_resolve_mode = StencilResolveMode::Max,
+			ResourceState layout_before = ResourceState::SHADER_RESOURCE,
+			ResourceState layout_after = ResourceState::SHADER_RESOURCE,
+			int subresource_DSV = -1
+		)
+		{
+			RenderPassImage image;
+			image.type = Type::RESOLVE_DEPTH;
+			image.texture = resource;
+			image.layout_before = layout_before;
+			image.layout = ResourceState::DEPTHSTENCIL;
+			image.layout_after = layout_after;
+			image.subresource = subresource_DSV;
+			image.depth_resolve_mode = depth_resolve_mode;
+			image.stencil_resolve_mode = stencil_resolve_mode;
 			return image;
 		}
 
@@ -1405,6 +1454,16 @@ namespace wi::graphics
 		const GPUBuffer* src = nullptr;		// source buffer object for copy operation
 		uint64_t src_offset = 0;			// offset into source buffer in bytes
 		uint64_t size = 0;					// size of copy operation in bytes
+	};
+
+	struct TextureCopyCommand
+	{
+		const Texture* dst = nullptr;		// destination texture object for copy operation
+		uint32_t dst_mip = 0;				// destination mip level
+		uint32_t dst_slice = 0;				// destination array slice
+		const Texture* src = nullptr;		// source texture object for copy operation
+		uint32_t src_mip = 0;				// source mip level
+		uint32_t src_slice = 0;				// source array slice
 	};
 
 
@@ -2092,220 +2151,6 @@ namespace wi::graphics
 		}
 	}
 
-
-	WI_DISABLE_DEPRECATED_BEGIN
-	// Deprecated, kept for back-compat:
-	struct [[deprecated]] RenderPassAttachment
-	{
-		enum class Type
-		{
-			RENDERTARGET,
-			DEPTH_STENCIL,
-			RESOLVE, // resolve render target (color)
-			RESOLVE_DEPTH,
-			SHADING_RATE_SOURCE
-		} type = Type::RENDERTARGET;
-		enum class LoadOp
-		{
-			LOAD,
-			CLEAR,
-			DONTCARE,
-		} loadop = LoadOp::LOAD;
-		Texture texture;
-		int subresource = -1;
-		enum class StoreOp
-		{
-			STORE,
-			DONTCARE,
-		} storeop = StoreOp::STORE;
-		ResourceState initial_layout = ResourceState::UNDEFINED;	// layout before the render pass
-		ResourceState subpass_layout = ResourceState::UNDEFINED;	// layout within the render pass
-		ResourceState final_layout = ResourceState::UNDEFINED;		// layout after the render pass
-		enum class DepthResolveMode
-		{
-			Min,
-			Max,
-		} depth_resolve_mode = DepthResolveMode::Min;
-
-		static RenderPassAttachment RenderTarget(
-			const Texture& resource,
-			LoadOp load_op = LoadOp::LOAD,
-			StoreOp store_op = StoreOp::STORE,
-			ResourceState initial_layout = ResourceState::SHADER_RESOURCE,
-			ResourceState subpass_layout = ResourceState::RENDERTARGET,
-			ResourceState final_layout = ResourceState::SHADER_RESOURCE,
-			int subresource_RTV = -1
-		)
-		{
-			RenderPassAttachment attachment;
-			attachment.type = Type::RENDERTARGET;
-			attachment.texture = resource;
-			attachment.loadop = load_op;
-			attachment.storeop = store_op;
-			attachment.initial_layout = initial_layout;
-			attachment.subpass_layout = subpass_layout;
-			attachment.final_layout = final_layout;
-			attachment.subresource = subresource_RTV;
-			return attachment;
-		}
-
-		static RenderPassAttachment DepthStencil(
-			const Texture& resource,
-			LoadOp load_op = LoadOp::LOAD,
-			StoreOp store_op = StoreOp::STORE,
-			ResourceState initial_layout = ResourceState::DEPTHSTENCIL,
-			ResourceState subpass_layout = ResourceState::DEPTHSTENCIL,
-			ResourceState final_layout = ResourceState::DEPTHSTENCIL,
-			int subresource_DSV = -1
-		)
-		{
-			RenderPassAttachment attachment;
-			attachment.type = Type::DEPTH_STENCIL;
-			attachment.texture = resource;
-			attachment.loadop = load_op;
-			attachment.storeop = store_op;
-			attachment.initial_layout = initial_layout;
-			attachment.subpass_layout = subpass_layout;
-			attachment.final_layout = final_layout;
-			attachment.subresource = subresource_DSV;
-			return attachment;
-		}
-
-		static RenderPassAttachment Resolve(
-			const Texture& resource,
-			ResourceState initial_layout = ResourceState::SHADER_RESOURCE,
-			ResourceState final_layout = ResourceState::SHADER_RESOURCE,
-			int subresource_SRV = -1
-		)
-		{
-			RenderPassAttachment attachment;
-			attachment.type = Type::RESOLVE;
-			attachment.texture = resource;
-			attachment.initial_layout = initial_layout;
-			attachment.final_layout = final_layout;
-			attachment.subresource = subresource_SRV;
-			return attachment;
-		}
-
-		static RenderPassAttachment ResolveDepth(
-			const Texture& resource,
-			DepthResolveMode depth_resolve_mode = DepthResolveMode::Min,
-			ResourceState initial_layout = ResourceState::SHADER_RESOURCE,
-			ResourceState final_layout = ResourceState::SHADER_RESOURCE,
-			int subresource_SRV = -1
-		)
-		{
-			RenderPassAttachment attachment;
-			attachment.type = Type::RESOLVE_DEPTH;
-			attachment.texture = resource;
-			attachment.initial_layout = initial_layout;
-			attachment.final_layout = final_layout;
-			attachment.subresource = subresource_SRV;
-			attachment.depth_resolve_mode = depth_resolve_mode;
-			return attachment;
-		}
-
-		static RenderPassAttachment ShadingRateSource(
-			const Texture& resource,
-			ResourceState initial_layout = ResourceState::SHADING_RATE_SOURCE,
-			ResourceState final_layout = ResourceState::SHADING_RATE_SOURCE
-		)
-		{
-			RenderPassAttachment attachment;
-			attachment.type = Type::SHADING_RATE_SOURCE;
-			attachment.texture = resource;
-			attachment.initial_layout = initial_layout;
-			attachment.subpass_layout = ResourceState::SHADING_RATE_SOURCE;
-			attachment.final_layout = final_layout;
-			return attachment;
-		}
-
-		constexpr operator RenderPassImage() const
-		{
-			RenderPassImage image;
-			switch (type)
-			{
-			default:
-			case Type::RENDERTARGET:
-				image.type = RenderPassImage::Type::RENDERTARGET;
-				break;
-			case Type::DEPTH_STENCIL:
-				image.type = RenderPassImage::Type::DEPTH_STENCIL;
-				break;
-			case Type::RESOLVE:
-				image.type = RenderPassImage::Type::RESOLVE;
-				break;
-			case Type::RESOLVE_DEPTH:
-				image.type = RenderPassImage::Type::RESOLVE_DEPTH;
-				break;
-			case Type::SHADING_RATE_SOURCE:
-				image.type = RenderPassImage::Type::SHADING_RATE_SOURCE;
-				break;
-			}
-			switch (depth_resolve_mode)
-			{
-			default:
-			case DepthResolveMode::Min:
-				image.depth_resolve_mode = RenderPassImage::DepthResolveMode::Min;
-				break;
-			case DepthResolveMode::Max:
-				image.depth_resolve_mode = RenderPassImage::DepthResolveMode::Max;
-				break;
-			}
-			switch (loadop)
-			{
-			case RenderPassAttachment::LoadOp::LOAD:
-				image.loadop = RenderPassImage::LoadOp::LOAD;
-				break;
-			case RenderPassAttachment::LoadOp::CLEAR:
-				image.loadop = RenderPassImage::LoadOp::CLEAR;
-				break;
-			case RenderPassAttachment::LoadOp::DONTCARE:
-				image.loadop = RenderPassImage::LoadOp::DONTCARE;
-				break;
-			default:
-				break;
-			}
-			switch (storeop)
-			{
-			case RenderPassAttachment::StoreOp::STORE:
-				image.storeop = RenderPassImage::StoreOp::STORE;
-				break;
-			case RenderPassAttachment::StoreOp::DONTCARE:
-				image.storeop = RenderPassImage::StoreOp::DONTCARE;
-				break;
-			default:
-				break;
-			}
-			image.layout_before = initial_layout;
-			image.layout = subpass_layout;
-			image.layout_after = final_layout;
-			image.texture = &texture;
-			image.subresource = subresource;
-			return image;
-		}
-	};
-	// Deprecated, kept for back-compat:
-	struct [[deprecated]] RenderPassDesc
-	{
-		enum class Flags
-		{
-			EMPTY = 0,
-			ALLOW_UAV_WRITES = 1 << 0,
-		};
-		Flags flags = Flags::EMPTY;
-		wi::vector<RenderPassAttachment> attachments;
-	};
-	// Deprecated, kept for back-compat:
-	struct [[deprecated]] RenderPass
-	{
-		bool valid = false;
-		RenderPassDesc desc;
-
-		constexpr const RenderPassDesc& GetDesc() const { return desc; }
-		constexpr bool IsValid() const { return valid; }
-	};
-	WI_DISABLE_DEPRECATED_END
 }
 
 template<>
@@ -2318,10 +2163,6 @@ template<>
 struct enable_bitmask_operators<wi::graphics::GraphicsDeviceCapability> : std::true_type {};
 template<>
 struct enable_bitmask_operators<wi::graphics::ResourceState> : std::true_type {};
-WI_DISABLE_DEPRECATED_BEGIN
-template<>
-struct enable_bitmask_operators<wi::graphics::RenderPassDesc::Flags> : std::true_type {};
-WI_DISABLE_DEPRECATED_END
 template<>
 struct enable_bitmask_operators<wi::graphics::RenderPassFlags> : std::true_type {};
 template<>

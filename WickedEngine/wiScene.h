@@ -52,7 +52,7 @@ namespace wi::scene
 		wi::ecs::ComponentManager<SoundComponent>& sounds = componentLibrary.Register<SoundComponent>("wi::scene::Scene::sounds", 1); // version = 1
 		wi::ecs::ComponentManager<VideoComponent>& videos = componentLibrary.Register<VideoComponent>("wi::scene::Scene::videos", 2); // version = 2
 		wi::ecs::ComponentManager<InverseKinematicsComponent>& inverse_kinematics = componentLibrary.Register<InverseKinematicsComponent>("wi::scene::Scene::inverse_kinematics");
-		wi::ecs::ComponentManager<SpringComponent>& springs = componentLibrary.Register<SpringComponent>("wi::scene::Scene::springs", 1); // version = 1
+		wi::ecs::ComponentManager<SpringComponent>& springs = componentLibrary.Register<SpringComponent>("wi::scene::Scene::springs", 2); // version = 2
 		wi::ecs::ComponentManager<ColliderComponent>& colliders = componentLibrary.Register<ColliderComponent>("wi::scene::Scene::colliders", 2); // version = 2
 		wi::ecs::ComponentManager<ScriptComponent>& scripts = componentLibrary.Register<ScriptComponent>("wi::scene::Scene::scripts");
 		wi::ecs::ComponentManager<ExpressionComponent>& expressions = componentLibrary.Register<ExpressionComponent>("wi::scene::Scene::expressions");
@@ -314,8 +314,9 @@ namespace wi::scene
 
 		wi::vector<SpringComponent*> spring_queues; // these indicate which chains can be updated on separate threads
 		wi::jobsystem::context spring_dependency_scan_workload;
+		float spring_prev_dt = 1.0f / 60.0f;
 		void ScanSpringDependencies();
-		void UpdateSpringsTopDownRecursive(SpringComponent* parent_spring, SpringComponent& spring);
+		void UpdateSpringsTopDownRecursive(SpringComponent* parent_spring, SpringComponent& spring, float step_dt, float prev_dt, float substep_alpha, bool is_last_substep);
 
 		float wetmap_fadeout_time = 0;
 		bool IsWetmapProcessingRequired() const;

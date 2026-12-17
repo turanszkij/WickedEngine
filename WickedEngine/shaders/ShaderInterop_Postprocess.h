@@ -132,6 +132,7 @@ enum TONEMAP_FLAGS
 	TONEMAP_FLAG_ACES = 1 << 1,
 	TONEMAP_FLAG_SRGB = 1 << 2,
 	TONEMAP_FLAG_UCHIMURA = 1 << 3,
+	TONEMAP_FLAG_CLAMP = 1 << 4,
 };
 struct PushConstantsTonemap
 {

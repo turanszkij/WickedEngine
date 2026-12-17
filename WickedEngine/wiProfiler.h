@@ -36,6 +36,12 @@ namespace wi::profiler
 	// End a profiling range
 	void EndRange(range_id id);
 
+	// Add named statistic for one frame
+	void AddStat(const char* name, int64_t value);
+
+	template <typename T>
+	void AddStat(const char* name, T value) { AddStat(name, int64_t(value)); };
+
 	// helper using RAII to avoid having to manually call BeginRangeCPU/EndRange at beginning/end
 	struct ScopedRangeCPU
 	{
@@ -52,13 +58,14 @@ namespace wi::profiler
 		inline ~ScopedRangeGPU() { EndRange(id); }
 	};
 
-	// Renders a basic text of the Profiling results to the (x,y) screen coordinate
+	// Renders the Profiling results to the (x,y) screen coordinate:
 	void DrawData(
 		const wi::Canvas& canvas,
 		float x,
 		float y,
 		wi::graphics::CommandList cmd,
-		wi::graphics::ColorSpace colorspace = wi::graphics::ColorSpace::SRGB
+		wi::graphics::ColorSpace colorspace = wi::graphics::ColorSpace::SRGB,
+		float max_width = 0
 	);
 	void DisableDrawForThisFrame();
 

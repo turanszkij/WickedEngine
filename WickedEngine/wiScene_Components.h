@@ -2139,6 +2139,9 @@ namespace wi::scene
 		// Non-serialized attributes:
 		bool use_target_position = false;
 		XMFLOAT3 target_position = XMFLOAT3(0, 0, 0);
+		XMFLOAT3 target_normal = XMFLOAT3(0, 1, 0);
+		float normal_align_weight = 0.0f;
+		float target_y_offset = 0.0f;
 
 		constexpr void SetDisabled(bool value = true) { set_flag(_flags, DISABLED, value); }
 		constexpr bool IsDisabled() const { return _flags & DISABLED; }
@@ -2168,8 +2171,11 @@ namespace wi::scene
 		XMFLOAT3 prevTail = {};
 		float hitRadius = 0; // serialized but moved down here for better alignment
 		XMFLOAT3 currentTail = {};
-		float padding = 0;
+		float limitAngle = 0; // serialized: cone angle limit in radians (0 = unlimited)
 		XMFLOAT3 boneAxis = {};
+		float stretchiness = 0; // serialized: elastic stretch-squish factor (0 = rigid, >0 = soft)
+		XMFLOAT3 prevRoot = {};
+		float inertia = 1.0f; // serialized: world-space inertia factor (1 = full world space, 0 = local translation space)
 
 		// These are maintained for top-down chained update by spring dependency system:
 		wi::vector<SpringComponent*> children;
@@ -2213,7 +2219,7 @@ namespace wi::scene
 			Capsule,
 			Plane,
 		};
-		Shape shape;
+		Shape shape = Shape::Sphere;
 
 		float radius = 0;
 		float padding0 = 0;

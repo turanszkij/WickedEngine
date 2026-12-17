@@ -124,7 +124,11 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID)
 			accum += unpack_half4(shared_colors[GTid.x][GTid.y][j]);
 		}
 		accum /= accum.a;
-		output[uint3(DTid.xy, face)] = saturateMediump(accum);
+		accum = saturateMediump(accum);
+		// Pre-round to R11G11B10: the store's own float rounding is implementation defined and some GPUs round toward zero
+		//	(accum / accum.a = 0.99999 -> 0.992). Must match format_rendertarget_envprobe (static_assert in wiRenderer.cpp).
+		accum.rgb = Unpack_R11G11B10_FLOAT(Pack_R11G11B10_FLOAT(accum.rgb));
+		output[uint3(DTid.xy, face)] = accum;
 	}
 
 }

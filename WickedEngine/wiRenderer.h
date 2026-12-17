@@ -318,6 +318,10 @@ namespace wi::renderer
 		const Visibility& vis,
 		wi::graphics::CommandList cmd
 	);
+	// Called once per shadow map batch in DrawShadowmaps(), inside the shadow atlas render pass, after the scene was drawn.
+	//	The batch's view_count cameras are bound in CameraCB (CBSLOT_RENDERER_CAMERA) and its viewports and scissors are bound, as for RENDERPASS_SHADOW.
+	using CustomShadowCallback = void(*)(const Visibility& vis, uint32_t view_count, wi::graphics::CommandList cmd, void* user_data);
+	void SetCustomShadowCallback(CustomShadowCallback callback, void* user_data);
 	// Draw debug world. You must also enable what parts to draw, eg. SetToDrawGridHelper, etc, see implementation for details what can be enabled.
 	void DrawDebugWorld(
 		const wi::scene::Scene& scene,
@@ -854,6 +858,11 @@ namespace wi::renderer
 		const AerialPerspectiveResources& res,
 		wi::graphics::CommandList cmd
 	);
+	void Postprocess_AerialPerspective_Blend(
+		const AerialPerspectiveResources& res,
+		wi::graphics::CommandList cmd,
+		const wi::graphics::Texture* primitiveID_msaa = nullptr
+	);
 	struct VolumetricCloudResources
 	{
 		mutable int frame = -1;
@@ -882,7 +891,8 @@ namespace wi::renderer
 	);
 	void Postprocess_VolumetricClouds_Upsample(
 		const VolumetricCloudResources& res,
-		wi::graphics::CommandList cmd
+		wi::graphics::CommandList cmd,
+		const wi::graphics::Texture* primitiveID_msaa = nullptr
 	);
 	void VolumetricClouds_Capture(
 		const wi::scene::Scene& scene,
@@ -926,7 +936,8 @@ namespace wi::renderer
 	{
 		Reinhard,
 		ACES,
-		Uchimura
+		Uchimura,
+		Clamp
 	};
 	void Postprocess_Tonemap(
 		const wi::graphics::Texture& input,
@@ -1026,7 +1037,8 @@ namespace wi::renderer
 		const wi::graphics::Texture& output,
 		wi::graphics::CommandList cmd,
 		bool is_pixelshader = false,
-		float threshold = 1.0f
+		float threshold = 1.0f,
+		const wi::graphics::Texture* primitiveID_msaa = nullptr
 	);
 	void Postprocess_Downsample4x(
 		const wi::graphics::Texture& input,
@@ -1461,20 +1473,25 @@ namespace wi::renderer
 	};
 	// Registers a custom shader that can be set to materials.
 	//	Returns the ID of the custom shader that can be used with MaterialComponent::SetCustomShaderID()
-	//	The supplied shader must be fully created before registration. Returns -1 if an ID can't be allocated.
+	//	The supplied shader must be fully created before registration.
 	//	Call from the main thread at a safe point when rendering is not reading the registry.
+	//	Registered shaders and their IDs persist across shader reloads. To rebuild your PSOs on reload,
+	//	subscribe to wi::eventhandler::EVENT_RELOAD_SHADERS and call UpdateCustomShader() (see the Hologram shader in wiRenderer.cpp).
 	int RegisterCustomShader(const CustomShader& customShader);
 	// Replaces a registered custom shader while preserving its ID. The replacement must be fully
 	//	created before this call. Call from the main thread at a safe point when rendering is not
-	//	reading the registry. On failure, the old shader remains active.
+	//	reading the registry. Returns false if the ID is not registered.
 	bool UpdateCustomShader(int customShaderID, const CustomShader& customShader);
 	// Unregisters a custom shader at a main-thread safe point when rendering is not reading the
 	//	registry. Existing materials retaining the ID safely fall back to no custom shader.
 	//	Public IDs are never reused, so a stale material ID can't resolve to a later registration.
 	bool UnregisterCustomShader(int customShaderID);
-	// Copies a registered custom shader into result. Call only when registry mutations cannot
-	//	run concurrently; this lookup is lock-free. The copy retains its PSOs.
+	// Copies a registered custom shader into result.
+	//	Must only be called from the main thread: the lookup is lock-free and is only correct while no registry mutation can run.
 	bool GetCustomShader(int customShaderID, CustomShader& result);
+	// Returns a registered custom shader without copying, or nullptr. Usable during rendering, since the registry
+	//	isn't mutated then. The pointer is invalidated by the next Register/Update/UnregisterCustomShader() call.
+	const CustomShader* FindCustomShader(int customShaderID);
 	// Returns active custom shaders for main-thread enumeration at a safe point.
 	//	Don't retain references across lifecycle calls.
 	const wi::vector<CustomShader>& GetCustomShaders();

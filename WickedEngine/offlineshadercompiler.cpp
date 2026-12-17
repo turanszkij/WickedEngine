@@ -150,7 +150,7 @@ wi::vector<ShaderEntry> shaders = {
 	{"emittedparticle_emitCS_FROMMESH", wi::graphics::ShaderStage::CS},
 	{"emittedparticle_emitCS_volume", wi::graphics::ShaderStage::CS},
 	{"emittedparticle_finishUpdateCS", wi::graphics::ShaderStage::CS},
-	{"downsample4xCS", wi::graphics::ShaderStage::CS},
+	{"downsample4xCS", wi::graphics::ShaderStage::CS, wi::graphics::ShaderModel::SM_6_0, {{}, {"MSAA"}}},
 	{"lineardepthCS", wi::graphics::ShaderStage::CS},
 	{"depthoffield_prepassCS_earlyexit", wi::graphics::ShaderStage::CS},
 	{"depthoffield_mainCS_cheap", wi::graphics::ShaderStage::CS},
@@ -177,7 +177,8 @@ wi::vector<ShaderEntry> shaders = {
 	{"volumetricCloud_reprojectCS", wi::graphics::ShaderStage::CS },
 	{"volumetricCloud_shadow_renderCS", wi::graphics::ShaderStage::CS },
 	{"volumetricCloud_shapenoiseCS", wi::graphics::ShaderStage::CS },
-	{"volumetricCloud_upsamplePS", wi::graphics::ShaderStage::PS },
+	{"volumetricCloud_upsamplePS", wi::graphics::ShaderStage::PS, wi::graphics::ShaderModel::SM_6_0, {{}, {"MSAA"}}},
+	{"aerialPerspective_blendPS_MSAA", wi::graphics::ShaderStage::PS },
 	{"volumetricCloud_weathermapCS", wi::graphics::ShaderStage::CS },
 	{"shadingRateClassificationCS", wi::graphics::ShaderStage::CS },
 	{"shadingRateClassificationCS_DEBUG", wi::graphics::ShaderStage::CS },
@@ -250,7 +251,7 @@ wi::vector<ShaderEntry> shaders = {
 	{"volumetricLight_DirectionalPS", wi::graphics::ShaderStage::PS },
 	{"volumetriclight_rectanglePS", wi::graphics::ShaderStage::PS },
 	{"vertexcolorPS", wi::graphics::ShaderStage::PS },
-	{"upsample_bilateralPS", wi::graphics::ShaderStage::PS },
+	{"upsample_bilateralPS", wi::graphics::ShaderStage::PS, wi::graphics::ShaderModel::SM_6_0, {{}, {"MSAA"}}},
 	{"sunPS", wi::graphics::ShaderStage::PS },
 	{"skyPS_dynamic", wi::graphics::ShaderStage::PS },
 	{"skyPS_static", wi::graphics::ShaderStage::PS },
@@ -401,7 +402,6 @@ int main(int argc, char* argv[])
 
 	*out << "[Wicked Engine Offline Shader Compiler]\n";
 	*out << "Available command arguments:\n";
-	*out << "\thlsl5 : \t\tCompile shaders to hlsl5 (dx11) format (using d3dcompiler)\n";
 	*out << "\thlsl6 : \t\tCompile shaders to hlsl6 (dx12) format (using dxcompiler)\n";
 	*out << "\tspirv : \t\tCompile shaders to spirv (vulkan) format (using dxcompiler)\n";
 	*out << "\tmetal : \t\tCompile shaders to Apple Metal format (using dxcompiler and metal shader converter)\n";
@@ -421,11 +421,6 @@ int main(int argc, char* argv[])
 	*out << "\tsm6.6 : \t\tIncrease all compilations to shader model 6.6\n";
 	*out << "Command arguments used: ";
 
-	if (wi::arguments::HasArgument("hlsl5"))
-	{
-		targets.push_back({ ShaderFormat::HLSL5, "shaders/hlsl5/" });
-		*out << "hlsl5 ";
-	}
 	if (wi::arguments::HasArgument("hlsl6"))
 	{
 		targets.push_back({ ShaderFormat::HLSL6, "shaders/hlsl6/" });
@@ -527,7 +522,6 @@ int main(int argc, char* argv[])
 #ifdef __APPLE__
 			{ ShaderFormat::METAL, "shaders/metal/" },
 #else
-			//{ ShaderFormat::HLSL5, "shaders/hlsl5/" },
 			{ ShaderFormat::HLSL6, "shaders/hlsl6/" },
 			{ ShaderFormat::SPIRV, "shaders/spirv/" },
 #endif // __APPLE__
@@ -637,19 +631,6 @@ int main(int argc, char* argv[])
 
 		for (auto& shader : shaders)
 		{
-			if (target.format == ShaderFormat::HLSL5)
-			{
-				if (
-					shader.stage == ShaderStage::MS ||
-					shader.stage == ShaderStage::AS ||
-					shader.stage == ShaderStage::LIB
-					)
-				{
-					// shader stage not applicable to HLSL5
-					continue;
-				}
-			}
-
 			for (auto& permutation : shader.permutations)
 			{
 				wi::jobsystem::Execute(ctx, [&target, &permutation, &shader, &out, SHADERPATH, compile_flags, minshadermodel_override](wi::jobsystem::JobArgs args) {
@@ -703,11 +684,6 @@ int main(int argc, char* argv[])
 					input.minshadermodel = std::max(shader.minshadermodel, minshadermodel_override);
 					input.defines = permutation.defines;
 
-					if (input.minshadermodel > ShaderModel::SM_5_0 && target.format == ShaderFormat::HLSL5)
-					{
-						// if shader format cannot support shader model, then we cancel the task without returning error
-						return;
-					}
 					if (target.format == ShaderFormat::PS5 && (input.minshadermodel >= ShaderModel::SM_6_5 || input.stage == ShaderStage::MS || input.stage == ShaderStage::AS))
 					{
 						// TODO PS5 raytracing, mesh shader

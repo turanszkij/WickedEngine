@@ -30,7 +30,7 @@
 #include <algorithm>
 
 #define vulkan_assert(cond, fname) { wilog_assert(cond, "Vulkan error: %s failed with %s (%s:%d)", fname, string_VkResult(res), relative_path(__FILE__), __LINE__); }
-#define vulkan_check(call) [&]() { VkResult res = call; vulkan_assert((res >= VK_SUCCESS), extract_function_name(#call).c_str()); return res; }()
+#define vulkan_check(call) [](VkResult res, const char* expr) { vulkan_assert((res >= VK_SUCCESS), extract_function_name(expr).c_str()); return res; }((call), #call)
 
 namespace wi::graphics::vulkan_internal
 {
@@ -177,6 +177,7 @@ namespace wi::graphics
 		VkPhysicalDeviceDepthClipEnableFeaturesEXT depth_clip_enable_features = {};
 		VkPhysicalDeviceImageViewMinLodFeaturesEXT image_view_min_lod_features = {};
 		VkPhysicalDeviceMeshShaderFeaturesEXT mesh_shader_features = {};
+		VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR compute_shader_derivatives_features = {};
 
 		struct VideoCapability
 		{
@@ -245,6 +246,9 @@ namespace wi::graphics
 			bool sparse_binding_supported = false;
 			wi::allocator::shared_ptr<std::mutex> locker;
 
+			wi::vector<VkSemaphoreSubmitInfo> async_waitSemaphoreInfos;
+			wi::SpinLock async_wait_locker;
+
 			void clear();
 			void signal(VkSemaphore semaphore);
 			void wait(VkSemaphore semaphore);
@@ -272,6 +276,7 @@ namespace wi::graphics
 			wi::vector<CopyCMD> freelist;
 			std::deque<CopyCMD> async_worklist;
 			wi::vector<VkSemaphore> async_semaphore_recycle[BUFFERCOUNT];
+			wi::vector<VkSemaphore> semaphore_pool;
 
 			void init(GraphicsDevice_Vulkan* device);
 			void destroy();
@@ -391,11 +396,13 @@ namespace wi::graphics
 					allocInfo.descriptorPool = pools.back();
 					allocInfo.descriptorSetCount = arraysize(descriptor_sets);
 					allocInfo.pSetLayouts = descriptor_set_layouts;
-					while (vkAllocateDescriptorSets(device->device, &allocInfo, descriptor_sets) == VK_ERROR_OUT_OF_POOL_MEMORY)
+					VkResult result = VK_SUCCESS;
+					while ((result = vkAllocateDescriptorSets(device->device, &allocInfo, descriptor_sets)) == VK_ERROR_OUT_OF_POOL_MEMORY || result == VK_ERROR_FRAGMENTED_POOL)
 					{
 						new_pool();
 						allocInfo.descriptorPool = pools.back();
 					}
+					vulkan_check(result);
 					for (auto& x : descriptor_sets)
 					{
 						available.push_back(x);
@@ -636,6 +643,7 @@ namespace wi::graphics
 		void SparseUpdate(QUEUE_TYPE queue, const SparseUpdateCommand* commands, uint32_t command_count) override;
 
 		void CopyBufferAsync(const GPUBufferCopyCommand* commands, uint32_t command_count, const char* name = nullptr) const override;
+		void CopyTextureAsync(const TextureCopyCommand* commands, uint32_t command_count, const char* name = nullptr) const override;
 
 		const char* GetTag() const override { return "[Vulkan]"; }
 

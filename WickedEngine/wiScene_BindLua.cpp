@@ -674,6 +674,7 @@ Luna<Scene_BindLua>::FunctionType Scene_BindLua::methods[] = {
 	lunamethod(Scene_BindLua, Entity_GetHumanoidArray),
 	lunamethod(Scene_BindLua, Entity_GetDecalArray),
 	lunamethod(Scene_BindLua, Entity_GetSpriteArray),
+	lunamethod(Scene_BindLua, Entity_GetFontArray),
 	lunamethod(Scene_BindLua, Entity_GetVoxelGridArray),
 	lunamethod(Scene_BindLua, Entity_GetMetadataArray),
 	lunamethod(Scene_BindLua, Entity_GetCharacterArray),
@@ -6012,6 +6013,7 @@ Luna<ObjectComponent_BindLua>::FunctionType ObjectComponent_BindLua::methods[] =
 	lunamethod(ObjectComponent_BindLua, GetEmissiveColor),
 	lunamethod(ObjectComponent_BindLua, GetUserStencilRef),
 	lunamethod(ObjectComponent_BindLua, GetDrawDistance),
+	lunamethod(ObjectComponent_BindLua, GetLodBias),
 	lunamethod(ObjectComponent_BindLua, IsForeground),
 	lunamethod(ObjectComponent_BindLua, IsNotVisibleInMainCamera),
 	lunamethod(ObjectComponent_BindLua, IsNotVisibleInReflections),
@@ -6029,6 +6031,7 @@ Luna<ObjectComponent_BindLua>::FunctionType ObjectComponent_BindLua::methods[] =
 	lunamethod(ObjectComponent_BindLua, SetEmissiveColor),
 	lunamethod(ObjectComponent_BindLua, SetUserStencilRef),
 	lunamethod(ObjectComponent_BindLua, SetDrawDistance),
+	lunamethod(ObjectComponent_BindLua, SetLodBias),
 	lunamethod(ObjectComponent_BindLua, SetForeground),
 	lunamethod(ObjectComponent_BindLua, SetNotVisibleInMainCamera),
 	lunamethod(ObjectComponent_BindLua, SetNotVisibleInReflections),
@@ -6044,6 +6047,7 @@ Luna<ObjectComponent_BindLua>::PropertyType ObjectComponent_BindLua::properties[
 	lunaproperty(ObjectComponent_BindLua, EmissiveColor),
 	lunaproperty(ObjectComponent_BindLua, UserStencilRef),
 	lunaproperty(ObjectComponent_BindLua, DrawDistance),
+	lunaproperty(ObjectComponent_BindLua, LodBias),
 	{ NULL, NULL }
 };
 
@@ -6081,9 +6085,9 @@ int ObjectComponent_BindLua::GetUserStencilRef(lua_State* L)
 	wi::lua::SSetInt(L, (int)component->userStencilRef);
 	return 1;
 }
-int ObjectComponent_BindLua::GetLodDistanceMultiplier(lua_State* L)
+int ObjectComponent_BindLua::GetLodBias(lua_State* L)
 {
-	wi::lua::SSetInt(L, 0);
+	wi::lua::SSetFloat(L, component->lod_bias);
 	return 1;
 }
 int ObjectComponent_BindLua::GetDrawDistance(lua_State* L)
@@ -6285,7 +6289,7 @@ int ObjectComponent_BindLua::SetUserStencilRef(lua_State* L)
 
 	return 0;
 }
-int ObjectComponent_BindLua::SetLodDistanceMultiplier(lua_State* L)
+int ObjectComponent_BindLua::SetLodBias(lua_State* L)
 {
 	int argc = wi::lua::SGetArgCount(L);
 	if (argc > 0)
@@ -6295,7 +6299,7 @@ int ObjectComponent_BindLua::SetLodDistanceMultiplier(lua_State* L)
 	}
 	else
 	{
-		wi::lua::SError(L, "SetLodDistanceMultiplier(float value) not enough arguments!");
+		wi::lua::SError(L, "SetLodBias(float value) not enough arguments!");
 	}
 
 	return 0;
@@ -6510,6 +6514,9 @@ Luna<SpringComponent_BindLua>::PropertyType SpringComponent_BindLua::properties[
 	lunaproperty(SpringComponent_BindLua, HitRadius),
 	lunaproperty(SpringComponent_BindLua, GravityPower),
 	lunaproperty(SpringComponent_BindLua, GravityDirection),
+	lunaproperty(SpringComponent_BindLua, LimitAngle),
+	lunaproperty(SpringComponent_BindLua, Stretchiness),
+	lunaproperty(SpringComponent_BindLua, Inertia),
 	{ NULL, NULL }
 };
 
@@ -6568,7 +6575,7 @@ int SpringComponent_BindLua::SetWindAffection(lua_State* L)
 int SpringComponent_BindLua::GetWindAffection(lua_State* L)
 {
 	wi::lua::SSetFloat(L, component->windForce);
-	return 0;
+	return 1;
 }
 
 
@@ -7267,6 +7274,10 @@ Luna<WeatherComponent_BindLua>::FunctionType WeatherComponent_BindLua::methods[]
 	lunamethod(WeatherComponent_BindLua, SetRealisticSkyHighQuality),
 	lunamethod(WeatherComponent_BindLua, SetRealisticSkyReceiveShadow),
 	lunamethod(WeatherComponent_BindLua, SetVolumetricCloudsReceiveShadow),
+	lunamethod(WeatherComponent_BindLua, GetSkyMapName),
+	lunamethod(WeatherComponent_BindLua, SetSkyMapName),
+	lunamethod(WeatherComponent_BindLua, GetColorGradingMapName),
+	lunamethod(WeatherComponent_BindLua, SetColorGradingMapName),
 	{ NULL, NULL }
 };
 Luna<WeatherComponent_BindLua>::PropertyType WeatherComponent_BindLua::properties[] = {
