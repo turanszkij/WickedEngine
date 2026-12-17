@@ -1,7 +1,7 @@
 #define PRIMITIVEID_FROM_MESHLET_OPTIMIZED
 #define TEXTURE_SLOT_NONUNIFORM
 #define SURFACE_LOAD_QUAD_DERIVATIVES
-#define SVT_FEEDBACK_ONLY
+#define TEXTURE_STREAMING_FEEDBACK
 #include "globals.hlsli"
 #include "ShaderInterop_Renderer.h"
 #include "surfaceHF.hlsli"
