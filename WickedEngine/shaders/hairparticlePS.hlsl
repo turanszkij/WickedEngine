@@ -17,8 +17,6 @@ float4 main(VertexToPixel input) : SV_Target
 	ShaderCamera camera = GetCameraIndexed(push.camera_index);
 	ShaderMaterial material = HairGetMaterial();
 	ShaderMeshInstance meshinstance = HairGetInstance();
-	
-	write_mipmap_feedback(HairGetGeometry().materialIndex, ddx_coarse(input.tex.xyxy), ddy_coarse(input.tex.xyxy));
 
 	half4 color = 1;
 

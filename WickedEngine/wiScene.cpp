@@ -4608,7 +4608,7 @@ namespace wi::scene
 
 			if (textureStreamingFeedbackMapped != nullptr)
 			{
-				if (material.IsTextureStreamingDisabled())
+				if (material.IsTextureStreamingDisabled() || ((material.GetFilterMask() & wi::enums::FILTER_TRANSPARENT) && !emitters.Contains(entity)))
 				{
 					// Request maximum resolution to keep textures fully loaded
 					for (auto& slot : material.textures)

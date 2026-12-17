@@ -28,8 +28,6 @@ float4 main(VertextoPixel input) : SV_TARGET
 	float2 ScreenCoord = input.pos.xy * camera.internal_resolution_rcp; // use pixel center!
 	min16uint2 pixel = input.pos.xy; // no longer pixel center!
 	
-	write_mipmap_feedback(EmitterGetGeometry().materialIndex, ddx_coarse(input.tex.xyxy), ddy_coarse(input.tex.xyxy));
-	
 	ShaderMaterial material = EmitterGetMaterial();
 
 	half4 color = 1;
