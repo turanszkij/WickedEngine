@@ -275,7 +275,7 @@ SamplerState s_LinearClamp : register(s1);
     Texture2D<FfxFloat32x4>                       r_motion_vectors_reflection             : FFX_FSR2_DECLARE_SRV(FFX_FSR2_RESOURCE_IDENTIFIER_VELOCITY_REFLECTION);
 
     // UAV declarations
-    RWTexture2D<FfxUInt32>                        rw_reconstructed_previous_nearest_depth   : FFX_FSR2_DECLARE_UAV(FFX_FSR2_RESOURCE_IDENTIFIER_RECONSTRUCTED_PREVIOUS_NEAREST_DEPTH);
+    [[vk::image_format("r32ui")]] RWTexture2D<FfxUInt32>                        rw_reconstructed_previous_nearest_depth   : FFX_FSR2_DECLARE_UAV(FFX_FSR2_RESOURCE_IDENTIFIER_RECONSTRUCTED_PREVIOUS_NEAREST_DEPTH);
     RWTexture2D<FfxFloat32x2>                     rw_dilated_motion_vectors                 : FFX_FSR2_DECLARE_UAV(FFX_FSR2_RESOURCE_IDENTIFIER_DILATED_MOTION_VECTORS);
     RWTexture2D<FfxFloat32>                       rw_dilatedDepth                           : FFX_FSR2_DECLARE_UAV(FFX_FSR2_RESOURCE_IDENTIFIER_DILATED_DEPTH);
     RWTexture2D<FfxFloat32x4>                     rw_internal_upscaled_color                : FFX_FSR2_DECLARE_UAV(FFX_FSR2_RESOURCE_IDENTIFIER_INTERNAL_UPSCALED_COLOR);
@@ -289,7 +289,7 @@ SamplerState s_LinearClamp : register(s1);
     globallycoherent RWTexture2D<FfxFloat32>      rw_img_mip_5                            : FFX_FSR2_DECLARE_UAV(FFX_FSR2_RESOURCE_IDENTIFIER_AUTO_EXPOSURE_MIPMAP_5);
     RWTexture2D<unorm FfxFloat32x2>               rw_dilated_reactive_masks               : FFX_FSR2_DECLARE_UAV(FFX_FSR2_RESOURCE_IDENTIFIER_DILATED_REACTIVE_MASKS);
     RWTexture2D<FfxFloat32x2>                     rw_exposure                             : FFX_FSR2_DECLARE_UAV(FFX_FSR2_RESOURCE_IDENTIFIER_EXPOSURE);
-    globallycoherent RWTexture2D<FfxUInt32>       rw_spd_global_atomic                    : FFX_FSR2_DECLARE_UAV(FFX_FSR2_RESOURCE_IDENTIFIER_SPD_ATOMIC_COUNT);
+    [[vk::image_format("r32ui")]] globallycoherent RWTexture2D<FfxUInt32>       rw_spd_global_atomic                    : FFX_FSR2_DECLARE_UAV(FFX_FSR2_RESOURCE_IDENTIFIER_SPD_ATOMIC_COUNT);
     RWTexture2D<FfxFloat32x4>                     rw_debug_out                            : FFX_FSR2_DECLARE_UAV(FFX_FSR2_RESOURCE_IDENTIFIER_DEBUG_OUTPUT);
     
 #else // #if defined(FFX_INTERNAL)
@@ -353,7 +353,7 @@ SamplerState s_LinearClamp : register(s1);
 
     // UAV declarations
     #if defined FSR2_BIND_UAV_RECONSTRUCTED_PREV_NEAREST_DEPTH
-        RWTexture2D<FfxUInt32>                    rw_reconstructed_previous_nearest_depth : FFX_FSR2_DECLARE_UAV(FSR2_BIND_UAV_RECONSTRUCTED_PREV_NEAREST_DEPTH);
+        [[vk::image_format("r32ui")]] RWTexture2D<FfxUInt32>                    rw_reconstructed_previous_nearest_depth : FFX_FSR2_DECLARE_UAV(FSR2_BIND_UAV_RECONSTRUCTED_PREV_NEAREST_DEPTH);
     #endif
     #if defined FSR2_BIND_UAV_DILATED_MOTION_VECTORS
         RWTexture2D<FfxFloat32x2>                 rw_dilated_motion_vectors               : FFX_FSR2_DECLARE_UAV(FSR2_BIND_UAV_DILATED_MOTION_VECTORS);
@@ -392,7 +392,7 @@ SamplerState s_LinearClamp : register(s1);
         RWTexture2D<FfxFloat32x2>                 rw_exposure                             : FFX_FSR2_DECLARE_UAV(FSR2_BIND_UAV_EXPOSURE);
     #endif
     #if defined FSR2_BIND_UAV_SPD_GLOBAL_ATOMIC
-        globallycoherent RWTexture2D<FfxUInt32>   rw_spd_global_atomic                    : FFX_FSR2_DECLARE_UAV(FSR2_BIND_UAV_SPD_GLOBAL_ATOMIC);
+        [[vk::image_format("r32ui")]] globallycoherent RWTexture2D<FfxUInt32>   rw_spd_global_atomic                    : FFX_FSR2_DECLARE_UAV(FSR2_BIND_UAV_SPD_GLOBAL_ATOMIC);
     #endif
 #endif // #if defined(FFX_INTERNAL)
 

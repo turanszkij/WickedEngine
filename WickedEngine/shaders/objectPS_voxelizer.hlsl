@@ -34,7 +34,7 @@ void AABBfromMinMax(inout AABB aabb, float3 _min, float3 _max)
 
 Texture3D<float4> input_previous_radiance : register(t0);
 
-RWTexture3D<uint> output_atomic : register(u0);
+[[vk::image_format("r32ui")]] RWTexture3D<uint> output_atomic : register(u0);
 
 void VoxelAtomicAverage(inout RWTexture3D<uint> output, in uint3 dest, in float4 color)
 {
