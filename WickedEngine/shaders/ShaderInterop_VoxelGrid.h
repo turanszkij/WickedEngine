@@ -36,7 +36,7 @@ struct alignas(16) ShaderVoxelGrid
 	}
 	uint3 world_to_coord(float3 worldpos)
 	{
-		return world_to_uvw(worldpos) * resolution;
+		return uint3(int3(floor(world_to_uvw(worldpos) * resolution)));
 	}
 	bool is_coord_valid(uint3 coord)
 	{

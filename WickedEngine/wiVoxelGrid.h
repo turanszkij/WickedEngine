@@ -8,6 +8,9 @@
 #include "wiECS.h"
 #include "wiScene_Decl.h"
 
+#include <limits>
+#include <algorithm>
+
 namespace wi
 {
 	struct VoxelGrid
@@ -38,6 +41,7 @@ namespace wi
 		void inject_capsule(const wi::primitive::Capsule& capsule, bool subtract = false);
 		XMUINT3 world_to_coord(const XMFLOAT3& worldpos) const;
 		XMINT3 world_to_coord_signed(const XMFLOAT3& worldpos) const;
+		XMUINT3 world_to_coord_clamped(const XMFLOAT3& worldpos) const;
 		XMFLOAT3 coord_to_world(const XMUINT3& coord) const;
 		XMFLOAT3 coord_to_world(const XMINT3& coord) const;
 		bool check_voxel(const XMINT3& coord) const;
@@ -54,6 +58,7 @@ namespace wi
 		wi::primitive::AABB get_aabb() const;
 		void from_aabb(const wi::primitive::AABB& aabb);
 		bool is_visible(const XMUINT3& observer, const XMUINT3& subject) const;
+		bool is_visible(const XMINT3& observer, const XMINT3& subject) const;
 		bool is_visible(const XMFLOAT3& observer, const XMFLOAT3& subject) const;
 		bool is_visible(const XMFLOAT3& observer, const wi::primitive::AABB& subject) const;
 		void add(const VoxelGrid& other);
@@ -62,6 +67,76 @@ namespace wi
 		void debugdraw(wi::graphics::CommandList cmd) const;
 
 		inline bool IsValid() const { return !voxels.empty(); }
+
+		template<typename F>
+		static bool traverse_line(const XMINT3& start, const XMINT3& goal, F&& visit)
+		{
+			const int d[3] = { goal.x - start.x, goal.y - start.y, goal.z - start.z };
+			int step[3];
+			float tDelta[3];
+			float tMax[3];
+			for (int i = 0; i < 3; ++i)
+			{
+				step[i] = d[i] > 0 ? 1 : (d[i] < 0 ? -1 : 0);
+				if (d[i] != 0)
+				{
+					// Line parametrized with t in [0, 1] from start center to goal center, voxel boundaries are at +-0.5:
+					tDelta[i] = 1.0f / float(std::abs(d[i]));
+					tMax[i] = 0.5f * tDelta[i];
+				}
+				else
+				{
+					tDelta[i] = std::numeric_limits<float>::max();
+					tMax[i] = std::numeric_limits<float>::max();
+				}
+			}
+			int c[3] = { start.x, start.y, start.z };
+			const int total_steps = std::abs(d[0]) + std::abs(d[1]) + std::abs(d[2]);
+			int steps_taken = 0;
+			while (steps_taken < total_steps)
+			{
+				const float tmin = std::min(tMax[0], std::min(tMax[1], tMax[2]));
+				constexpr float eps = 1e-5f;
+				int axes[3];
+				int axis_count = 0;
+				for (int i = 0; i < 3; ++i)
+				{
+					if (tMax[i] <= tmin + eps)
+					{
+						axes[axis_count++] = i;
+					}
+				}
+				// Visit all voxels around an edge/corner crossing (proper subsets of crossed axes):
+				const int full_mask = (1 << axis_count) - 1;
+				for (int mask = 1; mask < full_mask; ++mask)
+				{
+					int n[3] = { c[0], c[1], c[2] };
+					for (int a = 0; a < axis_count; ++a)
+					{
+						if (mask & (1 << a))
+						{
+							n[axes[a]] += step[axes[a]];
+						}
+					}
+					const XMINT3 coord = XMINT3(n[0], n[1], n[2]);
+					if (coord.x == goal.x && coord.y == goal.y && coord.z == goal.z)
+						continue;
+					if (!visit(coord))
+						return false;
+				}
+				for (int a = 0; a < axis_count; ++a)
+				{
+					c[axes[a]] += step[axes[a]];
+					tMax[axes[a]] += tDelta[axes[a]];
+				}
+				steps_taken += axis_count;
+				if (c[0] == goal.x && c[1] == goal.y && c[2] == goal.z)
+					break;
+				if (!visit(XMINT3(c[0], c[1], c[2])))
+					return false;
+			}
+			return true;
+		}
 
 		void Serialize(wi::Archive& archive, wi::ecs::EntitySerializer& seri);
 

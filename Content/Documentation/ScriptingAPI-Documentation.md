@@ -10599,6 +10599,17 @@ are aliases mapping to the generic ones.
     ---@return integer
     function PathQuery.GetAgentWidth(value) end
 
+    --- Set the maximum number of voxels that the search will expand before giving up.
+    --- This limits the processing time when the goal is unreachable. 0 = unlimited (default)
+    ---
+    ---@param value integer
+    function PathQuery.SetMaxExpansions(value) end
+
+    --- Returns the maximum number of expanded voxels (0 = unlimited).
+    ---
+    ---@return integer
+    function PathQuery.GetMaxExpansions() end
+
     --- Set the navigation height requirement in voxels. This means how many
     --- voxels the query will keep away from obstacles vertically.
     ---

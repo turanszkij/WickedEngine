@@ -50,6 +50,7 @@ namespace wi::primitive
 		bool intersects(const XMVECTOR& P) const;
 		bool intersects(const Ray& ray) const;
 		bool intersects(const Sphere& sphere) const;
+		bool intersects(const Capsule& capsule) const;
 		bool intersects(const BoundingFrustum& frustum) const;
 		bool intersects(const BoundingBox& other) const;
 		bool intersects(const BoundingOrientedBox& other) const;
@@ -176,6 +177,7 @@ namespace wi::primitive
 		bool intersects(const Ray& b, float& dist) const;
 		bool intersects(const Ray& b, float& dist, XMFLOAT3& direction) const;
 		bool intersects(const XMFLOAT3& point) const;
+		bool intersects(const AABB& b) const;
 
 		// Construct a matrix that will orient to position according to surface normal:
 		XMFLOAT4X4 GetPlacementOrientation(const XMFLOAT3& position, const XMFLOAT3& normal) const;

@@ -3,6 +3,9 @@
 #include "wiEventHandler.h"
 #include "wiProfiler.h"
 #include "wiPrimitive.h"
+#include "wiTimer.h"
+
+#include <climits>
 
 using namespace wi::graphics;
 using namespace wi::primitive;
@@ -10,218 +13,186 @@ using namespace wi::primitive;
 namespace wi
 {
 
+	namespace PathQuery_internal
+	{
+		static constexpr uint32_t step_costs[] = { 0, 10, 14, 17 };
+		inline uint32_t heuristic(XMUINT3 a, XMUINT3 b)
+		{
+			uint32_t d[3] = {
+				uint32_t(std::abs(int(a.x) - int(b.x))),
+				uint32_t(std::abs(int(a.y) - int(b.y))),
+				uint32_t(std::abs(int(a.z) - int(b.z))),
+			};
+			// sort descending:
+			if (d[0] < d[1]) std::swap(d[0], d[1]);
+			if (d[1] < d[2]) std::swap(d[1], d[2]);
+			if (d[0] < d[1]) std::swap(d[0], d[1]);
+			return step_costs[3] * d[2] + step_costs[2] * (d[1] - d[2]) + step_costs[1] * (d[0] - d[1]);
+		}
+	}
+
 	void PathQuery::process(
 		const XMFLOAT3& startpos,
 		const XMFLOAT3& goalpos,
 		const wi::VoxelGrid& voxelgrid
 	)
 	{
+		using namespace PathQuery_internal;
+
 		frontier = {};
-		came_from.clear();
-		cost_so_far.clear();
+		visited.clear();
 		result_path_goal_to_start.clear();
 		result_path_goal_to_start_simplified.clear();
 		process_startpos = startpos;
-		Node start = Node::create(voxelgrid.world_to_coord(startpos));
-		Node goal = Node::create(voxelgrid.world_to_coord(goalpos));
-		debugstartnode = voxelgrid.coord_to_world(start.coord());
-		debuggoalnode = voxelgrid.coord_to_world(goal.coord());
 		debugvoxelsize = voxelgrid.voxelSize;
 
-		auto cost_to_goal = [&](XMUINT3 coord, XMUINT3 goal) {
-			// manhattan distance:
-			return std::abs(int(coord.x) - int(goal.x)) + std::abs(int(coord.y) - int(goal.y)) + std::abs(int(coord.z) - int(goal.z));
-		};
-		auto dda = [&](const XMUINT3& start, const XMUINT3& goal)
+		if (!voxelgrid.IsValid())
+			return;
+		if (voxelgrid.resolution.x >= max_resolution || voxelgrid.resolution.y >= max_resolution || voxelgrid.resolution.z >= max_resolution)
 		{
-			const int dx = int(goal.x) - int(start.x);
-			const int dy = int(goal.y) - int(start.y);
-			const int dz = int(goal.z) - int(start.z);
+			assert(0); // voxel grid resolution is too large for path finding
+			return;
+		}
 
-			const int step = std::max(std::abs(dx), std::max(std::abs(dy), std::abs(dz)));
-
-			const float x_incr = float(dx) / step;
-			const float y_incr = float(dy) / step;
-			const float z_incr = float(dz) / step;
-
-			float x = float(start.x);
-			float y = float(start.y);
-			float z = float(start.z);
-
-			for (int i = 0; i < step; i++)
-			{
-				XMUINT3 coord = XMUINT3(uint32_t(std::round(x)), uint32_t(std::round(y)), uint32_t(std::round(z)));
-				if (!is_voxel_valid(voxelgrid, coord))
-					return false;
-				x += x_incr;
-				y += y_incr;
-				z += z_incr;
-			}
-			return true;
-		};
+		// Start and goal are clamped inside the voxel grid:
+		Node start = Node::create(voxelgrid.world_to_coord_clamped(startpos));
+		Node goal = Node::create(voxelgrid.world_to_coord_clamped(goalpos));
+		debugstartnode = voxelgrid.coord_to_world(start.coord());
+		debuggoalnode = voxelgrid.coord_to_world(goal.coord());
 
 		if (!is_voxel_valid(voxelgrid, goal.coord()))
 		{
 			// If goal is unreachable because it is not a valid voxel, check immediate neighborhood:
 			//	This works better than abandoning when goal happens to be in an invalid voxel because
 			//	that happens often because mismatching voxel resolution from real geometry
-			bool found = false;
 			const int allow_width = agent_width + 1;
 			const int allow_height = agent_height + 1;
-			for (int x = -allow_width; x <= allow_width && !found; ++x)
+			int best_distance = INT_MAX;
+			XMUINT3 best_coord = {};
+			for (int x = -allow_width; x <= allow_width; ++x)
 			{
-				for (int y = -allow_height; y <= allow_height && !found; ++y)
+				for (int y = -allow_height; y <= allow_height; ++y)
 				{
-					for (int z = -allow_width; z <= allow_width && !found; ++z)
+					for (int z = -allow_width; z <= allow_width; ++z)
 					{
-						if (x == 0 && y == 0 && z == 0)
-						{
+						const int distance = x * x + y * y + z * z;
+						if (distance == 0 || distance >= best_distance)
 							continue;
-						}
 						XMUINT3 neighbor_coord = XMUINT3(uint32_t(goal.x + x), uint32_t(goal.y + y), uint32_t(goal.z + z));
 						if (is_voxel_valid(voxelgrid, neighbor_coord))
 						{
-							goal = Node::create(neighbor_coord);
-							found = true;
-							break;
+							best_distance = distance;
+							best_coord = neighbor_coord;
 						}
 					}
 				}
 			}
-			if (!found)
+			if (best_distance == INT_MAX)
 			{
 				// if neighborhood was not valid at all, then abandon the search:
 				return;
 			}
+			goal = Node::create(best_coord);
+			debuggoalnode = voxelgrid.coord_to_world(goal.coord());
 		}
 
 		// A* explanation at: https://www.redblobgames.com/pathfinding/a-star/introduction.html
-		frontier.emplace(start);
-		came_from[start] = Node::invalid();
-		cost_so_far[start] = 0;
+		const XMUINT3 goal_coord = goal.coord();
+		start.cost_so_far = 0;
+		start.cost = heuristic(start.coord(), goal_coord);
+		frontier.push(start);
+		visited[start.key()] = NodeRecord{ Node::invalid().key(), 0 };
 
+		bool goal_reached = false;
+		uint32_t expansions = 0;
 		while (!frontier.empty())
 		{
-			Node current = frontier.top();
+			const Node current = frontier.top();
 			frontier.pop();
 
-			if (current == goal)
+			// Skip stale queue entries (a cheaper path to this node was already found and pushed):
+			if (visited[current.key()].cost_so_far < current.cost_so_far)
+				continue;
+
+			if (current.key() == goal.key())
+			{
+				goal_reached = true;
 				break;
+			}
 
-			XMUINT3 coord = current.coord();
+			if (max_expansions > 0 && ++expansions > max_expansions)
+				break; // give up
 
-#if 0
-			// The neighbors to which traversal can happen from the current cell:
-			//	Horizontal diagonal is not allowed, only vertical (to support stairs)
-			XMUINT3 neighbors[] = {
-				// left-right:
-				XMUINT3(coord.x - 1, coord.y, coord.z),
-				XMUINT3(coord.x + 1, coord.y, coord.z),
+			const XMUINT3 coord = current.coord();
 
-				// left-right up:
-				XMUINT3(coord.x - 1, coord.y - 1, coord.z),
-				XMUINT3(coord.x + 1, coord.y - 1, coord.z),
-
-				// left-right down:
-				XMUINT3(coord.x - 1, coord.y + 1, coord.z),
-				XMUINT3(coord.x + 1, coord.y + 1, coord.z),
-
-				// up-down:
-				XMUINT3(coord.x, coord.y - 1, coord.z),
-				XMUINT3(coord.x, coord.y + 1, coord.z),
-
-				// forward-back:
-				XMUINT3(coord.x, coord.y, coord.z - 1),
-				XMUINT3(coord.x, coord.y, coord.z + 1),
-
-				// forward-back up:
-				XMUINT3(coord.x, coord.y - 1, coord.z - 1),
-				XMUINT3(coord.x, coord.y - 1, coord.z + 1),
-
-				// forward-back down:
-				XMUINT3(coord.x, coord.y + 1, coord.z - 1),
-				XMUINT3(coord.x, coord.y + 1, coord.z + 1),
-			};
-			uint32_t neighbor_count = arraysize(neighbors);
-#else
 			// Allow diagonal traversal:
-			uint32_t neighbor_count = 0;
-			XMUINT3 neighbors[26];
 			for (int x = -1; x <= 1; ++x)
 			{
 				for (int y = -1; y <= 1; ++y)
 				{
 					for (int z = -1; z <= 1; ++z)
 					{
-						if (x == 0 && y == 0 && z == 0)
-						{
+						const int changed_axes = (x != 0) + (y != 0) + (z != 0);
+						if (changed_axes == 0)
 							continue;
+						const XMUINT3 neighbor_coord = XMUINT3(uint32_t(coord.x + x), uint32_t(coord.y + y), uint32_t(coord.z + z));
+						if (!is_voxel_valid(voxelgrid, neighbor_coord))
+							continue;
+						if (!is_move_allowed(voxelgrid, coord, x, y, z))
+							continue;
+						Node next = Node::create(neighbor_coord);
+						const uint32_t new_cost = current.cost_so_far + step_costs[changed_axes];
+						auto it = visited.find(next.key());
+						if (it == visited.end() || new_cost < it->second.cost_so_far)
+						{
+							visited[next.key()] = NodeRecord{ current.key(), new_cost };
+							next.cost_so_far = new_cost;
+							next.cost = new_cost + heuristic(neighbor_coord, goal_coord);
+							frontier.push(next);
 						}
-						neighbors[neighbor_count++] = XMUINT3(uint32_t(coord.x + x), uint32_t(coord.y + y), uint32_t(coord.z + z));
 					}
 				}
 			}
-#endif
-
-			for (uint32_t i = 0; i < neighbor_count; ++i)
-			{
-				if (!is_voxel_valid(voxelgrid, neighbors[i]))
-					continue;
-				Node next = Node::create(neighbors[i]);
-				uint16_t new_cost = cost_so_far[current] + cost_to_goal(current.coord(), next.coord());
-				if (cost_so_far.find(next) == cost_so_far.end() || new_cost < cost_so_far[next])
-				{
-					cost_so_far[next] = new_cost;
-					next.cost = new_cost + cost_to_goal(neighbors[i], goal.coord());
-					frontier.push(next);
-					came_from[next] = current;
-				}
-			}
 		}
+		frontier = {}; // free memory
 
-		if (came_from[goal] != Node::invalid())
-		{
-			// If goal is reachable, add that as the first result waypoint:
-			result_path_goal_to_start.push_back(voxelgrid.coord_to_world(goal.coord()));
-		}
+		if (!goal_reached)
+			return;
 
-		// Add rest of the path to result waypoints:
-		Node current = goal;
-		while (came_from[current] != Node::invalid())
+		// Reconstruct path from goal to start (start included):
+		wi::vector<XMUINT3> path_coords;
+		uint64_t current = goal.key();
+		while (current != Node::invalid().key())
 		{
-			Node node = came_from[current];
-			result_path_goal_to_start.push_back(voxelgrid.coord_to_world(node.coord()));
-			current = node;
+			const XMUINT3 coord = XMUINT3(uint32_t(current & 0xFFFF), uint32_t((current >> 16ull) & 0xFFFF), uint32_t((current >> 32ull) & 0xFFFF));
+			path_coords.push_back(coord);
+			result_path_goal_to_start.push_back(voxelgrid.coord_to_world(coord));
+			current = visited[current].came_from;
 		}
 
 		// Simplification:
-		if (!result_path_goal_to_start.empty())
+		if (!path_coords.empty())
 		{
 			// first waypoint will always need to be in the simplified path:
 			result_path_goal_to_start_simplified.push_back(result_path_goal_to_start[0]);
 
-			for (size_t i = 0; i < result_path_goal_to_start.size() - 1;)
+			for (size_t i = 0; i < path_coords.size() - 1;)
 			{
-				Node current = Node::create(voxelgrid.world_to_coord(result_path_goal_to_start[i]));
-
-				// If no occlusion test was successful, then the next will be inserted.
-				//	We don't check occlusion for this as this is definitely traversible from previous node
+				// If no line test was successful, then the next will be inserted.
+				//	We don't check for this as this is definitely traversible from previous node
 				size_t next_candidate = i + 1;
 
-				// Occlusion tests will be performed further down from next node:
-				for (size_t j = next_candidate + 1; j < result_path_goal_to_start.size(); ++j)
+				// Line tests will be performed further down from next node:
+				for (size_t j = next_candidate + 1; j < path_coords.size(); ++j)
 				{
-					Node next = Node::create(voxelgrid.world_to_coord(result_path_goal_to_start[j]));
-
-					// Visibility check from current to next by drawing a line with DDA and checking validity at each step:
-					if (dda(current.coord(), next.coord()))
+					if (is_line_traversable(voxelgrid, path_coords[i], path_coords[j]))
 					{
-						// if visible from current, this is accepted as a good next candidate:
+						// if traversable from current, this is accepted as a good next candidate:
 						next_candidate = j;
 					}
 					else
 					{
-						// if not visible from current we abandon testing anything further:
+						// if not traversable from current we abandon testing anything further:
 						break;
 					}
 				}
@@ -241,23 +212,27 @@ namespace wi
 		const wi::VoxelGrid& voxelgrid
 	)
 	{
+		if (!voxelgrid.IsValid())
+			return false;
+
 		XMFLOAT3 goal_world;
 		XMStoreFloat3(&goal_world, XMLoadFloat3(&subject) + XMLoadFloat3(&direction) * max_distance);
 
-		XMINT3 start = voxelgrid.world_to_coord_signed(observer);
+		const XMINT3 start = voxelgrid.world_to_coord_signed(subject);
 		XMINT3 goal = voxelgrid.world_to_coord_signed(goal_world);
-		start.y = goal.y;
-		XMUINT3 observer_coord = voxelgrid.world_to_coord(observer);
+		if (!flying)
+		{
+			goal.y = start.y; // grounded search is horizontal, the ground height is searched for every candidate
+		}
+
+		XMFLOAT3 observer_point = observer;
 		if (!flying)
 		{
 			// place visibility start check above ground if not flying
-			observer_coord.y -= 1;
+			observer_point.y += voxelgrid.voxelSize.y * 2;
 		}
-		const XMFLOAT3 observer_point = voxelgrid.coord_to_world(observer_coord);
 
 		auto is_cover = [&](const XMUINT3& coord) {
-			if (!is_voxel_valid(voxelgrid, coord))
-				return false;
 			XMUINT3 visibility_coord = coord;
 			if (visibility_coord.y > 0 && !flying)
 			{
@@ -274,38 +249,42 @@ namespace wi
 			return is_succesful();
 		};
 
-		const int dx = int(goal.x) - int(start.x);
-		const int dy = int(goal.y) - int(start.y);
-		const int dz = int(goal.z) - int(start.z);
-
-		const int step = std::max(std::abs(dx), std::max(std::abs(dy), std::abs(dz)));
-
-		const float x_incr = float(dx) / step;
-		const float y_incr = float(dy) / step;
-		const float z_incr = float(dz) / step;
-
-		float x = float(start.x);
-		float y = float(start.y);
-		float z = float(start.z);
-
-		for (int i = 0; i < step; i++)
-		{
-			XMUINT3 coord = XMUINT3(uint32_t(std::round(x)), uint32_t(std::round(y)), uint32_t(std::round(z)));
-			if (coord.x == goal.x && coord.y == goal.y && coord.z == goal.z)
-				return false;
-			if (!voxelgrid.is_coord_valid(coord))
-				return false;
-
-			if (is_cover(coord))
+		auto try_candidate = [&](const XMINT3& candidate) {
+			if (flying)
 			{
-				return true;
+				const XMUINT3 coord = XMUINT3(uint32_t(candidate.x), uint32_t(candidate.y), uint32_t(candidate.z));
+				if (!is_voxel_valid(voxelgrid, coord))
+					return false;
+				return is_cover(coord);
 			}
+			// Grounded: find the closest ground voxel vertically in the candidate column:
+			const int vertical_range = std::max(2, agent_height);
+			for (int i = 0; i <= vertical_range * 2; ++i)
+			{
+				const int offset = (i & 1) ? -((i + 1) / 2) : (i / 2); // 0, -1, 1, -2, 2, ...
+				const XMUINT3 coord = XMUINT3(uint32_t(candidate.x), uint32_t(candidate.y + offset), uint32_t(candidate.z));
+				if (is_voxel_valid(voxelgrid, coord))
+				{
+					return is_cover(coord);
+				}
+			}
+			return false;
+		};
 
-			x += x_incr;
-			y += y_incr;
-			z += z_incr;
+		bool found = false;
+		VoxelGrid::traverse_line(start, goal, [&](const XMINT3& candidate) {
+			if (try_candidate(candidate))
+			{
+				found = true;
+				return false; // stop
+			}
+			return true; // continue
+		});
+		if (!found && (goal.x != start.x || goal.y != start.y || goal.z != start.z))
+		{
+			found = try_candidate(goal);
 		}
-		return false;
+		return found;
 	}
 
 	bool PathQuery::is_succesful() const
@@ -391,6 +370,77 @@ namespace wi
 			}
 		}
 		return true;
+	}
+
+	bool PathQuery::is_move_allowed(const VoxelGrid& voxelgrid, XMUINT3 coord, int dx, int dy, int dz) const
+	{
+		if (flying)
+		{
+			// All the voxels that the diagonal move touches must be traversable (proper subsets of the move axes):
+			const int d[3] = { dx, dy, dz };
+			int axes[3];
+			int axis_count = 0;
+			for (int i = 0; i < 3; ++i)
+			{
+				if (d[i] != 0)
+				{
+					axes[axis_count++] = i;
+				}
+			}
+			const int full_mask = (1 << axis_count) - 1;
+			for (int mask = 1; mask < full_mask; ++mask)
+			{
+				int o[3] = {};
+				for (int a = 0; a < axis_count; ++a)
+				{
+					if (mask & (1 << a))
+					{
+						o[axes[a]] = d[axes[a]];
+					}
+				}
+				if (!is_voxel_valid(voxelgrid, XMUINT3(uint32_t(coord.x + o[0]), uint32_t(coord.y + o[1]), uint32_t(coord.z + o[2]))))
+					return false;
+			}
+			return true;
+		}
+
+		// Grounded: horizontal diagonal moves must not cut corners, so both horizontal side cells must be walkable
+		//	either on the current height or the destination height (to support diagonal moves on stairs and slopes)
+		if (dx != 0 && dz != 0)
+		{
+			auto side_walkable = [&](int ox, int oz) {
+				const uint32_t sx = uint32_t(coord.x + ox);
+				const uint32_t sz = uint32_t(coord.z + oz);
+				return
+					is_voxel_valid(voxelgrid, XMUINT3(sx, coord.y, sz)) ||
+					(dy != 0 && is_voxel_valid(voxelgrid, XMUINT3(sx, uint32_t(coord.y + dy), sz)));
+			};
+			if (!side_walkable(dx, 0) || !side_walkable(0, dz))
+				return false;
+		}
+		return true;
+	}
+
+	bool PathQuery::is_line_traversable(const VoxelGrid& voxelgrid, XMUINT3 start, XMUINT3 goal) const
+	{
+		return VoxelGrid::traverse_line(
+			XMINT3(int(start.x), int(start.y), int(start.z)),
+			XMINT3(int(goal.x), int(goal.y), int(goal.z)),
+			[&](const XMINT3& c) {
+				const XMUINT3 coord = XMUINT3(uint32_t(c.x), uint32_t(c.y), uint32_t(c.z));
+				if (is_voxel_valid(voxelgrid, coord))
+					return true;
+				if (!flying)
+				{
+					// Grounded: the line can go over 1 voxel height differences that are walkable by single steps
+					if (is_voxel_valid(voxelgrid, XMUINT3(coord.x, coord.y - 1, coord.z)))
+						return true;
+					if (is_voxel_valid(voxelgrid, XMUINT3(coord.x, coord.y + 1, coord.z)))
+						return true;
+				}
+				return false;
+			}
+		);
 	}
 
 	namespace PathQuery_internal
@@ -593,7 +643,16 @@ namespace wi
 		}
 
 		// Curve:
-		if (results.size() >= 2)
+		bool curve_valid = false;
+		for (auto& waypoint : results)
+		{
+			if (std::abs(waypoint.x - results[0].x) > debugvoxelsize.x || std::abs(waypoint.z - results[0].z) > debugvoxelsize.z)
+			{
+				curve_valid = true;
+				break;
+			}
+		}
+		if (curve_valid)
 		{
 			static uint32_t resolution = 100;
 			const float resolution_rcp = 1.0f / resolution;
@@ -602,8 +661,9 @@ namespace wi
 
 			auto mem = device->AllocateGPU(sizeof(Vertex) * numVertices, cmd);
 
-			static float width = std::max(debugvoxelsize.x, debugvoxelsize.z) * 0.2f;
-			debugtimer += 0.16f;
+			const float width = std::max(debugvoxelsize.x, debugvoxelsize.z) * 0.2f;
+			static wi::Timer animation_timer;
+			const float debugtimer = float(animation_timer.elapsed_seconds() * 10.0);
 			float segmenti = 0;
 			static float gradientsize = 5.0f / resolution;
 			static XMFLOAT4 color0 = wi::Color(10, 10, 20, 255);

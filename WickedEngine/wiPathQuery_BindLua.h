@@ -33,6 +33,8 @@ namespace wi::lua
 		int GetWaypointCount(lua_State* L);
 		int GetWaypoint(lua_State* L);
 		int GetGoal(lua_State* L);
+		int SetMaxExpansions(lua_State* L);
+		int GetMaxExpansions(lua_State* L);
 
 		static void Bind();
 	};

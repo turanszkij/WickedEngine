@@ -219,6 +219,12 @@ namespace wi::primitive
 			return false;
 		return sphere.intersects(*this);
 	}
+	bool AABB::intersects(const Capsule& capsule) const
+	{
+		if (!IsValid())
+			return false;
+		return capsule.intersects(*this);
+	}
 	bool AABB::intersects(const BoundingFrustum& frustum) const
 	{
 		if (!IsValid())
@@ -628,6 +634,64 @@ namespace wi::primitive
 		XMVECTOR C = wi::math::ClosestPointOnLineSegment(A, B, P);
 
 		return XMVectorGetX(XMVector3Length(P - C)) <= radius;
+	}
+	bool Capsule::intersects(const AABB& b) const
+	{
+		if (!b.IsValid())
+			return false;
+
+		XMVECTOR Base = XMLoadFloat3(&base);
+		XMVECTOR Tip = XMLoadFloat3(&tip);
+		XMVECTOR Radius = XMVectorReplicate(radius);
+		XMVECTOR Normal = XMVector3Normalize(Tip - Base);
+		XMVECTOR LineEndOffset = Normal * Radius;
+		XMVECTOR A = Base + LineEndOffset;
+		XMVECTOR B = Tip - LineEndOffset;
+
+		const XMVECTOR Min = XMLoadFloat3(&b._min);
+		const XMVECTOR Max = XMLoadFloat3(&b._max);
+		const float radiusSq = radius * radius;
+
+		// Squared distance between the box and a point moving along the capsule's inner segment:
+		auto distanceSq = [&](float t) {
+			XMVECTOR P = XMVectorLerp(A, B, t);
+			XMVECTOR closestPointInAabb = XMVectorClamp(P, Min, Max);
+			return XMVectorGetX(XMVector3LengthSq(P - closestPointInAabb));
+		};
+
+		if (distanceSq(0) < radiusSq || distanceSq(1) < radiusSq)
+			return true;
+
+		// The distance function is convex along the segment, so its minimum can be found with golden section search:
+		static constexpr float invphi = 0.6180339887f;
+		float t0 = 0;
+		float t1 = 1;
+		float c = t1 - (t1 - t0) * invphi;
+		float d = t0 + (t1 - t0) * invphi;
+		float fc = distanceSq(c);
+		float fd = distanceSq(d);
+		for (int i = 0; i < 24; ++i)
+		{
+			if (std::min(fc, fd) < radiusSq)
+				return true;
+			if (fc < fd)
+			{
+				t1 = d;
+				d = c;
+				fd = fc;
+				c = t1 - (t1 - t0) * invphi;
+				fc = distanceSq(c);
+			}
+			else
+			{
+				t0 = c;
+				c = d;
+				fc = fd;
+				d = t0 + (t1 - t0) * invphi;
+				fd = distanceSq(d);
+			}
+		}
+		return std::min(fc, fd) < radiusSq;
 	}
 	XMFLOAT4X4 Capsule::GetPlacementOrientation(const XMFLOAT3& position, const XMFLOAT3& normal) const
 	{

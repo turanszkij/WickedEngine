@@ -19,6 +19,8 @@ namespace wi::lua
 		lunamethod(PathQuery_BindLua, GetWaypointCount),
 		lunamethod(PathQuery_BindLua, GetWaypoint),
 		lunamethod(PathQuery_BindLua, GetGoal),
+		lunamethod(PathQuery_BindLua, SetMaxExpansions),
+		lunamethod(PathQuery_BindLua, GetMaxExpansions),
 		{ NULL, NULL }
 	};
 	Luna<PathQuery_BindLua>::PropertyType PathQuery_BindLua::properties[] = {
@@ -115,7 +117,7 @@ namespace wi::lua
 	int PathQuery_BindLua::SetDebugDrawWaypointsEnabled(lua_State* L)
 	{
 		int argc = wi::lua::SGetArgCount(L);
-		if (argc < 0)
+		if (argc < 1)
 		{
 			wi::lua::SError(L, "PathQuery::SetDebugDrawWaypointsEnabled(bool value) not enough arguments!");
 			return 0;
@@ -126,7 +128,7 @@ namespace wi::lua
 	int PathQuery_BindLua::SetFlying(lua_State* L)
 	{
 		int argc = wi::lua::SGetArgCount(L);
-		if (argc < 0)
+		if (argc < 1)
 		{
 			wi::lua::SError(L, "PathQuery::SetFlying(bool value) not enough arguments!");
 			return 0;
@@ -142,7 +144,7 @@ namespace wi::lua
 	int PathQuery_BindLua::SetAgentHeight(lua_State* L)
 	{
 		int argc = wi::lua::SGetArgCount(L);
-		if (argc < 0)
+		if (argc < 1)
 		{
 			wi::lua::SError(L, "PathQuery::SetAgentHeight(int value) not enough arguments!");
 			return 0;
@@ -158,7 +160,7 @@ namespace wi::lua
 	int PathQuery_BindLua::SetAgentWidth(lua_State* L)
 	{
 		int argc = wi::lua::SGetArgCount(L);
-		if (argc < 0)
+		if (argc < 1)
 		{
 			wi::lua::SError(L, "PathQuery::SetAgentWidth(int value) not enough arguments!");
 			return 0;
@@ -191,6 +193,23 @@ namespace wi::lua
 	int PathQuery_BindLua::GetGoal(lua_State* L)
 	{
 		Luna<Vector_BindLua>::push(L, pathquery->get_goal());
+		return 1;
+	}
+
+	int PathQuery_BindLua::SetMaxExpansions(lua_State* L)
+	{
+		int argc = wi::lua::SGetArgCount(L);
+		if (argc < 1)
+		{
+			wi::lua::SError(L, "PathQuery::SetMaxExpansions(int value) not enough arguments!");
+			return 0;
+		}
+		pathquery->max_expansions = (uint32_t)std::max(0, wi::lua::SGetInt(L, 1));
+		return 0;
+	}
+	int PathQuery_BindLua::GetMaxExpansions(lua_State* L)
+	{
+		wi::lua::SSetInt(L, (int)pathquery->max_expansions);
 		return 1;
 	}
 

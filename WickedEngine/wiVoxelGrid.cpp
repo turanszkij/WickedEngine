@@ -6,6 +6,8 @@
 
 #include "Utility/meshoptimizer/meshoptimizer.h"
 
+#include <climits>
+
 using namespace wi::graphics;
 using namespace wi::primitive;
 
@@ -139,10 +141,6 @@ namespace wi
 		XMUINT3 mini, maxi;
 		XMStoreUInt3(&mini, MIN);
 		XMStoreUInt3(&maxi, MAX);
-
-		wi::primitive::AABB aabb_src;
-		XMStoreFloat3(&aabb_src._min, MIN);
-		XMStoreFloat3(&aabb_src._max, MAX);
 
 		volatile long long* data = (volatile long long*)voxels.data();
 		for (uint32_t x = mini.x; x < maxi.x; ++x)
@@ -279,21 +277,7 @@ namespace wi
 					XMUINT3 voxel_center_coord = XMUINT3(x, y, z);
 					XMFLOAT3 voxel_center_world = coord_to_world(voxel_center_coord);
 					voxel_aabb.createFromHalfWidth(voxel_center_world, voxelSize);
-					// This capsule-box test can fail if capsule doesn't contain any of the corners or center,
-					//	but it intersects with the cube. But for now this simple method is used.
-					bool intersects = capsule.intersects(voxel_aabb.getCenter());
-					if (!intersects)
-					{
-						for (int c = 0; c < 8; ++c)
-						{
-							if (capsule.intersects(voxel_aabb.corner(c)))
-							{
-								intersects = true;
-								break;
-							}
-						}
-					}
-					if (intersects)
+					if (capsule.intersects(voxel_aabb))
 					{
 						const uint3 macro_coord = uint3(x / 4u, y / 4u, z / 4u);
 						const uint3 sub_coord = uint3(x % 4u, y % 4u, z % 4u);
@@ -316,15 +300,26 @@ namespace wi
 
 	XMUINT3 VoxelGrid::world_to_coord(const XMFLOAT3& worldpos) const
 	{
-		XMUINT3 coord;
-		XMStoreUInt3(&coord, world_to_uvw(XMLoadFloat3(&worldpos), XMLoadFloat3(&center), XMLoadFloat3(&resolution_rcp), XMLoadFloat3(&voxelSize_rcp)) * XMLoadUInt3(&resolution));
-		return coord;
+		const XMINT3 coord = world_to_coord_signed(worldpos);
+		return XMUINT3((uint32_t)coord.x, (uint32_t)coord.y, (uint32_t)coord.z);
 	}
 	XMINT3 VoxelGrid::world_to_coord_signed(const XMFLOAT3& worldpos) const
 	{
+		XMVECTOR C = world_to_uvw(XMLoadFloat3(&worldpos), XMLoadFloat3(&center), XMLoadFloat3(&resolution_rcp), XMLoadFloat3(&voxelSize_rcp)) * XMLoadUInt3(&resolution);
+		C = XMVectorFloor(C);
+		C = XMVectorClamp(C, XMVectorReplicate(-1000000.0f), XMVectorReplicate(1000000.0f)); // avoid undefined float -> int conversion of huge values
 		XMFLOAT3 coord;
-		XMStoreFloat3(&coord, world_to_uvw(XMLoadFloat3(&worldpos), XMLoadFloat3(&center), XMLoadFloat3(&resolution_rcp), XMLoadFloat3(&voxelSize_rcp)) * XMLoadUInt3(&resolution));
+		XMStoreFloat3(&coord, C);
 		return XMINT3((int)coord.x, (int)coord.y, (int)coord.z);
+	}
+	XMUINT3 VoxelGrid::world_to_coord_clamped(const XMFLOAT3& worldpos) const
+	{
+		const XMINT3 coord = world_to_coord_signed(worldpos);
+		return XMUINT3(
+			(uint32_t)std::clamp(coord.x, 0, int(resolution.x) - 1),
+			(uint32_t)std::clamp(coord.y, 0, int(resolution.y) - 1),
+			(uint32_t)std::clamp(coord.z, 0, int(resolution.z) - 1)
+		);
 	}
 	XMFLOAT3 VoxelGrid::coord_to_world(const XMUINT3& coord) const
 	{
@@ -429,54 +424,40 @@ namespace wi
 
 	bool VoxelGrid::is_visible(const XMUINT3& start, const XMUINT3& goal) const
 	{
-		const int dx = int(goal.x) - int(start.x);
-		const int dy = int(goal.y) - int(start.y);
-		const int dz = int(goal.z) - int(start.z);
-
-		const int step = std::max(std::abs(dx), std::max(std::abs(dy), std::abs(dz)));
-
-		const float x_incr = float(dx) / step;
-		const float y_incr = float(dy) / step;
-		const float z_incr = float(dz) / step;
-
-		float x = float(start.x);
-		float y = float(start.y);
-		float z = float(start.z);
-
+		return is_visible(
+			XMINT3(int(start.x), int(start.y), int(start.z)),
+			XMINT3(int(goal.x), int(goal.y), int(goal.z))
+		);
+	}
+	bool VoxelGrid::is_visible(const XMINT3& start, const XMINT3& goal) const
+	{
 #ifdef DEBUG_VOXEL_OCCLUSION
-		debug_subject_coords.push_back(goal);
+		debug_subject_coords.push_back(XMUINT3(uint32_t(goal.x), uint32_t(goal.y), uint32_t(goal.z)));
 #endif // DEBUG_VOXEL_OCCLUSION
 
-		for (int i = 0; i < step; i++)
-		{
-			XMUINT3 coord = XMUINT3(uint32_t(std::round(x)), uint32_t(std::round(y)), uint32_t(std::round(z)));
-			if (coord.x == goal.x && coord.y == goal.y && coord.z == goal.z)
-				return true;
+		return traverse_line(start, goal, [&](const XMINT3& coord) {
 			if (check_voxel(coord))
 			{
 #ifdef DEBUG_VOXEL_OCCLUSION
-				debug_occluded_coords.push_back(coord);
+				debug_occluded_coords.push_back(XMUINT3(uint32_t(coord.x), uint32_t(coord.y), uint32_t(coord.z)));
 #endif // DEBUG_VOXEL_OCCLUSION
 				return false;
 			}
 #ifdef DEBUG_VOXEL_OCCLUSION
-			debug_visible_coords.push_back(coord);
+			debug_visible_coords.push_back(XMUINT3(uint32_t(coord.x), uint32_t(coord.y), uint32_t(coord.z)));
 #endif // DEBUG_VOXEL_OCCLUSION
-			x += x_incr;
-			y += y_incr;
-			z += z_incr;
-		}
-		return true;
+			return true;
+		});
 	}
 	bool VoxelGrid::is_visible(const XMFLOAT3& observer, const XMFLOAT3& subject) const
 	{
-		XMUINT3 start = world_to_coord(observer);
-		XMUINT3 goal = world_to_coord(subject);
+		const XMINT3 start = world_to_coord_signed(observer);
+		const XMINT3 goal = world_to_coord_signed(subject);
 		return is_visible(start, goal);
 	}
 	bool VoxelGrid::is_visible(const XMFLOAT3& observer, const AABB& subject) const
 	{
-		XMUINT3 start = world_to_coord(observer);
+		const XMINT3 start = world_to_coord_signed(observer);
 
 		const XMVECTOR CENTER = XMLoadFloat3(&center);
 		const XMVECTOR RESOLUTION = XMLoadUInt3(&resolution);
@@ -508,9 +489,23 @@ namespace wi
 		XMStoreUInt3(&mini, MIN);
 		XMStoreUInt3(&maxi, MAX);
 
-		wi::primitive::AABB aabb_src;
-		XMStoreFloat3(&aabb_src._min, MIN);
-		XMStoreFloat3(&aabb_src._max, MAX);
+		if (mini.x >= maxi.x || mini.y >= maxi.y || mini.z >= maxi.z)
+			return false; // subject is outside of voxel grid
+
+		const int mi[3] = { int(mini.x), int(mini.y), int(mini.z) };
+		const int ma[3] = { int(maxi.x) - 1, int(maxi.y) - 1, int(maxi.z) - 1 }; // inclusive
+		const int s[3] = { start.x, start.y, start.z };
+
+		// If observer is inside the subject's box, it is visible:
+		if (s[0] >= mi[0] && s[0] <= ma[0] && s[1] >= mi[1] && s[1] <= ma[1] && s[2] >= mi[2] && s[2] <= ma[2])
+			return true;
+
+		// Only the box faces that are facing the observer need to be tested:
+		int facing_face[3];
+		for (int i = 0; i < 3; ++i)
+		{
+			facing_face[i] = s[i] < mi[i] ? mi[i] : (s[i] > ma[i] ? ma[i] : INT_MIN);
+		}
 
 #ifdef DEBUG_VOXEL_OCCLUSION
 		// In debug mode we visualize all tests and don't return early
@@ -518,36 +513,31 @@ namespace wi
 		debug_subject_coords.clear();
 		debug_occluded_coords.clear();
 		debug_visible_coords.clear();
-		for (uint32_t x = mini.x; x < maxi.x; ++x)
+#endif // DEBUG_VOXEL_OCCLUSION
+
+		for (int x = mi[0]; x <= ma[0]; ++x)
 		{
-			for (uint32_t y = mini.y; y < maxi.y; ++y)
+			for (int y = mi[1]; y <= ma[1]; ++y)
 			{
-				for (uint32_t z = mini.z; z < maxi.z; ++z)
+				for (int z = mi[2]; z <= ma[2]; ++z)
 				{
-					XMUINT3 goal = XMUINT3(x, y, z);
-					if (is_visible(start, goal))
+					if (x != facing_face[0] && y != facing_face[1] && z != facing_face[2])
+						continue; // not on a front facing face
+					if (is_visible(start, XMINT3(x, y, z)))
 					{
+#ifdef DEBUG_VOXEL_OCCLUSION
 						result = true;
+#else
+						return true;
+#endif // DEBUG_VOXEL_OCCLUSION
 					}
 				}
 			}
 		}
+
+#ifdef DEBUG_VOXEL_OCCLUSION
 		return result;
 #else
-		for (uint32_t x = mini.x; x < maxi.x; ++x)
-		{
-			for (uint32_t y = mini.y; y < maxi.y; ++y)
-			{
-				for (uint32_t z = mini.z; z < maxi.z; ++z)
-				{
-					XMUINT3 goal = XMUINT3(x, y, z);
-					if (is_visible(start, goal))
-					{
-						return true;
-					}
-				}
-			}
-		}
 		return false;
 #endif // DEBUG_VOXEL_OCCLUSION
 	}
@@ -578,69 +568,74 @@ namespace wi
 	}
 	void VoxelGrid::flood_fill()
 	{
-		VoxelGrid traversed;
-		traversed.init(resolution.x, resolution.y, resolution.z);
-		wi::vector<int3> stack;
+		VoxelGrid outside;
+		outside.init(resolution.x, resolution.y, resolution.z);
+		wi::vector<XMINT3> stack;
 
-		for(size_t i=0;i<voxels.size();++i)
+		auto try_push = [&](const XMINT3& coord) {
+			if (!is_coord_valid(coord))
+				return;
+			if (check_voxel(coord))
+				return; // solid
+			if (outside.check_voxel(coord))
+				return; // already reached
+			outside.set_voxel(coord, true);
+			stack.push_back(coord);
+		};
+
+		// Seed from all border voxels:
+		const int rx = int(resolution.x);
+		const int ry = int(resolution.y);
+		const int rz = int(resolution.z);
+		for (int x = 0; x < rx; ++x)
 		{
-			if (voxels[i] == ~0ull)
-				continue; // whole block is filled already
-
-			const uint3 coord = unflatten3D(uint(i), resolution_div4);
-			for (uint32_t bit = 0; bit < 64; ++bit)
+			for (int y = 0; y < ry; ++y)
 			{
-				const uint3 sub_coord = unflatten3D(bit, uint3(4, 4, 4));
-				const int3 origin = int3(int(coord.x * 4 + sub_coord.x), int(coord.y * 4 + sub_coord.y), int(coord.z * 4 + sub_coord.z));
-				if (check_voxel(origin))
-					continue; // voxel is filled, abort
+				try_push(XMINT3(x, y, 0));
+				try_push(XMINT3(x, y, rz - 1));
+			}
+		}
+		for (int x = 0; x < rx; ++x)
+		{
+			for (int z = 0; z < rz; ++z)
+			{
+				try_push(XMINT3(x, 0, z));
+				try_push(XMINT3(x, ry - 1, z));
+			}
+		}
+		for (int y = 0; y < ry; ++y)
+		{
+			for (int z = 0; z < rz; ++z)
+			{
+				try_push(XMINT3(0, y, z));
+				try_push(XMINT3(rx - 1, y, z));
+			}
+		}
 
-				traversed.cleardata();
-				stack.clear();
+		while (!stack.empty())
+		{
+			const XMINT3 c = stack.back();
+			stack.pop_back();
+			try_push(XMINT3(c.x - 1, c.y, c.z));
+			try_push(XMINT3(c.x + 1, c.y, c.z));
+			try_push(XMINT3(c.x, c.y - 1, c.z));
+			try_push(XMINT3(c.x, c.y + 1, c.z));
+			try_push(XMINT3(c.x, c.y, c.z - 1));
+			try_push(XMINT3(c.x, c.y, c.z + 1));
+		}
 
-				stack.push_back(origin);
-				bool exit = false;
-
-				do
+		// Fill everything that is not reachable from outside (voxels outside the resolution in padded blocks are left untouched):
+		for (int z = 0; z < rz; ++z)
+		{
+			for (int y = 0; y < ry; ++y)
+			{
+				for (int x = 0; x < rx; ++x)
 				{
-					int3 center = stack.back();
-					stack.pop_back();
-					traversed.set_voxel(center, true);
-
-					int3 neighbors[] = {
-						// left-right:
-						int3(center.x - 1, center.y, center.z),
-						int3(center.x + 1, center.y, center.z),
-
-						// up-down:
-						int3(center.x, center.y - 1, center.z),
-						int3(center.x, center.y + 1, center.z),
-
-						// forward-back:
-						int3(center.x, center.y, center.z - 1),
-						int3(center.x, center.y, center.z + 1),
-					};
-					for (int3 neighbor : neighbors)
+					const XMINT3 coord = XMINT3(x, y, z);
+					if (!outside.check_voxel(coord))
 					{
-						if (!is_coord_valid(neighbor))
-						{
-							// got out of the voxel grid, the origin cannot be filled
-							exit = true;
-							break;
-						}
-						if (traversed.check_voxel(neighbor))
-							continue; // don't go to a previously traversed voxel again
-						if (!check_voxel(neighbor))
-						{
-							stack.push_back(neighbor); // add empty neighbor to continue traversing
-						}
+						set_voxel(coord, true);
 					}
-				} while (!stack.empty() && !exit);
-
-				if (!exit)
-				{
-					// No exit was found, mark voxel as solid
-					set_voxel(origin, true);
 				}
 			}
 		}
@@ -665,6 +660,13 @@ namespace wi
 			resolution_rcp.y = 1.0f / resolution.y;
 			resolution_rcp.z = 1.0f / resolution.z;
 			set_voxelsize(voxelSize);
+
+			const size_t expected_size = size_t(resolution_div4.x) * size_t(resolution_div4.y) * size_t(resolution_div4.z);
+			if (voxels.size() != expected_size)
+			{
+				assert(0); // corrupted or mismatching data
+				voxels.resize(expected_size); // make sure that indexing by resolution will not go out of bounds
+			}
 		}
 		else
 		{
@@ -1289,6 +1291,9 @@ namespace wi
 		const wi::scene::Scene* navscene 
 	)
 	{
+		indices.clear();
+		vertices.clear();
+
 		TRIANGLE triangles[10];
 		wi::vector<XMFLOAT3> unindexed_vertices;
 		// Note: step over the voxel grid's perimeter as well, without that the polygonize can leave holes on the sides
@@ -1362,7 +1367,7 @@ namespace wi
 				float pushdown = voxelSize.y * 2;
 				for (auto& offset : offsets)
 				{
-					wi::primitive::Ray ray(XMFLOAT3(vertex.x + offset.x, vertex.y, vertex.z + offset.x), XMFLOAT3(0, -1, 0));
+					wi::primitive::Ray ray(XMFLOAT3(vertex.x + offset.x, vertex.y, vertex.z + offset.y), XMFLOAT3(0, -1, 0));
 					auto res = navscene->Intersects(ray, wi::enums::FILTER_OBJECT_ALL);
 					if (res.entity != wi::ecs::INVALID_ENTITY)
 					{
@@ -1398,7 +1403,7 @@ namespace wi
 
 			index_count = lod.size();
 			unindexed_vertex_count = vertices.size();
-			size_t vertex_count = meshopt_generateVertexRemap(&remap[0], lod.data(), index_count, &vertices[0], unindexed_vertex_count, sizeof(XMFLOAT3));
+			vertex_count = meshopt_generateVertexRemap(&remap[0], lod.data(), index_count, &vertices[0], unindexed_vertex_count, sizeof(XMFLOAT3));
 
 			wi::vector<uint32_t> simplified_indices(index_count);
 			wi::vector<XMFLOAT3> simplified_vertices(vertex_count);
@@ -1412,7 +1417,8 @@ namespace wi
 
 		meshopt_optimizeVertexCache(indices.data(), indices.data(), index_count, vertex_count);
 		meshopt_optimizeOverdraw(indices.data(), indices.data(), index_count, &vertices[0].x, vertex_count, sizeof(XMFLOAT3), 1.05f);
-		meshopt_optimizeVertexFetch(vertices.data(), indices.data(), index_count, vertices.data(), vertex_count, sizeof(XMFLOAT3));
+		vertex_count = meshopt_optimizeVertexFetch(vertices.data(), indices.data(), index_count, vertices.data(), vertex_count, sizeof(XMFLOAT3));
+		vertices.resize(vertex_count); // unreferenced vertices are removed by optimizeVertexFetch
 	}
 
 }
