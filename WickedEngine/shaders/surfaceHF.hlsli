@@ -63,6 +63,37 @@ struct AnisotropicSurface
 	half BdotV;
 };
 
+struct SurfaceTextureSampler
+{
+	float4 uvsets;
+#ifdef SURFACE_LOAD_QUAD_DERIVATIVES
+	float4 uvsets_dx;
+	float4 uvsets_dy;
+#elif defined(SURFACE_LOAD_MIPCONE)
+	float lod_constant0;
+	float lod_constant1;
+	float3 ray_direction;
+	float3 surf_normal;
+	float cone_width;
+#endif // SURFACE_LOAD_QUAD_DERIVATIVES
+
+	inline half4 Sample(in ShaderTextureSlot tex, in SamplerState sam, in float4 custom_uvsets)
+	{
+#ifdef SURFACE_LOAD_QUAD_DERIVATIVES
+		return tex.SampleGrad(sam, custom_uvsets, uvsets_dx, uvsets_dy);
+#elif defined(SURFACE_LOAD_MIPCONE)
+		float lod = compute_texture_lod(tex.GetTexture(), tex.GetUVSet() == 0 ? lod_constant0 : lod_constant1, ray_direction, surf_normal, cone_width);
+		return tex.SampleLevel(sam, custom_uvsets, lod);
+#else
+		return tex.SampleLevel(sam, custom_uvsets, 0);
+#endif // SURFACE_LOAD_QUAD_DERIVATIVES
+	}
+	inline half4 Sample(in ShaderTextureSlot tex, in SamplerState sam)
+	{
+		return Sample(tex, sam, uvsets);
+	}
+};
+
 struct Surface
 {
 	// Fill these yourself:
@@ -333,8 +364,8 @@ struct Surface
 	uint materialIndex;
 	float2 bary;
 #ifdef SURFACE_LOAD_QUAD_DERIVATIVES
-	float2 bary_quad_x;
-	float2 bary_quad_y;
+	float2 bary_dx;
+	float2 bary_dy;
 	float3 P_dx;
 	float3 P_dy;
 #endif // SURFACE_LOAD_QUAD_DERIVATIVES
@@ -345,6 +376,134 @@ struct Surface
 	float4 data1;
 	float4 data2;
 	float3 pre;
+
+	inline void apply_tiled_decals(inout half4 surfaceMap, in SamplerState sam, in uint flatTileIndex, in ShaderCamera camera)
+	{
+#ifndef DISABLE_DECALS
+		[branch]
+		if (decals().empty())
+			return;
+		if (camera.buffer_entitytiles_index < 0)
+			return;
+
+		// decals are enabled, loop through them first:
+		half4 decalAccumulation = 0;
+		half4 decalBumpAccumulation = 0;
+		half4 decalSurfaceAccumulation = 0;
+		half decalSurfaceAccumulationAlpha = 0;
+
+#ifdef SURFACE_LOAD_QUAD_DERIVATIVES
+		const float3 dP_dx = P_dx;
+		const float3 dP_dy = P_dy;
+#else
+		const float3 dP_dx = ddx_coarse(P);
+		const float3 dP_dy = ddy_coarse(P);
+#endif // SURFACE_LOAD_QUAD_DERIVATIVES
+
+		// Loop through decal buckets in the tile:
+		ShaderEntityIterator iterator = decals();
+		for (uint bucket = iterator.first_bucket(); bucket <= iterator.last_bucket(); ++bucket)
+		{
+			uint bucket_bits = load_entitytile(camera, flatTileIndex + bucket);
+			bucket_bits = iterator.mask_entity(bucket, bucket_bits);
+
+#ifndef SURFACE_LOAD_QUAD_DERIVATIVES
+			// This is the wave scalarizer from Improved Culling - Siggraph 2017 [Drobot]:
+			bucket_bits = WaveReadLaneFirst(WaveActiveBitOr(bucket_bits));
+#endif // SURFACE_LOAD_QUAD_DERIVATIVES
+
+			[loop]
+			while (WaveActiveAnyTrue(bucket_bits != 0 && decalAccumulation.a < 1 && decalBumpAccumulation.a < 1 && decalSurfaceAccumulationAlpha < 1))
+			{
+				// Retrieve global entity index from local bucket, then remove bit from local bucket:
+				const uint bucket_bit_index = firstbitlow(bucket_bits);
+				bucket_bits ^= 1u << bucket_bit_index;
+
+				const uint entity_index = bucket * 32 + bucket_bit_index;
+				ShaderEntity decal = load_entity(entity_index);
+
+				float4x4 decalProjection = load_entitymatrix(entity_index); // note: straight entity-matrix mapping ok
+				const int decalTexture = asint(decalProjection[3][0]);
+				const int decalNormal = asint(decalProjection[3][1]);
+				const int decalSurfacemap = asint(decalProjection[3][2]);
+				const int decalDisplacementmap = asint(decalProjection[3][3]);
+
+				// under here will be VGPR!
+				if ((decal.layerMask & layerMask) == 0)
+					continue;
+				const float3 clipSpacePos = mul((float3x4)decalProjection, float4(P, 1)).xyz;
+				float3 uvw = box_to_uv(clipSpacePos.xyz);
+				[branch]
+				if (is_saturated(uvw))
+				{
+					uvw.xy = mad(uvw.xy, decal.shadowAtlasMulAdd.xy, decal.shadowAtlasMulAdd.zw);
+					// mipmapping needs to be performed by hand:
+					const float2 decalDX = mul(dP_dx, (float3x3)decalProjection).xy;
+					const float2 decalDY = mul(dP_dy, (float3x3)decalProjection).xy;
+					half4 decalColor = decal.GetColor();
+					// blend out if close to cube Z:
+					const half edgeBlend = 1 - pow8(saturate(abs((half)clipSpacePos.z)));
+					const half slopeBlend = decal.GetConeAngleCos() > 0 ? pow(saturate(dot((half3)N, decal.GetDirection())), decal.GetConeAngleCos()) : 1;
+					decalColor.a *= edgeBlend * slopeBlend;
+					[branch]
+					if (decalDisplacementmap >= 0)
+					{
+						const half3 t = (half3)get_right(decalProjection);
+						const half3 b = -(half3)get_up(decalProjection);
+						const half3 n = (half3)N;
+						const half3x3 tbn = half3x3(t, b, n);
+						float4 inoutuv = uvw.xyxy;
+						ParallaxOcclusionMapping_Impl(
+							inoutuv,
+							V,
+							tbn,
+							decal.GetLength(),
+							bindless_textures_half4[descriptor_index(decalDisplacementmap)],
+							uvw.xy,
+							decalDX,
+							decalDY,
+							sampler_linear_clamp
+						);
+						uvw.xy = inoutuv.xy;
+					}
+					[branch]
+					if (decalTexture >= 0)
+					{
+						decalColor *= bindless_textures_half4[descriptor_index(decalTexture)].SampleGrad(sam, uvw.xy, decalDX, decalDY);
+						if ((decal.GetFlags() & ENTITY_FLAG_DECAL_BASECOLOR_ONLY_ALPHA) == 0)
+						{
+							// perform manual blending of decals:
+							//  NOTE: they are sorted top-to-bottom, but blending is performed bottom-to-top
+							decalAccumulation.rgb = mad(1 - decalAccumulation.a, decalColor.a * decalColor.rgb, decalAccumulation.rgb);
+							decalAccumulation.a = mad(1 - decalColor.a, decalAccumulation.a, decalColor.a);
+						}
+					}
+					[branch]
+					if (decalNormal >= 0)
+					{
+						half3 decalBumpColor = half3(bindless_textures_half4[descriptor_index(decalNormal)].SampleGrad(sam, uvw.xy, decalDX, decalDY).rg, 1);
+						decalBumpColor = decalBumpColor * 2 - 1;
+						decalBumpColor.rg *= decal.GetAngleScale();
+						decalBumpAccumulation.rgb = mad(1 - decalBumpAccumulation.a, decalColor.a * decalBumpColor.rgb, decalBumpAccumulation.rgb);
+						decalBumpAccumulation.a = mad(1 - decalColor.a, decalBumpAccumulation.a, decalColor.a);
+					}
+					[branch]
+					if (decalSurfacemap >= 0)
+					{
+						half4 decalSurfaceColor = (half4)bindless_textures_half4[descriptor_index(decalSurfacemap)].SampleGrad(sam, uvw.xy, decalDX, decalDY);
+						decalSurfaceAccumulation = mad(1 - decalSurfaceAccumulationAlpha, decalColor.a * decalSurfaceColor, decalSurfaceAccumulation);
+						decalSurfaceAccumulationAlpha = mad(1 - decalColor.a, decalSurfaceAccumulationAlpha, decalColor.a);
+					}
+				}
+
+			}
+		}
+
+		baseColor.rgb = mad(baseColor.rgb, 1 - decalAccumulation.a, decalAccumulation.rgb);
+		bumpColor.rgb = mad(bumpColor.rgb, 1 - decalBumpAccumulation.a, decalBumpAccumulation.rgb);
+		surfaceMap = mad(surfaceMap, 1 - decalSurfaceAccumulationAlpha, decalSurfaceAccumulation);
+#endif // DISABLE_DECALS
+	}
 
 	bool preload_internal(PrimitiveID prim)
 	{
@@ -418,6 +577,8 @@ struct Surface
 		N = normalize(N);
 		facenormal = N;
 
+		SurfaceTextureSampler texSampler = (SurfaceTextureSampler)0;
+
 #ifdef SURFACE_LOAD_MIPCONE
 		float3 p0 = data0.xyz;
 		float3 p1 = data1.xyz;
@@ -426,47 +587,49 @@ struct Surface
 		float3 P1 = mul(inst.transform.GetMatrix(), float4(p1, 1)).xyz;
 		float3 P2 = mul(inst.transform.GetMatrix(), float4(p2, 1)).xyz;
 		const float triangle_constant = rcp(twice_triangle_area(P0, P1, P2));
-		float lod_constant0 = 0;
-		float lod_constant1 = 0;
-		const float3 ray_direction = V;
-		const float cone_width = raycone.width_at_t(hit_depth);
-		//const float3 surf_normal = facenormal;
-		const float3 surf_normal = normalize(cross(P2 - P1, P1 - P0)); // compute the facenormal, because particles could have fake facenormal which doesn't work well with mipcones!
+		texSampler.ray_direction = V;
+		texSampler.cone_width = raycone.width_at_t(hit_depth);
+		//texSampler.surf_normal = facenormal;
+		texSampler.surf_normal = normalize(cross(P2 - P1, P1 - P0)); // compute the facenormal, because particles could have fake facenormal which doesn't work well with mipcones!
 #endif // SURFACE_LOAD_MIPCONE
 
-		float4 uvsets = 0;
-		float4 uvsets_dx = 0;
-		float4 uvsets_dy = 0;
 		[branch]
 		if (geometry.vb_uvs >= 0)
 		{
 			Buffer<float4> buf = bindless_buffers_float4[MakeUniformResourceIndex(geometry.vb_uvs)];
-			float4 uv0 = lerp(geometry.uv_range_min.xyxy, geometry.uv_range_max.xyxy, buf[i0]);
-			float4 uv1 = lerp(geometry.uv_range_min.xyxy, geometry.uv_range_max.xyxy, buf[i1]);
-			float4 uv2 = lerp(geometry.uv_range_min.xyxy, geometry.uv_range_max.xyxy, buf[i2]);
-			// all three must be transformed, to have correct derivatives (not enough to only transform final uvsets):
-			uv0.xy = mad(uv0.xy, material.texMulAdd.xy, material.texMulAdd.zw);
-			uv1.xy = mad(uv1.xy, material.texMulAdd.xy, material.texMulAdd.zw);
-			uv2.xy = mad(uv2.xy, material.texMulAdd.xy, material.texMulAdd.zw);
-			uvsets = attribute_at_bary(uv0, uv1, uv2, bary);
+			const float4 raw0 = buf[i0];
+			const float4 e1 = buf[i1] - raw0;
+			const float4 e2 = buf[i2] - raw0;
+
+			// Affine UV range & texMulAdd transforms commute with barycentric interpolation:
+			texSampler.uvsets = mad(e1, bary.x, mad(e2, bary.y, raw0));
+			texSampler.uvsets = lerp(geometry.uv_range_min.xyxy, geometry.uv_range_max.xyxy, texSampler.uvsets);
+			texSampler.uvsets.xy = mad(texSampler.uvsets.xy, material.texMulAdd.xy, material.texMulAdd.zw);
+
+#if defined(SURFACE_LOAD_MIPCONE) || defined(SURFACE_LOAD_QUAD_DERIVATIVES)
+			float4 uv_deriv_scale = (geometry.uv_range_max - geometry.uv_range_min).xyxy;
+			uv_deriv_scale.xy *= material.texMulAdd.xy;
+#endif // SURFACE_LOAD_MIPCONE || SURFACE_LOAD_QUAD_DERIVATIVES
 
 #ifdef SURFACE_LOAD_MIPCONE
-			lod_constant0 = 0.5 * log2(twice_uv_area(uv0.xy, uv1.xy, uv2.xy) * triangle_constant);
-			lod_constant1 = 0.5 * log2(twice_uv_area(uv0.zw, uv1.zw, uv2.zw) * triangle_constant);
+			const float uv_area0 = abs(e1.x * e2.y - e2.x * e1.y) * abs(uv_deriv_scale.x * uv_deriv_scale.y);
+			const float uv_area1 = abs(e1.z * e2.w - e2.z * e1.w) * abs(uv_deriv_scale.z * uv_deriv_scale.w);
+			texSampler.lod_constant0 = 0.5 * log2(uv_area0 * triangle_constant);
+			texSampler.lod_constant1 = 0.5 * log2(uv_area1 * triangle_constant);
 
-			const float lod_uvset0 = compute_texture_lod(65536, 65536, lod_constant0, ray_direction, surf_normal, cone_width);
-			const float lod_uvset1 = compute_texture_lod(65536, 65536, lod_constant1, ray_direction, surf_normal, cone_width);
+			const float lod_uvset0 = compute_texture_lod(65536, 65536, texSampler.lod_constant0, texSampler.ray_direction, texSampler.surf_normal, texSampler.cone_width);
+			const float lod_uvset1 = compute_texture_lod(65536, 65536, texSampler.lod_constant1, texSampler.ray_direction, texSampler.surf_normal, texSampler.cone_width);
 			const uint resolution0 = 65536u >> clamp(uint(lod_uvset0), 1u, 16u);
 			const uint resolution1 = 65536u >> clamp(uint(lod_uvset1), 1u, 16u);
 			write_mipmap_feedback(materialIndex, resolution0, resolution1);
 #endif // SURFACE_LOAD_MIPCONE
 
 #ifdef SURFACE_LOAD_QUAD_DERIVATIVES
-			uvsets_dx = uvsets - attribute_at_bary(uv0, uv1, uv2, bary_quad_x);
-			uvsets_dy = uvsets - attribute_at_bary(uv0, uv1, uv2, bary_quad_y);
+			texSampler.uvsets_dx = (e1 * bary_dx.x + e2 * bary_dx.y) * uv_deriv_scale;
+			texSampler.uvsets_dy = (e1 * bary_dy.x + e2 * bary_dy.y) * uv_deriv_scale;
 #ifdef TEXTURE_STREAMING_FEEDBACK
-			write_mipmap_feedback(materialIndex, uvsets_dx, uvsets_dy);
-			material.textures[BASECOLORMAP].WriteVirtualFeedback(uvsets, uvsets_dx, uvsets_dy);
+			write_mipmap_feedback(materialIndex, texSampler.uvsets_dx, texSampler.uvsets_dy);
+			material.textures[BASECOLORMAP].WriteVirtualFeedback(texSampler.uvsets, texSampler.uvsets_dx, texSampler.uvsets_dy);
 #endif // TEXTURE_STREAMING_FEEDBACK
 #endif // SURFACE_LOAD_QUAD_DERIVATIVES
 		}
@@ -497,12 +660,17 @@ struct Surface
 			[branch]
 			if (material.textures[DISPLACEMENTMAP].IsValid())
 			{
-				const float2 uv = material.textures[DISPLACEMENTMAP].GetUVSet() == 0 ? uvsets.xy : uvsets.zw;
-				const float2 uv_dx = material.textures[DISPLACEMENTMAP].GetUVSet() == 0 ? uvsets_dx.xy : uvsets_dx.zw;
-				const float2 uv_dy = material.textures[DISPLACEMENTMAP].GetUVSet() == 0 ? uvsets_dy.xy : uvsets_dy.zw;
+				const float2 uv = material.textures[DISPLACEMENTMAP].GetUVSet() == 0 ? texSampler.uvsets.xy : texSampler.uvsets.zw;
+#ifdef SURFACE_LOAD_QUAD_DERIVATIVES
+				const float2 uv_dx = material.textures[DISPLACEMENTMAP].GetUVSet() == 0 ? texSampler.uvsets_dx.xy : texSampler.uvsets_dx.zw;
+				const float2 uv_dy = material.textures[DISPLACEMENTMAP].GetUVSet() == 0 ? texSampler.uvsets_dy.xy : texSampler.uvsets_dy.zw;
+#else
+				const float2 uv_dx = 0;
+				const float2 uv_dy = 0;
+#endif // SURFACE_LOAD_QUAD_DERIVATIVES
 				Texture2D<half4> tex = bindless_textures_half4[MakeUniformResourceIndex(material.textures[DISPLACEMENTMAP].texture_descriptor)];
 				ParallaxOcclusionMapping_Impl(
-					uvsets,
+					texSampler.uvsets,
 					V,
 					TBN,
 					material.GetParallaxOcclusionMapping(),
@@ -516,42 +684,23 @@ struct Surface
 
 			// Normal mapping:
 			[branch]
-			if (geometry.vb_tan >= 0 && material.textures[NORMALMAP].IsValid())
+			if (material.textures[NORMALMAP].IsValid())
 			{
 #ifdef WATER
 				[branch]
 				if (material.GetShaderType() == SHADERTYPE_WATER)
 				{
 					// WATER NORMALMAP
-					half2 bumpColor0 = 0;
-					half2 bumpColor1 = 0;
-#ifdef SURFACE_LOAD_QUAD_DERIVATIVES
-					bumpColor0 = material.textures[NORMALMAP].SampleGrad(sam, uvsets - material.texMulAdd.wwww, uvsets_dx, uvsets_dy).rg * 2 - 1;
-					bumpColor1 = material.textures[NORMALMAP].SampleGrad(sam, uvsets + material.texMulAdd.zwzw, uvsets_dx, uvsets_dy).rg * 2 - 1;
-#else
-					float lod = 0;
-#ifdef SURFACE_LOAD_MIPCONE
-					lod = compute_texture_lod(material.textures[NORMALMAP].GetTexture(), material.textures[NORMALMAP].GetUVSet() == 0 ? lod_constant0 : lod_constant1, ray_direction, surf_normal, cone_width);
-#endif // SURFACE_LOAD_MIPCONE
-					bumpColor0 = material.textures[NORMALMAP].SampleLevel(sam, uvsets - material.texMulAdd.wwww, lod).rg * 2 - 1;
-					bumpColor1 = material.textures[NORMALMAP].SampleLevel(sam, uvsets + material.texMulAdd.zwzw, lod).rg * 2 - 1;
-#endif // SURFACE_LOAD_QUAD_DERIVATIVES
-					bumpColor = half3(bumpColor0 + bumpColor1, 1)  * material.GetRefraction();
+					half2 bumpColor0 = texSampler.Sample(material.textures[NORMALMAP], sam, texSampler.uvsets - material.texMulAdd.wwww).rg * 2 - 1;
+					half2 bumpColor1 = texSampler.Sample(material.textures[NORMALMAP], sam, texSampler.uvsets + material.texMulAdd.zwzw).rg * 2 - 1;
+					bumpColor = half3(bumpColor0 + bumpColor1, 1) * material.GetRefraction();
 					N = normalize(lerp(N, mul(normalize(bumpColor), TBN), material.GetNormalMapStrength()));
 					bumpColor.rg *= material.GetNormalMapStrength();
 				}
 				else {
 #endif // WATER
 
-#ifdef SURFACE_LOAD_QUAD_DERIVATIVES
-				bumpColor = half3(material.textures[NORMALMAP].SampleGrad(sam, uvsets, uvsets_dx, uvsets_dy).rg, 1);
-#else
-				float lod = 0;
-#ifdef SURFACE_LOAD_MIPCONE
-				lod = compute_texture_lod(material.textures[NORMALMAP].GetTexture(), material.textures[NORMALMAP].GetUVSet() == 0 ? lod_constant0 : lod_constant1, ray_direction, surf_normal, cone_width);
-#endif // SURFACE_LOAD_MIPCONE
-				bumpColor = half3(material.textures[NORMALMAP].SampleLevel(sam, uvsets, lod).rg, 1);
-#endif // SURFACE_LOAD_QUAD_DERIVATIVES
+				bumpColor = half3(texSampler.Sample(material.textures[NORMALMAP], sam).rg, 1);
 				bumpColor = bumpColor * 2 - 1;
 				bumpColor.rg *= material.GetNormalMapStrength();
 				
@@ -567,15 +716,7 @@ struct Surface
 			[branch]
 			if (material.textures[ANISOTROPYMAP].IsValid())
 			{
-#ifdef SURFACE_LOAD_QUAD_DERIVATIVES
-				half2 anisotropyTexture = material.textures[ANISOTROPYMAP].SampleGrad(sam, uvsets, uvsets_dx, uvsets_dy).rg * 2 - 1;
-#else
-				float lod = 0;
-#ifdef SURFACE_LOAD_MIPCONE
-				lod = compute_texture_lod(material.textures[ANISOTROPYMAP].GetTexture(), material.textures[ANISOTROPYMAP].GetUVSet() == 0 ? lod_constant0 : lod_constant1, ray_direction, surf_normal, cone_width);
-#endif // SURFACE_LOAD_MIPCONE
-				half2 anisotropyTexture = material.textures[ANISOTROPYMAP].SampleLevel(sam, uvsets, lod).rg * 2 - 1;
-#endif // SURFACE_LOAD_QUAD_DERIVATIVES
+				half2 anisotropyTexture = texSampler.Sample(material.textures[ANISOTROPYMAP], sam).rg * 2 - 1;
 
 				aniso.strength *= length(anisotropyTexture);
 				aniso.direction = mul(half2x2(aniso.direction.x, aniso.direction.y, -aniso.direction.y, aniso.direction.x), normalize(anisotropyTexture));
@@ -594,15 +735,7 @@ struct Surface
 		[branch]
 		if (material.textures[BASECOLORMAP].IsValid())
 		{
-#ifdef SURFACE_LOAD_QUAD_DERIVATIVES
-			half4 baseColorMap = material.textures[BASECOLORMAP].SampleGrad(sam, uvsets, uvsets_dx, uvsets_dy);
-#else
-			float lod = 0;
-#ifdef SURFACE_LOAD_MIPCONE
-			lod = compute_texture_lod(material.textures[BASECOLORMAP].GetTexture(), material.textures[BASECOLORMAP].GetUVSet() == 0 ? lod_constant0 : lod_constant1, ray_direction, surf_normal, cone_width);
-#endif // SURFACE_LOAD_MIPCONE
-			half4 baseColorMap = material.textures[BASECOLORMAP].SampleLevel(sam, uvsets, lod);
-#endif // SURFACE_LOAD_QUAD_DERIVATIVES
+			half4 baseColorMap = texSampler.Sample(material.textures[BASECOLORMAP], sam);
 			if ((GetFrame().options & OPTION_BIT_DISABLE_ALBEDO_MAPS) == 0)
 			{
 				baseColor *= baseColorMap;
@@ -617,15 +750,7 @@ struct Surface
 		[branch]
 		if (material.textures[TRANSPARENCYMAP].IsValid())
 		{
-#ifdef SURFACE_LOAD_QUAD_DERIVATIVES
-			baseColor.a *= material.textures[TRANSPARENCYMAP].SampleGrad(sam, uvsets, uvsets_dx, uvsets_dy).r;
-#else
-			float lod = 0;
-#ifdef SURFACE_LOAD_MIPCONE
-			lod = compute_texture_lod(material.textures[TRANSPARENCYMAP].GetTexture(), material.textures[TRANSPARENCYMAP].GetUVSet() == 0 ? lod_constant0 : lod_constant1, ray_direction, surf_normal, cone_width);
-#endif // SURFACE_LOAD_MIPCONE
-			baseColor.a *= material.textures[TRANSPARENCYMAP].SampleLevel(sam, uvsets, lod).r;
-#endif // SURFACE_LOAD_QUAD_DERIVATIVES
+			baseColor.a *= texSampler.Sample(material.textures[TRANSPARENCYMAP], sam).r;
 		}
 
 		[branch]
@@ -668,15 +793,7 @@ struct Surface
 		[branch]
 		if (material.textures[SURFACEMAP].IsValid() && !simple_lighting)
 		{
-#ifdef SURFACE_LOAD_QUAD_DERIVATIVES
-			surfaceMap = material.textures[SURFACEMAP].SampleGrad(sam, uvsets, uvsets_dx, uvsets_dy);
-#else
-			float lod = 0;
-#ifdef SURFACE_LOAD_MIPCONE
-			lod = compute_texture_lod(material.textures[SURFACEMAP].GetTexture(), material.textures[SURFACEMAP].GetUVSet() == 0 ? lod_constant0 : lod_constant1, ray_direction, surf_normal, cone_width);
-#endif // SURFACE_LOAD_MIPCONE
-			surfaceMap = material.textures[SURFACEMAP].SampleLevel(sam, uvsets, lod);
-#endif // SURFACE_LOAD_QUAD_DERIVATIVES
+			surfaceMap = texSampler.Sample(material.textures[SURFACEMAP], sam);
 		}
 
 		[branch]
@@ -703,15 +820,7 @@ struct Surface
 			[branch]
 			if (material.textures[EMISSIVEMAP].IsValid())
 			{
-#ifdef SURFACE_LOAD_QUAD_DERIVATIVES
-				half4 emissiveMap = material.textures[EMISSIVEMAP].SampleGrad(sam, uvsets, uvsets_dx, uvsets_dy);
-#else
-				float lod = 0;
-#ifdef SURFACE_LOAD_MIPCONE
-				lod = compute_texture_lod(material.textures[EMISSIVEMAP].GetTexture(), material.textures[EMISSIVEMAP].GetUVSet() == 0 ? lod_constant0 : lod_constant1, ray_direction, surf_normal, cone_width);
-#endif // SURFACE_LOAD_MIPCONE
-				half4 emissiveMap = material.textures[EMISSIVEMAP].SampleLevel(sam, uvsets, lod);
-#endif // SURFACE_LOAD_QUAD_DERIVATIVES
+				half4 emissiveMap = texSampler.Sample(material.textures[EMISSIVEMAP], sam);
 				emissiveColor *= emissiveMap.rgb * emissiveMap.a;
 			}
 		}
@@ -780,118 +889,10 @@ struct Surface
 #endif // SURFACE_LOAD_QUAD_DERIVATIVES
 
 #ifdef SURFACE_LOAD_QUAD_DERIVATIVES
-		// I need to copy the decal code here because include resolve issues:
-#ifndef DISABLE_DECALS
-		[branch]
-		if (!simple_lighting && !decals().empty())
+		if (!simple_lighting)
 		{
-			// decals are enabled, loop through them first:
-			half4 decalAccumulation = 0;
-			half4 decalBumpAccumulation = 0;
-			half4 decalSurfaceAccumulation = 0;
-			half decalSurfaceAccumulationAlpha = 0;
-			
-			// Loop through decal buckets in the tile:
-			ShaderEntityIterator iterator = decals();
-			for (uint bucket = iterator.first_bucket(); bucket <= iterator.last_bucket(); ++bucket)
-			{
-				uint bucket_bits = load_entitytile(GetCamera(), flatTileIndex + bucket);
-				bucket_bits = iterator.mask_entity(bucket, bucket_bits);
-
-				// scalarization not needed, already running at tile dispatch if SURFACE_LOAD_QUAD_DERIVATIVES enabled
-
-				[loop]
-				while (WaveActiveAnyTrue(bucket_bits != 0 && decalAccumulation.a < 1 && decalBumpAccumulation.a < 1 && decalSurfaceAccumulationAlpha < 1))
-				{
-					// Retrieve global entity index from local bucket, then remove bit from local bucket:
-					const uint bucket_bit_index = firstbitlow(bucket_bits);
-					bucket_bits ^= 1u << bucket_bit_index;
-					
-					const uint entity_index = bucket * 32 + bucket_bit_index;
-					ShaderEntity decal = load_entity(entity_index);
-
-					float4x4 decalProjection = load_entitymatrix(entity_index); // note: straight entity-matrix mapping ok
-					const int decalTexture = asint(decalProjection[3][0]);
-					const int decalNormal = asint(decalProjection[3][1]);
-					const int decalSurfacemap = asint(decalProjection[3][2]);
-					const int decalDisplacementmap = asint(decalProjection[3][3]);
-						
-					// under here will be VGPR!
-					if ((decal.layerMask & layerMask) == 0)
-						continue;
-					const float3 clipSpacePos = mul((float3x4)decalProjection, float4(P, 1)).xyz;
-					float3 uvw = box_to_uv(clipSpacePos.xyz);
-					[branch]
-					if (is_saturated(uvw))
-					{
-						uvw.xy = mad(uvw.xy, decal.shadowAtlasMulAdd.xy, decal.shadowAtlasMulAdd.zw);
-						// mipmapping needs to be performed by hand:
-						const float2 decalDX = mul(P_dx, (float3x3)decalProjection).xy;
-						const float2 decalDY = mul(P_dy, (float3x3)decalProjection).xy;
-						half4 decalColor = decal.GetColor();
-						// blend out if close to cube Z:
-						const half edgeBlend = 1 - pow8(saturate(abs((half)clipSpacePos.z)));
-						const half slopeBlend = decal.GetConeAngleCos() > 0 ? pow(saturate(dot((half3)N, decal.GetDirection())), decal.GetConeAngleCos()) : 1;
-						decalColor.a *= edgeBlend * slopeBlend;
-						[branch]
-						if (decalDisplacementmap >= 0)
-						{
-							const half3 t = (half3)get_right(decalProjection);
-							const half3 b = -(half3)get_up(decalProjection);
-							const half3 n = (half3)N;
-							const half3x3 tbn = half3x3(t, b, n);
-							float4 inoutuv = uvw.xyxy;
-							ParallaxOcclusionMapping_Impl(
-								inoutuv,
-								V,
-								tbn,
-								decal.GetLength(),
-								bindless_textures_half4[descriptor_index(decalDisplacementmap)],
-								uvw.xy,
-								decalDX,
-								decalDY,
-								sampler_linear_clamp
-							);
-							uvw.xy = inoutuv.xy;
-						}
-						[branch]
-						if (decalTexture >= 0)
-						{
-							decalColor *= bindless_textures_half4[descriptor_index(decalTexture)].SampleGrad(sam, uvw.xy, decalDX, decalDY);
-							if ((decal.GetFlags() & ENTITY_FLAG_DECAL_BASECOLOR_ONLY_ALPHA) == 0)
-							{
-								// perform manual blending of decals:
-								//  NOTE: they are sorted top-to-bottom, but blending is performed bottom-to-top
-								decalAccumulation.rgb = mad(1 - decalAccumulation.a, decalColor.a * decalColor.rgb, decalAccumulation.rgb);
-								decalAccumulation.a = mad(1 - decalColor.a, decalAccumulation.a, decalColor.a);
-							}
-						}
-						[branch]
-						if (decalNormal >= 0)
-						{
-							half3 decalBumpColor = half3(bindless_textures_half4[descriptor_index(decalNormal)].SampleGrad(sam, uvw.xy, decalDX, decalDY).rg, 1);
-							decalBumpColor = decalBumpColor * 2 - 1;
-							decalBumpColor.rg *= decal.GetAngleScale();
-							decalBumpAccumulation.rgb = mad(1 - decalBumpAccumulation.a, decalColor.a * decalBumpColor.rgb, decalBumpAccumulation.rgb);
-							decalBumpAccumulation.a = mad(1 - decalColor.a, decalBumpAccumulation.a, decalColor.a);
-						}
-						[branch]
-						if (decalSurfacemap >= 0)
-						{
-							half4 decalSurfaceColor = bindless_textures_half4[descriptor_index(decalSurfacemap)].SampleGrad(sam, uvw.xy, decalDX, decalDY);
-							decalSurfaceAccumulation = mad(1 - decalSurfaceAccumulationAlpha, decalColor.a * decalSurfaceColor, decalSurfaceAccumulation);
-							decalSurfaceAccumulationAlpha = mad(1 - decalColor.a, decalSurfaceAccumulationAlpha, decalColor.a);
-						}
-					}
-
-				}
-			}
-
-			baseColor.rgb = mad(baseColor.rgb, 1 - decalAccumulation.a, decalAccumulation.rgb);
-			bumpColor.rgb = mad(bumpColor.rgb, 1 - decalBumpAccumulation.a, decalBumpAccumulation.rgb);
-			surfaceMap = mad(surfaceMap, 1 - decalSurfaceAccumulationAlpha, decalSurfaceAccumulation);
+			apply_tiled_decals(surfaceMap, sam, flatTileIndex, GetCamera());
 		}
-#endif // DISABLE_DECALS
 #endif // SURFACE_LOAD_QUAD_DERIVATIVES
 
 		if (any(bumpColor))
@@ -903,15 +904,7 @@ struct Surface
 		[branch]
 		if (material.textures[SPECULARMAP].IsValid() && !simple_lighting)
 		{
-#ifdef SURFACE_LOAD_QUAD_DERIVATIVES
-			specularMap = material.textures[SPECULARMAP].SampleGrad(sam, uvsets, uvsets_dx, uvsets_dy);
-#else
-			float lod = 0;
-#ifdef SURFACE_LOAD_MIPCONE
-			lod = compute_texture_lod(material.textures[SPECULARMAP].GetTexture(), material.textures[SPECULARMAP].GetUVSet() == 0 ? lod_constant0 : lod_constant1, ray_direction, surf_normal, cone_width);
-#endif // SURFACE_LOAD_MIPCONE
-			specularMap = material.textures[SPECULARMAP].SampleLevel(sam, uvsets, lod);
-#endif // SURFACE_LOAD_QUAD_DERIVATIVES
+			specularMap = texSampler.Sample(material.textures[SPECULARMAP], sam);
 		}
 
 		create(material, baseColor, surfaceMap, specularMap);
@@ -941,29 +934,13 @@ struct Surface
 		[branch]
 		if (material.textures[TRANSMISSIONMAP].IsValid())
 		{
-#ifdef SURFACE_LOAD_QUAD_DERIVATIVES
-			transmission *= material.textures[TRANSMISSIONMAP].SampleGrad(sam, uvsets, uvsets_dx, uvsets_dy).r;
-#else
-			float lod = 0;
-#ifdef SURFACE_LOAD_MIPCONE
-			lod = compute_texture_lod(material.textures[TRANSMISSIONMAP].GetTexture(), material.textures[TRANSMISSIONMAP].GetUVSet() == 0 ? lod_constant0 : lod_constant1, ray_direction, surf_normal, cone_width);
-#endif // SURFACE_LOAD_MIPCONE
-			transmission *= material.textures[TRANSMISSIONMAP].SampleLevel(sam, uvsets, lod).r;
-#endif // SURFACE_LOAD_QUAD_DERIVATIVES
+			transmission *= texSampler.Sample(material.textures[TRANSMISSIONMAP], sam).r;
 		}
 
 		[branch]
 		if (material.IsOcclusionEnabled_Secondary() && material.textures[OCCLUSIONMAP].IsValid())
 		{
-#ifdef SURFACE_LOAD_QUAD_DERIVATIVES
-			occlusion *= material.textures[OCCLUSIONMAP].SampleGrad(sam, uvsets, uvsets_dx, uvsets_dy).r;
-#else
-			float lod = 0;
-#ifdef SURFACE_LOAD_MIPCONE
-			lod = compute_texture_lod(material.textures[OCCLUSIONMAP].GetTexture(), material.textures[OCCLUSIONMAP].GetUVSet() == 0 ? lod_constant0 : lod_constant1, ray_direction, surf_normal, cone_width);
-#endif // SURFACE_LOAD_MIPCONE
-			occlusion *= material.textures[OCCLUSIONMAP].SampleLevel(sam, uvsets, lod).r;
-#endif // SURFACE_LOAD_QUAD_DERIVATIVES
+			occlusion *= texSampler.Sample(material.textures[OCCLUSIONMAP], sam).r;
 		}
 
 
@@ -975,28 +952,12 @@ struct Surface
 		[branch]
 		if (material.textures[SHEENCOLORMAP].IsValid())
 		{
-#ifdef SURFACE_LOAD_QUAD_DERIVATIVES
-			sheen.color *= material.textures[SHEENCOLORMAP].SampleGrad(sam, uvsets, uvsets_dx, uvsets_dy).rgb;
-#else
-			float lod = 0;
-#ifdef SURFACE_LOAD_MIPCONE
-			lod = compute_texture_lod(material.textures[SHEENCOLORMAP].GetTexture(), material.textures[SHEENCOLORMAP].GetUVSet() == 0 ? lod_constant0 : lod_constant1, ray_direction, surf_normal, cone_width);
-#endif // SURFACE_LOAD_MIPCONE
-			sheen.color *= material.textures[SHEENCOLORMAP].SampleLevel(sam, uvsets, lod).rgb;
-#endif // SURFACE_LOAD_QUAD_DERIVATIVES
+			sheen.color *= texSampler.Sample(material.textures[SHEENCOLORMAP], sam).rgb;
 		}
 		[branch]
 		if (material.textures[SHEENROUGHNESSMAP].IsValid())
 		{
-#ifdef SURFACE_LOAD_QUAD_DERIVATIVES
-			sheen.roughness *= material.textures[SHEENROUGHNESSMAP].SampleGrad(sam, uvsets, uvsets_dx, uvsets_dy).a;
-#else
-			float lod = 0;
-#ifdef SURFACE_LOAD_MIPCONE
-			lod = compute_texture_lod(material.textures[SHEENROUGHNESSMAP].GetTexture(), material.textures[SHEENROUGHNESSMAP].GetUVSet() == 0 ? lod_constant0 : lod_constant1, ray_direction, surf_normal, cone_width);
-#endif // SURFACE_LOAD_MIPCONE
-			sheen.roughness *= material.textures[SHEENROUGHNESSMAP].SampleLevel(sam, uvsets, lod).a;
-#endif // SURFACE_LOAD_QUAD_DERIVATIVES
+			sheen.roughness *= texSampler.Sample(material.textures[SHEENROUGHNESSMAP], sam).a;
 		}
 #endif // SHEEN
 
@@ -1009,41 +970,17 @@ struct Surface
 		[branch]
 		if (material.textures[CLEARCOATMAP].IsValid())
 		{
-#ifdef SURFACE_LOAD_QUAD_DERIVATIVES
-			clearcoat.factor *= material.textures[CLEARCOATMAP].SampleGrad(sam, uvsets, uvsets_dx, uvsets_dy).r;
-#else
-			float lod = 0;
-#ifdef SURFACE_LOAD_MIPCONE
-			lod = compute_texture_lod(material.textures[CLEARCOATMAP].GetTexture(), material.textures[CLEARCOATMAP].GetUVSet() == 0 ? lod_constant0 : lod_constant1, ray_direction, surf_normal, cone_width);
-#endif // SURFACE_LOAD_MIPCONE
-			clearcoat.factor *= material.textures[CLEARCOATMAP].SampleLevel(sam, uvsets, lod).r;
-#endif // SURFACE_LOAD_QUAD_DERIVATIVES
+			clearcoat.factor *= texSampler.Sample(material.textures[CLEARCOATMAP], sam).r;
 		}
 		[branch]
 		if (material.textures[CLEARCOATROUGHNESSMAP].IsValid())
 		{
-#ifdef SURFACE_LOAD_QUAD_DERIVATIVES
-			clearcoat.roughness *= material.textures[CLEARCOATROUGHNESSMAP].SampleGrad(sam, uvsets, uvsets_dx, uvsets_dy).g;
-#else
-			float lod = 0;
-#ifdef SURFACE_LOAD_MIPCONE
-			lod = compute_texture_lod(material.textures[CLEARCOATROUGHNESSMAP].GetTexture(), material.textures[CLEARCOATROUGHNESSMAP].GetUVSet() == 0 ? lod_constant0 : lod_constant1, ray_direction, surf_normal, cone_width);
-#endif // SURFACE_LOAD_MIPCONE
-			clearcoat.roughness *= material.textures[CLEARCOATROUGHNESSMAP].SampleLevel(sam, uvsets, lod).g;
-#endif // SURFACE_LOAD_QUAD_DERIVATIVES
+			clearcoat.roughness *= texSampler.Sample(material.textures[CLEARCOATROUGHNESSMAP], sam).g;
 		}
 		[branch]
 		if (material.textures[CLEARCOATNORMALMAP].IsValid() && geometry.vb_tan >= 0) // also check that tan is valid! (for TBN)
 		{
-#ifdef SURFACE_LOAD_QUAD_DERIVATIVES
-			half3 clearcoatNormalMap = half3(material.textures[CLEARCOATNORMALMAP].SampleGrad(sam, uvsets, uvsets_dx, uvsets_dy).rg, 1);
-#else
-			float lod = 0;
-#ifdef SURFACE_LOAD_MIPCONE
-			lod = compute_texture_lod(material.textures[CLEARCOATNORMALMAP].GetTexture(), material.textures[CLEARCOATNORMALMAP].GetUVSet() == 0 ? lod_constant0 : lod_constant1, ray_direction, surf_normal, cone_width);
-#endif // SURFACE_LOAD_MIPCONE
-			half3 clearcoatNormalMap = half3(material.textures[CLEARCOATNORMALMAP].SampleLevel(sam, uvsets, lod).rg, 1);
-#endif // SURFACE_LOAD_QUAD_DERIVATIVES
+			half3 clearcoatNormalMap = half3(texSampler.Sample(material.textures[CLEARCOATNORMALMAP], sam).rg, 1);
 
 			clearcoatNormalMap = clearcoatNormalMap * 2 - 1;
 			clearcoat.N = mul(clearcoatNormalMap, TBN);
@@ -1100,91 +1037,28 @@ struct Surface
 			return false;
 
 		bary = barycentrics;
-
-		float3 p0 = data0.xyz;
-		float3 p1 = data1.xyz;
-		float3 p2 = data2.xyz;
-
-#ifdef SURFACE_LOAD_QUAD_DERIVATIVES
-		float3 P0 = mul(inst.transform.GetMatrix(), float4(p0, 1)).xyz;
-		float3 P1 = mul(inst.transform.GetMatrix(), float4(p1, 1)).xyz;
-		float3 P2 = mul(inst.transform.GetMatrix(), float4(p2, 1)).xyz;
-		P = attribute_at_bary(P0, P1, P2, bary);
-		P_dx = P - attribute_at_bary(P0, P1, P2, bary_quad_x);
-		P_dy = P - attribute_at_bary(P0, P1, P2, bary_quad_y);
-#else
-		P = attribute_at_bary(p0, p1, p2, bary);
+		P = attribute_at_bary(data0.xyz, data1.xyz, data2.xyz, bary);
 		P = mul(inst.transform.GetMatrix(), float4(P, 1)).xyz;
-#endif // SURFACE_LOAD_QUAD_DERIVATIVES
-
-		load_internal();
-		return true;
-	}
-	bool load(in PrimitiveID prim, in float3 worldPosition)
-	{
-		if (!preload_internal(prim))
-			return false;
-
-		float3 p0 = data0.xyz;
-		float3 p1 = data1.xyz;
-		float3 p2 = data2.xyz;
-		float3 P0 = mul(inst.transform.GetMatrix(), float4(p0, 1)).xyz;
-		float3 P1 = mul(inst.transform.GetMatrix(), float4(p1, 1)).xyz;
-		float3 P2 = mul(inst.transform.GetMatrix(), float4(p2, 1)).xyz;
-		P = worldPosition;
-
-		bary = compute_barycentrics(P, P0, P1, P2);
 
 		load_internal();
 		return true;
 	}
 	bool load(in PrimitiveID prim, in float3 rayOrigin, in float3 rayDirection)
 	{
-		if (!preload_internal(prim))
-			return false;
-
-		float3 p0 = data0.xyz;
-		float3 p1 = data1.xyz;
-		float3 p2 = data2.xyz;
-		float3 P0 = mul(inst.transform.GetMatrix(), float4(p0, 1)).xyz;
-		float3 P1 = mul(inst.transform.GetMatrix(), float4(p1, 1)).xyz;
-		float3 P2 = mul(inst.transform.GetMatrix(), float4(p2, 1)).xyz;
-
-#ifdef SURFACE_LOAD_ENABLE_WIND
-		[branch]
-		if (material.IsUsingWind())
-		{
-			P0 += sample_wind(P0, data0.w);
-			P1 += sample_wind(P1, data1.w);
-			P2 += sample_wind(P2, data2.w);
-		}
-#endif // SURFACE_LOAD_ENABLE_WIND
-
-		bary = compute_barycentrics(rayOrigin, rayDirection, P0, P1, P2, hit_depth, is_backface);
-		P = rayOrigin + rayDirection * hit_depth;
-		V = -rayDirection;
-
 #ifdef SURFACE_LOAD_QUAD_DERIVATIVES
-		bary_quad_x = compute_barycentrics(rayOrigin, QuadReadAcrossX(rayDirection), P0, P1, P2);
-		bary_quad_y = compute_barycentrics(rayOrigin, QuadReadAcrossY(rayDirection), P0, P1, P2);
-		P_dx = P - attribute_at_bary(P0, P1, P2, bary_quad_x);
-		P_dy = P - attribute_at_bary(P0, P1, P2, bary_quad_y);
+		return load(prim, rayOrigin, rayDirection, QuadReadAcrossX(rayDirection), QuadReadAcrossY(rayDirection));
+#else
+		return load(prim, rayOrigin, rayDirection, 0, 0);
 #endif // SURFACE_LOAD_QUAD_DERIVATIVES
-
-		load_internal();
-		return true;
 	}
 	bool load(in PrimitiveID prim, in float3 rayOrigin, in float3 rayDirection, in float3 rayDirection_quad_x, in float3 rayDirection_quad_y, in uint flatTileIndex = 0)
 	{
 		if (!preload_internal(prim))
 			return false;
 
-		float3 p0 = data0.xyz;
-		float3 p1 = data1.xyz;
-		float3 p2 = data2.xyz;
-		float3 P0 = mul(inst.transform.GetMatrix(), float4(p0, 1)).xyz;
-		float3 P1 = mul(inst.transform.GetMatrix(), float4(p1, 1)).xyz;
-		float3 P2 = mul(inst.transform.GetMatrix(), float4(p2, 1)).xyz;
+		float3 P0 = mul(inst.transform.GetMatrix(), float4(data0.xyz, 1)).xyz;
+		float3 P1 = mul(inst.transform.GetMatrix(), float4(data1.xyz, 1)).xyz;
+		float3 P2 = mul(inst.transform.GetMatrix(), float4(data2.xyz, 1)).xyz;
 
 #ifdef SURFACE_LOAD_ENABLE_WIND
 		[branch]
@@ -1196,15 +1070,30 @@ struct Surface
 		}
 #endif // SURFACE_LOAD_ENABLE_WIND
 
-		bary = compute_barycentrics(rayOrigin, rayDirection, P0, P1, P2, hit_depth, is_backface);
+		// Factor out triangle-constant Moller-Trumbore terms across center and quad rays:
+		const float3 v0v1 = P1 - P0;
+		const float3 v0v2 = P2 - P0;
+		const float3 tvec = rayOrigin - P0;
+		const float3 qvec = cross(tvec, v0v1);
+
+		const float3 pvec = cross(rayDirection, v0v2);
+		const float det = dot(v0v1, pvec);
+		is_backface = det > 0;
+		const float det_rcp = rcp(det);
+		bary = float2(dot(tvec, pvec), dot(rayDirection, qvec)) * det_rcp;
+		hit_depth = dot(v0v2, qvec) * det_rcp;
 		P = rayOrigin + rayDirection * hit_depth;
 		V = -rayDirection;
 
 #ifdef SURFACE_LOAD_QUAD_DERIVATIVES
-		bary_quad_x = compute_barycentrics(rayOrigin, rayDirection_quad_x, P0, P1, P2);
-		bary_quad_y = compute_barycentrics(rayOrigin, rayDirection_quad_y, P0, P1, P2);
-		P_dx = P - attribute_at_bary(P0, P1, P2, bary_quad_x);
-		P_dy = P - attribute_at_bary(P0, P1, P2, bary_quad_y);
+		const float3 pvec_x = cross(rayDirection_quad_x, v0v2);
+		const float2 bary_quad_x = float2(dot(tvec, pvec_x), dot(rayDirection_quad_x, qvec)) * rcp(dot(v0v1, pvec_x));
+		const float3 pvec_y = cross(rayDirection_quad_y, v0v2);
+		const float2 bary_quad_y = float2(dot(tvec, pvec_y), dot(rayDirection_quad_y, qvec)) * rcp(dot(v0v1, pvec_y));
+		bary_dx = bary - bary_quad_x;
+		bary_dy = bary - bary_quad_y;
+		P_dx = v0v1 * bary_dx.x + v0v2 * bary_dx.y;
+		P_dy = v0v1 * bary_dy.x + v0v2 * bary_dy.y;
 #endif // SURFACE_LOAD_QUAD_DERIVATIVES
 
 		load_internal(flatTileIndex);

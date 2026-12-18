@@ -76,8 +76,6 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 		return;
 	}
 
-	surface.update();
-
 	if (!surface.IsGIApplied())
 	{
 		half3 ambient = GetAmbient(surface.N);
