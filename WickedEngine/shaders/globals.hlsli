@@ -461,6 +461,7 @@ static const BindlessResource<RaytracingAccelerationStructure> bindless_accelera
 
 [[vk::binding(0, DESCRIPTOR_SET_BINDLESS_STORAGE_BUFFER)]] RWByteAddressBuffer bindless_rwbuffers[];
 [[vk::binding(0, DESCRIPTOR_SET_BINDLESS_STORAGE_TEXEL_BUFFER)]] RWBuffer<uint> bindless_rwbuffers_uint[];
+[[vk::binding(0, DESCRIPTOR_SET_BINDLESS_STORAGE_TEXEL_BUFFER)]] [[vk::image_format("r32ui")]] RWBuffer<uint> bindless_rwbuffers_uint_atomic[]; // image atomics need an explicit format
 [[vk::binding(0, DESCRIPTOR_SET_BINDLESS_STORAGE_TEXEL_BUFFER)]] RWBuffer<uint2> bindless_rwbuffers_uint2[];
 [[vk::binding(0, DESCRIPTOR_SET_BINDLESS_STORAGE_TEXEL_BUFFER)]] RWBuffer<uint3> bindless_rwbuffers_uint3[];
 [[vk::binding(0, DESCRIPTOR_SET_BINDLESS_STORAGE_TEXEL_BUFFER)]] RWBuffer<uint4> bindless_rwbuffers_uint4[];
@@ -472,6 +473,7 @@ static const BindlessResource<RaytracingAccelerationStructure> bindless_accelera
 [[vk::binding(0, DESCRIPTOR_SET_BINDLESS_STORAGE_IMAGE)]] RWTexture2DArray<float4> bindless_rwtextures2DArray[];
 [[vk::binding(0, DESCRIPTOR_SET_BINDLESS_STORAGE_IMAGE)]] RWTexture3D<float4> bindless_rwtextures3D[];
 [[vk::binding(0, DESCRIPTOR_SET_BINDLESS_STORAGE_IMAGE)]] RWTexture2D<uint> bindless_rwtextures_uint[];
+[[vk::binding(0, DESCRIPTOR_SET_BINDLESS_STORAGE_IMAGE)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> bindless_rwtextures_uint_atomic[]; // image atomics need an explicit format
 [[vk::binding(0, DESCRIPTOR_SET_BINDLESS_STORAGE_IMAGE)]] RWTexture2D<uint2> bindless_rwtextures_uint2[];
 [[vk::binding(0, DESCRIPTOR_SET_BINDLESS_STORAGE_IMAGE)]] RWTexture2D<uint3> bindless_rwtextures_uint3[];
 [[vk::binding(0, DESCRIPTOR_SET_BINDLESS_STORAGE_IMAGE)]] RWTexture2D<uint4> bindless_rwtextures_uint4[];
@@ -530,6 +532,11 @@ RWTexture2D<uint2> bindless_rwtextures_uint2[] : register(space113);
 RWTexture2D<uint3> bindless_rwtextures_uint3[] : register(space114);
 RWTexture2D<uint4> bindless_rwtextures_uint4[] : register(space115);
 
+#endif // __spirv__
+
+#ifndef __spirv__
+#define bindless_rwbuffers_uint_atomic bindless_rwbuffers_uint
+#define bindless_rwtextures_uint_atomic bindless_rwtextures_uint
 #endif // __spirv__
 
 #include "ShaderInterop_Renderer.h"
@@ -611,7 +618,7 @@ inline void write_mipmap_feedback(uint materialIndex, float4 uvsets_dx, float4 u
 		const uint wave_mask = WaveActiveBitOr(mask);
 		if(WaveIsFirstLane())
 		{
-			InterlockedOr(bindless_rwbuffers_uint[descriptor_index(GetScene().texturestreamingbuffer)][materialIndex], wave_mask);
+			InterlockedOr(bindless_rwbuffers_uint_atomic[descriptor_index(GetScene().texturestreamingbuffer)][materialIndex], wave_mask);
 		}
 	}
 }
@@ -621,7 +628,7 @@ inline void write_mipmap_feedback(uint materialIndex, uint resolution0, uint res
 	if(WaveIsFirstLane() && GetScene().texturestreamingbuffer >= 0)
 	{
 		const uint mask = resolution0 | (resolution1 << 16u);
-		InterlockedOr(bindless_rwbuffers_uint[descriptor_index(GetScene().texturestreamingbuffer)][materialIndex], mask);
+		InterlockedOr(bindless_rwbuffers_uint_atomic[descriptor_index(GetScene().texturestreamingbuffer)][materialIndex], mask);
 	}
 }
 

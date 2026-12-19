@@ -260,7 +260,7 @@ struct alignas(16) ShaderTextureSlot
 		[branch]
 		if (sparse_feedbackmap_descriptor >= 0)
 		{
-			RWTexture2D<uint> feedback_map = bindless_rwtextures_uint[MakeUniformResourceIndex(sparse_feedbackmap_descriptor)];
+			RWTexture2D<uint> feedback_map = bindless_rwtextures_uint_atomic[MakeUniformResourceIndex(sparse_feedbackmap_descriptor)];
 			uint2 pixel = uv * virtual_tile_count;
 			InterlockedMin(feedback_map[pixel], uint(virtual_lod));
 		}
@@ -435,7 +435,7 @@ struct alignas(16) ShaderTextureSlot
 			residency_map.GetDimensions(virtual_tile_count.x, virtual_tile_count.y);
 			float2 virtual_image_dim = virtual_tile_count * SVT_TILE_SIZE;
 			float virtual_lod = max(0, get_lod(virtual_image_dim, uv_dx, uv_dy, GetAnisotropy()) + SVT_MIP_BIAS);
-			RWTexture2D<uint> feedback_map = bindless_rwtextures_uint[MakeUniformResourceIndex(sparse_feedbackmap_descriptor)];
+			RWTexture2D<uint> feedback_map = bindless_rwtextures_uint_atomic[MakeUniformResourceIndex(sparse_feedbackmap_descriptor)];
 			uint2 pixel = uv * virtual_tile_count;
 			InterlockedMin(feedback_map[pixel], uint(virtual_lod));
 		}
