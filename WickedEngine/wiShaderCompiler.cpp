@@ -183,6 +183,7 @@ namespace wi::shadercompiler
 			{
 				args.push_back(L"-Qstrip_reflect"); // only valid in HLSL6 compiler
 			}
+			args.push_back(L"-Wno-ignored-attributes"); // silence vulkan attribute warnings
 			break;
 		case ShaderFormat::SPIRV:
 			args.push_back(L"-spirv");
