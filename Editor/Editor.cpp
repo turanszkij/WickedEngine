@@ -2077,11 +2077,17 @@ void EditorComponent::Update(float dt)
 		xDif *= cameraWnd.rotationspeedSlider.GetValue();
 		yDif *= cameraWnd.rotationspeedSlider.GetValue();
 
+		auto clamp_pitch = [](const XMFLOAT4& rotation, float pitch_delta) {
+			const XMVECTOR forward = XMVector3Rotate(XMVectorSet(0, 0, 1, 0), XMLoadFloat4(&rotation));
+			const float pitch = std::asin(std::max(-1.0f, std::min(1.0f, -XMVectorGetY(forward))));
+			const float limit = XM_PIDIV2 - 0.01f;
+			return std::max(-limit, std::min(limit, pitch + pitch_delta)) - pitch;
+		};
 
-		if (CheckInput(EditorActions::ORTHO_CAMERA))
+		if (CheckInput(EditorActions::ORTHO_CAMERA) && !is_2D_mode)
 		{
 			camera.SetOrtho(!camera.IsOrtho());
-			camera.ortho_vertical_size = camera.ComputeOrthoVerticalSizeFromPerspective(wi::math::Length(camera.Eye)); // camera distance from origin
+			camera.ortho_vertical_size = camera.ComputeOrthoVerticalSizeFromPerspective(GetCameraFocusDistance());
 			cameraWnd.orthoCheckBox.SetCheck(camera.IsOrtho());
 		}
 
@@ -2113,7 +2119,7 @@ void EditorComponent::Update(float dt)
 			// 2D camera
 			const float clampedDT = std::min(dt, 0.1f); // if dt > 100 millisec, don't allow the camera to jump too far...
 
-			const float speed = ((wi::input::Down(wi::input::KEYBOARD_BUTTON_LSHIFT) ? 10.0f : 1.0f) + rightTrigger.x * 10.0f) * cameraWnd.movespeedSlider.GetValue() * clampedDT;
+			const float speed = ((wi::input::Down(wi::input::KEYBOARD_BUTTON_LSHIFT) ? 10.0f : 1.0f) + rightTrigger.x * 10.0f) * cameraWnd.movespeedSlider.GetValue() * clampedDT * camera.ortho_vertical_size * 0.1f; // movement speed follows the zoom level
 			XMVECTOR move = XMLoadFloat3(&editorscene.cam_move);
 			XMVECTOR moveNew = XMVectorSet(rightStick.x, rightStick.y, 0, 0);
 
@@ -2128,10 +2134,10 @@ void EditorComponent::Update(float dt)
 				if (CheckInput(EditorActions::MOVE_CAMERA_DOWN) || wi::input::Down(wi::input::GAMEPAD_BUTTON_1)) { moveNew += XMVectorSet(0, -1, 0, 0); }
 				moveNew = XMVector3Normalize(moveNew);
 			}
-			moveNew += XMVectorSet(leftStick.x, 0, leftStick.y, 0);
+			moveNew += XMVectorSet(leftStick.x, leftStick.y, 0, 0);
 			moveNew *= speed;
 
-			move = XMVectorLerp(move, moveNew, std::min(1.0f, cameraWnd.accelerationSlider.GetValue() * clampedDT / 0.0166f)); // smooth the movement a bit
+			move = XMVectorLerp(move, moveNew, 1.0f - std::pow(1.0f - std::min(1.0f, cameraWnd.accelerationSlider.GetValue()), clampedDT / 0.0166f)); // smooth the movement a bit (frame rate independent)
 			float moveLength = XMVectorGetX(XMVector3Length(move));
 			float moveNewLength = XMVectorGetX(XMVector3Length(moveNew));
 
@@ -2141,18 +2147,43 @@ void EditorComponent::Update(float dt)
 				move = XMVectorSet(0, 0, 0, 0);
 			}
 
-			// Mouse pan works completely differently in 2D mode, it "grabs canvas"
+			const float logical_width = renderPath->PhysicalToLogical((uint32_t)viewport3D.width);
+			const float logical_height = renderPath->PhysicalToLogical((uint32_t)viewport3D.height);
 			XMFLOAT2 grabdiff = XMFLOAT2(0, 0);
+
+			// Zoom towards the cursor, so that the location under the cursor stays in place:
+			float zoom = 1.0f + pinch.delta_scale;
+			if (!paintToolWnd.IsVisible() && std::abs(currentMouse.z) > 0.1f)
+			{
+				zoom *= std::pow(0.85f, currentMouse.z);
+			}
+			const float ortho_size_prev = camera.ortho_vertical_size;
+			camera.ortho_vertical_size = std::max(0.01f, camera.ortho_vertical_size * zoom);
+			if (mouse_in_viewport && camera.ortho_vertical_size != ortho_size_prev)
+			{
+				const float units_per_logical_pixel = ortho_size_prev / logical_height;
+				const float t = 1.0f - camera.ortho_vertical_size / ortho_size_prev;
+				grabdiff.x += (currentMouse.x - logical_width * 0.5f) * units_per_logical_pixel * t;
+				grabdiff.y -= (currentMouse.y - logical_height * 0.5f) * units_per_logical_pixel * t;
+			}
+
+			// Mouse pan works completely differently in 2D mode, it "grabs canvas"
 			const float units_per_pixel = camera.ortho_vertical_size / viewport3D.height * 0.5f;
 			if (wi::input::Down(wi::input::MOUSE_BUTTON_RIGHT))
 			{
+				// The cursor position is used instead of raw mouse delta, so the canvas stays exactly under the cursor:
 				wi::input::SetCursor(wi::input::CURSOR_RESIZEALL);
-				grabdiff = XMFLOAT2(-mouse.delta_position.x * units_per_pixel, mouse.delta_position.y * units_per_pixel);
+				const XMFLOAT4 pointer = wi::input::GetPointer();
+				const float units_per_logical_pixel = camera.ortho_vertical_size / logical_height;
+				grabdiff.x -= (pointer.x - originalMouse.x) * units_per_logical_pixel;
+				grabdiff.y += (pointer.y - originalMouse.y) * units_per_logical_pixel;
+				originalMouse = pointer;
 				move = XMVectorZero();
 			}
 			else if(std::abs(pan.x) > 0.0001f || std::abs(pan.y) > 0.0001f)
 			{
-				grabdiff = XMFLOAT2(pan.x * units_per_pixel, -pan.y * units_per_pixel);
+				grabdiff.x += pan.x * units_per_pixel;
+				grabdiff.y -= pan.y * units_per_pixel;
 				move = XMVectorZero();
 			}
 
@@ -2165,14 +2196,6 @@ void EditorComponent::Update(float dt)
 			editorscene.camera_transform.rotation_local = XMFLOAT4(0, 0, 0, 1);
 			editorscene.camera_transform.UpdateTransform();
 			XMStoreFloat3(&editorscene.cam_move, move);
-
-			if (!paintToolWnd.IsVisible() && std::abs(currentMouse.z) > 0.25f)
-			{
-				camera.ortho_vertical_size -= currentMouse.z;
-			}
-			camera.ortho_vertical_size *= 1.0f + pinch.delta_scale;
-
-			camera.ortho_vertical_size = std::max(0.01f, camera.ortho_vertical_size);
 		}
 		else if (cameraWnd.fpsCheckBox.GetCheck())
 		{
@@ -2188,17 +2211,17 @@ void EditorComponent::Update(float dt)
 				// Only move camera if control not pressed
 				if (CheckInput(EditorActions::MOVE_CAMERA_LEFT) || wi::input::Down(wi::input::GAMEPAD_BUTTON_LEFT)) { moveNew += XMVectorSet(-1, 0, 0, 0); }
 				if (CheckInput(EditorActions::MOVE_CAMERA_RIGHT) || wi::input::Down(wi::input::GAMEPAD_BUTTON_RIGHT)) { moveNew += XMVectorSet(1, 0, 0, 0); }
-				if (CheckInput(EditorActions::MOVE_CAMERA_FORWARD) || wi::input::Down(wi::input::GAMEPAD_BUTTON_UP)) { moveNew += XMVectorSet(0, 0, 1, 0); camera.ortho_vertical_size -= 0.1f; }
-				if (CheckInput(EditorActions::MOVE_CAMERA_BACKWARD) || wi::input::Down(wi::input::GAMEPAD_BUTTON_DOWN)) { moveNew += XMVectorSet(0, 0, -1, 0); camera.ortho_vertical_size += 0.1f; }
+				if (CheckInput(EditorActions::MOVE_CAMERA_FORWARD) || wi::input::Down(wi::input::GAMEPAD_BUTTON_UP)) { moveNew += XMVectorSet(0, 0, 1, 0); }
+				if (CheckInput(EditorActions::MOVE_CAMERA_BACKWARD) || wi::input::Down(wi::input::GAMEPAD_BUTTON_DOWN)) { moveNew += XMVectorSet(0, 0, -1, 0); }
 				if (CheckInput(EditorActions::MOVE_CAMERA_UP) || wi::input::Down(wi::input::GAMEPAD_BUTTON_2)) { moveNew += XMVectorSet(0, 1, 0, 0); }
 				if (CheckInput(EditorActions::MOVE_CAMERA_DOWN) || wi::input::Down(wi::input::GAMEPAD_BUTTON_1)) { moveNew += XMVectorSet(0, -1, 0, 0); }
-				moveNew += XMVectorSet(0, 0, pinch.delta_scale, 0);
 				moveNew = XMVector3Normalize(moveNew);
 			}
 			moveNew += XMVectorSet(leftStick.x, 0, leftStick.y, 0);
 			moveNew *= speed;
+			moveNew += XMVectorSet(0, 0, pinch.delta_scale * cameraWnd.movespeedSlider.GetValue(), 0); // pinch is not normalized, so small pinch is small movement
 
-			move = XMVectorLerp(move, moveNew, std::min(1.0f, cameraWnd.accelerationSlider.GetValue() * clampedDT / 0.0166f)); // smooth the movement a bit
+			move = XMVectorLerp(move, moveNew, 1.0f - std::pow(1.0f - std::min(1.0f, cameraWnd.accelerationSlider.GetValue()), clampedDT / 0.0166f)); // smooth the movement a bit (frame rate independent)
 			float moveLength = XMVectorGetX(XMVector3Length(move));
 			float moveNewLength = XMVectorGetX(XMVector3Length(moveNew));
 
@@ -2215,8 +2238,13 @@ void EditorComponent::Update(float dt)
 				XMFLOAT3 _move;
 				XMStoreFloat3(&_move, move_rot);
 				editorscene.camera_transform.Translate(_move);
-				editorscene.camera_transform.RotateRollPitchYaw(XMFLOAT3(yDif, xDif, 0));
+				editorscene.camera_transform.RotateRollPitchYaw(XMFLOAT3(clamp_pitch(editorscene.camera_transform.rotation_local, yDif), xDif, 0));
 				camera.SetDirty();
+
+				if (camera.IsOrtho())
+				{
+					camera.ortho_vertical_size = std::max(0.01f, camera.ortho_vertical_size - XMVectorGetZ(move) * camera.ComputeOrthoVerticalSizeFromPerspective(1));
+				}
 			}
 
 			editorscene.camera_transform.UpdateTransform();
@@ -2255,24 +2283,36 @@ void EditorComponent::Update(float dt)
 		else
 		{
 			// Orbital Camera
+			const float orbit_distance = std::max(0.0f, -editorscene.camera_transform.translation_local.z);
+			const float wheel = paintToolWnd.IsVisible() ? 0.0f : currentMouse.z; // in Paint tool window the scroll is used to modify the brush size
 
 			if (wi::input::Down(wi::input::KEYBOARD_BUTTON_LSHIFT))
 			{
-				XMVECTOR V = XMVectorAdd(-camera.GetRight() * xDif, camera.GetUp() * yDif) * 10;
+				XMVECTOR V = XMVectorAdd(-camera.GetRight() * xDif, camera.GetUp() * yDif) * std::max(1.0f, orbit_distance);
 				XMFLOAT3 vec;
 				XMStoreFloat3(&vec, V);
 				editorscene.camera_target.Translate(vec);
 			}
-			else if (wi::input::Down(wi::input::KEYBOARD_BUTTON_LCONTROL) || currentMouse.z != 0.0f)
+			else if (wi::input::Down(wi::input::KEYBOARD_BUTTON_LCONTROL) || wheel != 0.0f)
 			{
-				editorscene.camera_transform.Translate(XMFLOAT3(0, 0, yDif * 4 + currentMouse.z));
-				editorscene.camera_transform.translation_local.z = std::min(0.0f, editorscene.camera_transform.translation_local.z);
-				camera.ortho_vertical_size = camera.ComputeOrthoVerticalSizeFromPerspective(editorscene.camera_transform.translation_local.z);
+				const float zoom = yDif * 4 + wheel * 0.2f;
+				const float min_distance = 0.1f;
+				float distance = orbit_distance - std::max(1.0f, orbit_distance) * (1.0f - std::exp(-zoom));
+				if (distance < min_distance)
+				{
+					XMFLOAT3 vec;
+					XMStoreFloat3(&vec, camera.GetAt() * (min_distance - distance));
+					editorscene.camera_target.Translate(vec);
+					distance = min_distance;
+				}
+				editorscene.camera_transform.translation_local.z = -distance;
+				editorscene.camera_transform.SetDirty();
+				camera.ortho_vertical_size = camera.ComputeOrthoVerticalSizeFromPerspective(distance);
 				camera.SetDirty();
 			}
 			else if (abs(xDif) + abs(yDif) > 0)
 			{
-				editorscene.camera_target.RotateRollPitchYaw(XMFLOAT3(yDif * 2, xDif * 2, 0));
+				editorscene.camera_target.RotateRollPitchYaw(XMFLOAT3(clamp_pitch(editorscene.camera_target.rotation_local, yDif * 2), xDif * 2, 0));
 				camera.SetDirty();
 			}
 
@@ -3771,9 +3811,12 @@ void EditorComponent::Render() const
 			}
 		}
 
-		XMFLOAT4X4 selectionBox;
-		XMStoreFloat4x4(&selectionBox, selectedAABB.getAsBoxMatrix());
-		wi::renderer::DrawBox(selectionBox, XMFLOAT4(1, 1, 1, 1));
+		if (!translator.isScalator) // scale tool draws its own box around the selection
+		{
+			XMFLOAT4X4 selectionBox;
+			XMStoreFloat4x4(&selectionBox, selectedAABB.getAsBoxMatrix());
+			wi::renderer::DrawBox(selectionBox, XMFLOAT4(1, 1, 1, 1));
+		}
 	}
 
 	renderPath->Render();
@@ -7046,6 +7089,21 @@ void EditorComponent::FocusCameraOnSelected()
 		centerV = XMLoadFloat3(&aabb_center);
 	}
 
+	if (camera.IsOrtho())
+	{
+		camera.ortho_vertical_size = camera.ComputeOrthoVerticalSizeFromPerspective(focus_offset);
+	}
+
+	if (is_2D_mode)
+	{
+		editorscene.camera_transform.translation_local.x = XMVectorGetX(centerV);
+		editorscene.camera_transform.translation_local.y = XMVectorGetY(centerV);
+		editorscene.camera_transform.SetDirty();
+		editorscene.camera_transform.UpdateTransform();
+		editorscene.cam_move = {};
+		return;
+	}
+
 	XMVECTOR target_forward = XMVector3Normalize(camera.GetAt());
 	XMVECTOR up = XMVectorSet(0, 1, 0, 0);
 	XMVECTOR right = XMVector3Normalize(XMVector3Cross(up, target_forward));
@@ -7142,22 +7200,64 @@ void EditorComponent::ReloadLanguage()
 
 void EditorComponent::Set2DMode(bool value)
 {
-	is_2D_mode = value;
-
 	EditorScene& editorscene = GetCurrentEditorScene();
-	if (is_2D_mode)
+	CameraComponent& camera = editorscene.camera;
+	const XMFLOAT3 eye = camera.Eye;
+
+	if (value)
 	{
-		editorscene.camera_transform.translation_local.z = -10;
-		editorscene.camera_transform.rotation_local = XMFLOAT4(0, 0, 0, 1);
+		const float distance = is_2D_mode ? 10.0f : GetCameraFocusDistance();
+		editorscene.camera_transform = {};
+		editorscene.camera_transform.translation_local = XMFLOAT3(eye.x, eye.y, -10);
 		editorscene.camera_transform.UpdateTransform();
-		editorscene.camera.SetOrtho(true);
-		editorscene.camera.ortho_vertical_size = editorscene.camera.ComputeOrthoVerticalSizeFromPerspective(editorscene.camera_transform.translation_local.z); // camera distance from origin
+		camera.SetOrtho(true);
+		camera.ortho_vertical_size = camera.ComputeOrthoVerticalSizeFromPerspective(distance);
+		cameraWnd.orthoCheckBox.SetCheck(true);
 	}
 	else
 	{
-		editorscene.camera.SetOrtho(false);
+		if (is_2D_mode)
+		{
+			const float distance = std::max(0.1f, camera.ortho_vertical_size / camera.ComputeOrthoVerticalSizeFromPerspective(1));
+			editorscene.camera_target = {};
+			editorscene.camera_target.translation_local = XMFLOAT3(eye.x, eye.y, 0);
+			editorscene.camera_target.UpdateTransform();
+			editorscene.camera_transform = {};
+			if (cameraWnd.fpsCheckBox.GetCheck())
+			{
+				editorscene.camera_transform.translation_local = XMFLOAT3(eye.x, eye.y, -distance);
+				editorscene.camera_transform.UpdateTransform();
+			}
+			else
+			{
+				editorscene.camera_transform.translation_local = XMFLOAT3(0, 0, -distance);
+				editorscene.camera_transform.UpdateTransform_Parented(editorscene.camera_target);
+			}
+		}
+		camera.SetOrtho(false);
 		cameraWnd.orthoCheckBox.SetCheck(false);
 	}
+	editorscene.cam_move = {};
+	camera.TransformCamera(editorscene.camera_transform);
+	camera.UpdateCamera();
 
+	is_2D_mode = value;
 	main->config.Set("2D_mode", is_2D_mode);
+}
+
+float EditorComponent::GetCameraFocusDistance()
+{
+	EditorScene& editorscene = GetCurrentEditorScene();
+	if (!is_2D_mode && !cameraWnd.fpsCheckBox.GetCheck())
+	{
+		return std::max(0.1f, -editorscene.camera_transform.translation_local.z);
+	}
+
+	const CameraComponent& camera = editorscene.camera;
+	const Scene::RayIntersectionResult result = editorscene.scene.Intersects(wi::primitive::Ray(camera.Eye, camera.At));
+	if (result.entity != INVALID_ENTITY)
+	{
+		return std::max(0.1f, result.distance);
+	}
+	return 10.0f;
 }

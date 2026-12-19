@@ -14,6 +14,36 @@ private:
 	bool has_selected_transform = false;
 	wi::vector<uint64_t> temp_filters;
 	wi::vector<wi::ecs::Entity> selectedWithHierarchy; // all the selected entities and their descendants
+
+	// Scaling box around the selection, it is in box space which is rotated by box_rotation:
+	XMFLOAT3 box_min = XMFLOAT3(0, 0, 0);
+	XMFLOAT3 box_max = XMFLOAT3(0, 0, 0);
+	XMFLOAT3 box_min_start = XMFLOAT3(0, 0, 0);
+	XMFLOAT3 box_max_start = XMFLOAT3(0, 0, 0);
+	XMFLOAT3 box_anchor = XMFLOAT3(0, 0, 0); // fixed point of the scaling
+	XMFLOAT3 box_scale = XMFLOAT3(1, 1, 1);
+	XMFLOAT3X3 box_rotation = XMFLOAT3X3(1, 0, 0, 0, 1, 0, 0, 0, 1);
+	bool box_flat[3] = {}; // axes where the selection has no extent
+	int box_handle = -1; // hovered or dragged handle, 26 handles indexed by direction in a 3x3x3 grid (center is not used)
+	static constexpr int box_handle_count = 27;
+	static constexpr int box_handle_center = 13;
+	static XMINT3 GetBoxHandleDirection(int handle) { return XMINT3(handle / 9 - 1, (handle / 3) % 3 - 1, handle % 3 - 1); }
+	enum BOX_ELEMENT
+	{
+		BOX_ELEMENT_NONE,
+		BOX_ELEMENT_CORNER, // point
+		BOX_ELEMENT_EDGE, // line segment
+		BOX_ELEMENT_FACE, // rectangle
+	};
+	BOX_ELEMENT GetBoxElement(int handle) const; // what the handle looks like, in 2D the box is seen from the front, so XY sides look like edges and Z edges look like corners
+	void UpdateBox();
+	XMVECTOR GetBoxHandlePosition(int handle) const; // world space
+	void GetBoxEdge(int handle, XMVECTOR& A, XMVECTOR& B) const; // world space line segment of an edge element
+	void GetBoxFace(int handle, XMVECTOR corners[4]) const; // world space rectangle of a face element
+	float GetBoxHandleSize(const XMVECTOR& position, const wi::scene::CameraComponent& camera) const; // corner circle radius, constant size on screen
+	bool IsCameraInsideBox(const wi::scene::CameraComponent& camera) const;
+	bool IsBoxSideFacingCamera(int axis, int sign, const wi::scene::CameraComponent& camera) const;
+	bool IsBoxHandleVisible(int handle, const wi::scene::CameraComponent& camera) const; // not hidden behind the box sides that face the camera
 public:
 
 	void Update(const wi::scene::CameraComponent& camera, const XMFLOAT4& currentMouse, const wi::Canvas& canvas);

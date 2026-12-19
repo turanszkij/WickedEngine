@@ -5,6 +5,7 @@
 #include "wiMath.h"
 #include "shaders/ShaderInterop_Renderer.h"
 #include "wiEventHandler.h"
+#include "IconDefinitions.h"
 
 using namespace wi::ecs;
 using namespace wi::scene;
@@ -161,7 +162,94 @@ void Translator::Update(const CameraComponent& camera, const XMFLOAT4& currentMo
 
 			dist = is2D ? (camera.ortho_vertical_size * 0.025f) : std::max(wi::math::Distance(p, camera.Eye) * 0.05f, 0.0001f) * tool_scale;
 
-			if (isRotator)
+			if (isScalator)
+			{
+				UpdateBox();
+				box_handle = -1;
+				float best_dist[] = { FLT_MAX, FLT_MAX, FLT_MAX, FLT_MAX }; // per BOX_ELEMENT
+				int best_handle[] = { -1, -1, -1, -1 };
+				for (int handle = 0; handle < box_handle_count; ++handle)
+				{
+					const BOX_ELEMENT element = GetBoxElement(handle);
+					if (element == BOX_ELEMENT_NONE || !IsBoxHandleVisible(handle, camera))
+						continue;
+					float d = FLT_MAX;
+					float tolerance = 0;
+					if (element == BOX_ELEMENT_CORNER)
+					{
+						const XMVECTOR P = GetBoxHandlePosition(handle);
+						tolerance = GetBoxHandleSize(P, camera) * 1.25f;
+						const float t = XMVectorGetX(XMVector3Dot(P - rayOrigin, rayDir));
+						if (t > 0 && XMVectorGetX(XMVector3Length(rayOrigin + rayDir * t - P)) < tolerance)
+						{
+							d = t;
+						}
+					}
+					else if (element == BOX_ELEMENT_EDGE)
+					{
+						// closest points of ray and edge segment:
+						XMVECTOR A, B;
+						GetBoxEdge(handle, A, B);
+						const XMVECTOR U = B - A;
+						const XMVECTOR W = rayOrigin - A;
+						const float b = XMVectorGetX(XMVector3Dot(rayDir, U));
+						const float c = XMVectorGetX(XMVector3Dot(U, U));
+						const float e = XMVectorGetX(XMVector3Dot(U, W));
+						const float f = XMVectorGetX(XMVector3Dot(rayDir, W));
+						const float denom = c - b * b;
+						const float s = (std::abs(denom) > 0.000001f) ? wi::math::saturate((e - b * f) / denom) : 0;
+						const XMVECTOR P = A + U * s;
+						const float t = XMVectorGetX(XMVector3Dot(P - rayOrigin, rayDir));
+						tolerance = GetBoxHandleSize(P, camera) * 0.5f;
+						if (t > 0 && XMVectorGetX(XMVector3Length(rayOrigin + rayDir * t - P)) < tolerance)
+						{
+							d = t;
+						}
+					}
+					else if (element == BOX_ELEMENT_FACE)
+					{
+						XMVECTOR corners[4];
+						GetBoxFace(handle, corners);
+						const XMVECTOR N = XMVector3Normalize(XMVector3Cross(corners[1] - corners[0], corners[3] - corners[0]));
+						const float NdotD = XMVectorGetX(XMVector3Dot(N, rayDir));
+						if (std::abs(NdotD) > 0.000001f)
+						{
+							const float t = XMVectorGetX(XMVector3Dot(N, corners[0] - rayOrigin)) / NdotD;
+							const XMVECTOR P = rayOrigin + rayDir * t;
+							const XMVECTOR U = corners[1] - corners[0];
+							const XMVECTOR V = corners[3] - corners[0];
+							const float u = XMVectorGetX(XMVector3Dot(P - corners[0], U)) / XMVectorGetX(XMVector3Dot(U, U));
+							const float v = XMVectorGetX(XMVector3Dot(P - corners[0], V)) / XMVectorGetX(XMVector3Dot(V, V));
+							if (t > 0 && u >= 0 && u <= 1 && v >= 0 && v <= 1)
+							{
+								d = t;
+							}
+						}
+					}
+					if (d < best_dist[element])
+					{
+						best_dist[element] = d;
+						best_handle[element] = handle;
+					}
+				}
+				if (best_handle[BOX_ELEMENT_CORNER] >= 0)
+				{
+					box_handle = best_handle[BOX_ELEMENT_CORNER];
+				}
+				else if (best_handle[BOX_ELEMENT_EDGE] >= 0)
+				{
+					box_handle = best_handle[BOX_ELEMENT_EDGE];
+				}
+				else
+				{
+					box_handle = best_handle[BOX_ELEMENT_FACE];
+				}
+				if (box_handle >= 0)
+				{
+					state = TRANSLATOR_XYZ;
+				}
+			}
+			else if (isRotator)
 			{
 				XMMATRIX localRotation = GetLocalRotation();
 				XMVECTOR localX = XMVector3TransformNormal(XMVectorSet(1, 0, 0, 0), localRotation);
@@ -301,7 +389,149 @@ void Translator::Update(const CameraComponent& camera, const XMFLOAT4& currentMo
 		if (dragging || (state != TRANSLATOR_IDLE && (wi::input::Press(wi::input::MOUSE_BUTTON_LEFT) || wi::input::IsTouchPanning())))
 		{
 			// Dragging operation:
-			if (isRotator)
+			if (isScalator)
+			{
+				if (box_handle < 0)
+				{
+					state = TRANSLATOR_IDLE;
+					return;
+				}
+				const XMINT3 dir = GetBoxHandleDirection(box_handle);
+				const float dirs[] = { (float)dir.x, (float)dir.y, (float)dir.z };
+				const XMMATRIX R = XMLoadFloat3x3(&box_rotation);
+				const XMMATRIX R_inverse = XMMatrixTranspose(R);
+
+				if (!dragging)
+				{
+					box_min_start = box_min;
+					box_max_start = box_max;
+
+					// The opposite side of the dragged handle stays in place:
+					const float mins[] = { box_min.x, box_min.y, box_min.z };
+					const float maxs[] = { box_max.x, box_max.y, box_max.z };
+					float anchor[3];
+					for (int i = 0; i < 3; ++i)
+					{
+						if (dirs[i] > 0 && !box_flat[i])
+						{
+							anchor[i] = mins[i];
+						}
+						else if (dirs[i] < 0 && !box_flat[i])
+						{
+							anchor[i] = maxs[i];
+						}
+						else
+						{
+							anchor[i] = (mins[i] + maxs[i]) * 0.5f;
+						}
+					}
+					box_anchor = XMFLOAT3(anchor[0], anchor[1], anchor[2]);
+
+					// Drag plane is facing the camera, but constrained to the axes that the handle can scale:
+					const int axis_count = std::abs(dir.x) + std::abs(dir.y) + std::abs(dir.z);
+					XMVECTOR planeNormal;
+					if (axis_count == 1)
+					{
+						const XMVECTOR axis = XMVector3TransformNormal(XMVectorSet(dirs[0], dirs[1], dirs[2], 0), R);
+						const XMVECTOR wrong = XMVector3Cross(camera.GetAt(), axis);
+						planeNormal = XMVector3Cross(wrong, axis);
+					}
+					else if (axis_count == 2)
+					{
+						planeNormal = XMVector3TransformNormal(XMVectorSet(dir.x == 0 ? 1.0f : 0.0f, dir.y == 0 ? 1.0f : 0.0f, dir.z == 0 ? 1.0f : 0.0f, 0), R);
+					}
+					else
+					{
+						planeNormal = camera.GetAt();
+					}
+					XMStoreFloat4(&drag_plane, XMPlaneFromPointNormal(GetBoxHandlePosition(box_handle), XMVector3Normalize(planeNormal)));
+				}
+
+				const XMVECTOR plane = XMLoadFloat4(&drag_plane);
+				if (XMVectorGetX(XMVectorAbs(XMVector3Dot(XMPlaneNormalize(plane), rayDir))) < 0.001f)
+				{
+					if (!dragging)
+					{
+						state = TRANSLATOR_IDLE;
+					}
+					return;
+				}
+				const XMVECTOR intersection = XMPlaneIntersectLine(plane, rayOrigin, rayOrigin + rayDir * camera.zFarP);
+
+				if (!dragging)
+				{
+					dragStarted = true;
+					transform_start = transform;
+					XMStoreFloat3(&intersection_start, intersection);
+					matrices_start = matrices_current;
+				}
+
+				// Delta movement of the handle in box space:
+				XMFLOAT3 delta;
+				XMStoreFloat3(&delta, XMVector3TransformNormal(intersection - XMLoadFloat3(&intersection_start), R_inverse));
+				const float deltas[] = { delta.x, delta.y, delta.z };
+
+				// Handle offset from the anchor in box space at drag start:
+				const float anchors[] = { box_anchor.x, box_anchor.y, box_anchor.z };
+				const float mins[] = { box_min_start.x, box_min_start.y, box_min_start.z };
+				const float maxs[] = { box_max_start.x, box_max_start.y, box_max_start.z };
+				float offsets[3];
+				for (int i = 0; i < 3; ++i)
+				{
+					offsets[i] = (mins[i] + maxs[i]) * 0.5f + dirs[i] * (maxs[i] - mins[i]) * 0.5f - anchors[i];
+				}
+
+				float scale[] = { 1, 1, 1 };
+				if (wi::input::Down(wi::input::BUTTON::KEYBOARD_BUTTON_LSHIFT) || wi::input::Down(wi::input::BUTTON::KEYBOARD_BUTTON_RSHIFT))
+				{
+					// Uniform scaling: movement is projected onto the direction from anchor to handle
+					const float offset_sq = offsets[0] * offsets[0] + offsets[1] * offsets[1] + offsets[2] * offsets[2];
+					const float uniform = offset_sq > 0 ? (1 + (deltas[0] * offsets[0] + deltas[1] * offsets[1] + deltas[2] * offsets[2]) / offset_sq) : 1;
+					scale[0] = scale[1] = scale[2] = uniform;
+				}
+				else
+				{
+					for (int i = 0; i < 3; ++i)
+					{
+						if (dirs[i] != 0 && std::abs(offsets[i]) > 0)
+						{
+							scale[i] = (offsets[i] + deltas[i]) / offsets[i];
+						}
+					}
+				}
+				const bool uniform = scale[0] == scale[1] && scale[1] == scale[2];
+				for (int i = 0; i < 3; ++i)
+				{
+					if (wi::input::Down(wi::input::BUTTON::KEYBOARD_BUTTON_LCONTROL) || wi::input::Down(wi::input::BUTTON::KEYBOARD_BUTTON_RCONTROL))
+					{
+						// Snap mode:
+						if (dirs[i] != 0 || uniform)
+						{
+							scale[i] = std::max(scale_snap, std::round(scale[i] / scale_snap) * scale_snap);
+						}
+					}
+					scale[i] = std::max(0.001f, scale[i]); // no flipping or zero scale
+				}
+				box_scale = XMFLOAT3(scale[0], scale[1], scale[2]);
+
+				// Current box:
+				box_min = XMFLOAT3(anchors[0] + (mins[0] - anchors[0]) * scale[0], anchors[1] + (mins[1] - anchors[1]) * scale[1], anchors[2] + (mins[2] - anchors[2]) * scale[2]);
+				box_max = XMFLOAT3(anchors[0] + (maxs[0] - anchors[0]) * scale[0], anchors[1] + (maxs[1] - anchors[1]) * scale[1], anchors[2] + (maxs[2] - anchors[2]) * scale[2]);
+
+				// Scaling around the anchor in box space, applied to the selection relative to the translator transform:
+				//	The translator transform is kept unchanged, because scaling in rotated box space can't be expressed with it
+				const XMVECTOR A = XMLoadFloat3(&box_anchor);
+				const XMMATRIX M = R_inverse * XMMatrixTranslationFromVector(-A) * XMMatrixScaling(scale[0], scale[1], scale[2]) * XMMatrixTranslationFromVector(A) * R;
+				transform = transform_start;
+				const XMMATRIX T = XMLoadFloat4x4(&transform_start.world);
+				const XMMATRIX relative = T * M * XMMatrixInverse(nullptr, T);
+				matrices_current.resize(matrices_start.size());
+				for (size_t i = 0; i < matrices_start.size(); ++i)
+				{
+					XMStoreFloat4x4(&matrices_current[i], XMLoadFloat4x4(&matrices_start[i]) * relative);
+				}
+			}
+			else if (isRotator)
 			{
 				XMVECTOR intersection = XMPlaneIntersectLine(XMPlaneFromPointNormal(pos, XMLoadFloat3(&axis)), rayOrigin, rayOrigin + rayDir * camera.zFarP);
 
@@ -459,28 +689,12 @@ void Translator::Update(const CameraComponent& camera, const XMFLOAT4& currentMo
 				else
 				{
 					deltaV = intersection - intersectionPrev;
-
-					if (isScalator)
-					{
-						deltaV = XMVectorReplicate(XMVectorGetY(deltaV));
-					}
 				}
 
 				transform = transform_start;
 				if (isTranslator)
 				{
 					transform.Translate(deltaV);
-				}
-				if (isScalator)
-				{
-					deltaV = XMVector3TransformNormal(deltaV, GetMirrorMatrix(state, camera));
-					deltaV = XMVector3Rotate(deltaV, transform.GetRotationV());
-					XMFLOAT3 delta;
-					XMStoreFloat3(&delta, deltaV);
-					XMFLOAT3 scale = transform.GetScale();
-					scale = wi::math::Max(scale, XMFLOAT3(0.001f, 0.001f, 0.001f)); // no zero division
-					scale = XMFLOAT3((1.0f / scale.x) * (scale.x + delta.x), (1.0f / scale.y) * (scale.y + delta.y), (1.0f / scale.z) * (scale.z + delta.z));
-					transform.Scale(scale);
 				}
 
 				if (wi::input::Down(wi::input::BUTTON::KEYBOARD_BUTTON_LCONTROL) || wi::input::Down(wi::input::BUTTON::KEYBOARD_BUTTON_RCONTROL))
@@ -492,14 +706,8 @@ void Translator::Update(const CameraComponent& camera, const XMFLOAT4& currentMo
 						transform.translation_local.y = std::round(transform.translation_local.y / translate_snap) * translate_snap;
 						transform.translation_local.z = std::round(transform.translation_local.z / translate_snap) * translate_snap;
 					}
-					if (isScalator)
-					{
-						transform.scale_local.x = std::max(scale_snap, std::round(transform.scale_local.x / scale_snap) * scale_snap);
-						transform.scale_local.y = std::max(scale_snap, std::round(transform.scale_local.y / scale_snap) * scale_snap);
-						transform.scale_local.z = std::max(scale_snap, std::round(transform.scale_local.z / scale_snap) * scale_snap);
-					}
 				}
-				if (wi::input::Down(wi::input::BUTTON::KEYBOARD_BUTTON_LSHIFT) || wi::input::Down(wi::input::BUTTON::KEYBOARD_BUTTON_RSHIFT))
+				if (isTranslator && (wi::input::Down(wi::input::BUTTON::KEYBOARD_BUTTON_LSHIFT) || wi::input::Down(wi::input::BUTTON::KEYBOARD_BUTTON_RSHIFT)))
 				{
 					// Snap to surface mode:
 
@@ -620,6 +828,7 @@ void Translator::Draw(const CameraComponent& camera, const XMFLOAT4& currentMous
 	constexpr XMFLOAT4 highlight_color = XMFLOAT4(1, 0.6f, 0, 1);
 
 	// Axes:
+	if (!isScalator)
 	{
 		device->BindPipelineState(&pso_solidpart, cmd);
 
@@ -658,22 +867,11 @@ void Translator::Draw(const CameraComponent& camera, const XMFLOAT4& currentMous
 			constexpr uint32_t segmentCount = 18;
 			constexpr uint32_t cylinder_triangleCount = segmentCount * 2;
 			constexpr uint32_t cone_triangleCount = cylinder_triangleCount;
-			if (isTranslator)
-			{
-				vertexCount = (cylinder_triangleCount + cone_triangleCount) * 3;
-			}
-			else if (isScalator)
-			{
-				vertexCount = cylinder_triangleCount * 3 + arraysize(cubeVerts);
-			}
+			vertexCount = (cylinder_triangleCount + cone_triangleCount) * 3;
 			mem = device->AllocateGPU(sizeof(Vertex) * vertexCount, cmd);
 
 			constexpr float cone_length = 0.75f;
-			float cylinder_length = axis_length;
-			if (isTranslator)
-			{
-				cylinder_length -= cone_length;
-			}
+			const float cylinder_length = axis_length - cone_length;
 			uint8_t* dst = (uint8_t*)mem.data;
 			for (uint32_t i = 0; i < segmentCount; ++i)
 			{
@@ -693,7 +891,6 @@ void Translator::Draw(const CameraComponent& camera, const XMFLOAT4& currentMous
 					std::memcpy(dst, verts, sizeof(verts));
 					dst += sizeof(verts);
 				}
-				if (isTranslator)
 				{
 					// cone cap:
 					const float cone_radius = origin_size * tool_thickness;
@@ -710,20 +907,6 @@ void Translator::Draw(const CameraComponent& camera, const XMFLOAT4& currentMous
 				}
 			}
 
-			if (isScalator)
-			{
-				// cube cap:
-				for (uint32_t i = 0; i < arraysize(cubeVerts); ++i)
-				{
-					Vertex vert = cubeVerts[i];
-					const float cube_size = origin_size * tool_thickness;
-					vert.position.x = vert.position.x * cube_size + cylinder_length - cube_size;
-					vert.position.y = vert.position.y * cube_size;
-					vert.position.z = vert.position.z * cube_size;
-					std::memcpy(dst, &vert, sizeof(vert));
-					dst += sizeof(vert);
-				}
-			}
 		}
 
 		const GPUBuffer* vbs[] = {
@@ -822,8 +1005,207 @@ void Translator::Draw(const CameraComponent& camera, const XMFLOAT4& currentMous
 		device->Draw(vertexCount, 0, cmd);
 	}
 
+	// Scaling box:
+	if (isScalator)
+	{
+		const XMMATRIX R = XMLoadFloat3x3(&box_rotation);
+
+		// Lines are camera facing quads with constant width on screen:
+		auto bold_line = [&](const XMVECTOR& A, const XMVECTOR& B, Vertex* dst, float width = 0.2f, const XMFLOAT4& color = XMFLOAT4(1, 1, 1, 1)) {
+			const XMVECTOR side = XMVector3Normalize(XMVector3Cross(B - A, camera.GetAt()));
+			const XMVECTOR offset_a = side * GetBoxHandleSize(A, camera) * width;
+			const XMVECTOR offset_b = side * GetBoxHandleSize(B, camera) * width;
+			const XMVECTOR quad[] = { A - offset_a, A + offset_a, B + offset_b, A - offset_a, B + offset_b, B - offset_b };
+			for (int i = 0; i < arraysize(quad); ++i)
+			{
+				XMStoreFloat4(&dst[i].position, XMVectorSetW(quad[i], 1));
+				dst[i].color = color;
+			}
+		};
+
+		// Wire box:
+		{
+			device->BindPipelineState(&pso_solidpart, cmd);
+
+			constexpr uint32_t max_dashes = 64; // per half edge
+			GraphicsDevice::GPUAllocation mem = device->AllocateGPU(sizeof(Vertex) * 6 * max_dashes * 2 * 12, cmd);
+			Vertex* dst = (Vertex*)mem.data;
+			uint32_t vertexCount = 0;
+
+			const bool dashed = box_handle < 0 && !dragging;
+			const bool inside = IsCameraInsideBox(camera);
+			const float mins[] = { box_min.x, box_min.y, box_min.z };
+			const float maxs[] = { box_max.x, box_max.y, box_max.z };
+			for (int axis = 0; axis < 3; ++axis)
+			{
+				const int u = (axis + 1) % 3;
+				const int v = (axis + 2) % 3;
+				for (int i = 0; i < 4; ++i)
+				{
+					// edge along axis, on the corner of u and v sides:
+					const int sign_u = (i & 1) ? 1 : -1;
+					const int sign_v = (i & 2) ? 1 : -1;
+					float a[3], b[3];
+					a[axis] = mins[axis];
+					b[axis] = maxs[axis];
+					a[u] = b[u] = sign_u > 0 ? maxs[u] : mins[u];
+					a[v] = b[v] = sign_v > 0 ? maxs[v] : mins[v];
+					const XMVECTOR A = XMVector3TransformNormal(XMVectorSet(a[0], a[1], a[2], 0), R);
+					const XMVECTOR B = XMVector3TransformNormal(XMVectorSet(b[0], b[1], b[2], 0), R);
+
+					const bool visible = is2D || inside || IsBoxSideFacingCamera(u, sign_u, camera) || IsBoxSideFacingCamera(v, sign_v, camera);
+					const XMFLOAT4 color = XMFLOAT4(1, 1, 1, visible ? 1.0f : 0.3f);
+
+					if (!dashed)
+					{
+						bold_line(A, B, dst + vertexCount, 0.07f, color);
+						vertexCount += 6;
+						continue;
+					}
+
+					const XMVECTOR center = (A + B) * 0.5f;
+					const float half_length = XMVectorGetX(XMVector3Length(B - A)) * 0.5f;
+					if (half_length <= 0)
+						continue;
+					const XMVECTOR directions[] = { XMVector3Normalize(B - A), XMVector3Normalize(A - B) };
+					for (const XMVECTOR& direction : directions)
+					{
+						float position = 0;
+						for (uint32_t dash = 0; dash < max_dashes && position < half_length; ++dash)
+						{
+							const float period = GetBoxHandleSize(center + direction * position, camera) * 3;
+							const float dash_end = std::min(half_length, position + period * (dash == 0 ? 0.25f : 0.5f)); // the middle dash is shared by both halves
+							bold_line(center + direction * position, center + direction * dash_end, dst + vertexCount, 0.07f, color);
+							vertexCount += 6;
+							position = dash_end + period * 0.5f;
+						}
+					}
+				}
+			}
+
+			const GPUBuffer* vbs[] = {
+				&mem.buffer,
+			};
+			constexpr uint32_t strides[] = {
+				sizeof(Vertex),
+			};
+			const uint64_t offsets[] = {
+				mem.offset,
+			};
+			device->BindVertexBuffers(vbs, 0, arraysize(vbs), strides, offsets, cmd);
+
+			XMStoreFloat4x4(&sb.g_xTransform, VP);
+			sb.g_xColor = XMFLOAT4(1, 1, 1, 0.75f);
+			sb.g_xColor.w *= tool_opacity;
+			device->BindDynamicConstantBuffer(sb, CBSLOT_RENDERER_MISC, cmd);
+			device->Draw(vertexCount, 0, cmd);
+		}
+
+		// Interacted edge or face highlight:
+		const BOX_ELEMENT element = box_handle >= 0 ? GetBoxElement(box_handle) : BOX_ELEMENT_NONE;
+		if (element == BOX_ELEMENT_EDGE || element == BOX_ELEMENT_FACE)
+		{
+			device->BindPipelineState(&pso_solidpart, cmd);
+
+			Vertex verts[6 * 5]; // up to 4 bold lines + face quad
+			uint32_t vertexCount = 0;
+			XMFLOAT4 fill_color = highlight_color;
+			if (element == BOX_ELEMENT_EDGE)
+			{
+				XMVECTOR A, B;
+				GetBoxEdge(box_handle, A, B);
+				bold_line(A, B, verts);
+				vertexCount = 6;
+			}
+			else
+			{
+				XMVECTOR corners[4];
+				GetBoxFace(box_handle, corners);
+				for (int i = 0; i < 4; ++i)
+				{
+					bold_line(corners[i], corners[(i + 1) % 4], verts + vertexCount);
+					vertexCount += 6;
+				}
+			}
+
+			GraphicsDevice::GPUAllocation mem = device->AllocateGPU(sizeof(verts), cmd);
+			std::memcpy(mem.data, verts, sizeof(verts));
+			const GPUBuffer* vbs[] = {
+				&mem.buffer,
+			};
+			constexpr uint32_t strides[] = {
+				sizeof(Vertex),
+			};
+			const uint64_t offsets[] = {
+				mem.offset,
+			};
+			device->BindVertexBuffers(vbs, 0, arraysize(vbs), strides, offsets, cmd);
+
+			XMStoreFloat4x4(&sb.g_xTransform, VP);
+			sb.g_xColor = highlight_color;
+			sb.g_xColor.w *= tool_opacity;
+			device->BindDynamicConstantBuffer(sb, CBSLOT_RENDERER_MISC, cmd);
+			device->Draw(vertexCount, 0, cmd);
+
+			if (element == BOX_ELEMENT_FACE)
+			{
+				// Transparent side fill:
+				XMVECTOR corners[4];
+				GetBoxFace(box_handle, corners);
+				const XMVECTOR quad[] = { corners[0], corners[1], corners[2], corners[0], corners[2], corners[3] };
+				Vertex quad_verts[arraysize(quad)];
+				for (int i = 0; i < arraysize(quad); ++i)
+				{
+					XMStoreFloat4(&quad_verts[i].position, XMVectorSetW(quad[i], 1));
+					quad_verts[i].color = XMFLOAT4(1, 1, 1, 1);
+				}
+				GraphicsDevice::GPUAllocation mem_quad = device->AllocateGPU(sizeof(quad_verts), cmd);
+				std::memcpy(mem_quad.data, quad_verts, sizeof(quad_verts));
+				const GPUBuffer* vbs_quad[] = {
+					&mem_quad.buffer,
+				};
+				const uint64_t offsets_quad[] = {
+					mem_quad.offset,
+				};
+				device->BindVertexBuffers(vbs_quad, 0, arraysize(vbs_quad), strides, offsets_quad, cmd);
+				sb.g_xColor = highlight_color;
+				sb.g_xColor.w = 0.25f * tool_opacity;
+				device->BindDynamicConstantBuffer(sb, CBSLOT_RENDERER_MISC, cmd);
+				device->Draw(arraysize(quad_verts), 0, cmd);
+			}
+		}
+
+		// Corners are screen facing circles:
+		{
+			const XMMATRIX camera_rotation = XMLoadFloat3x3(&cam_tmp.rotationMatrix);
+			wi::font::Params fp;
+			fp.customRotation = &camera_rotation;
+			fp.customProjection = &VP;
+			fp.size = 32; // icon font render quality
+			fp.h_align = wi::font::WIFALIGN_CENTER;
+			fp.v_align = wi::font::WIFALIGN_CENTER;
+			fp.shadowColor = wi::Color(0, 0, 0, uint8_t(127 * tool_opacity));
+			fp.shadow_softness = 1;
+			for (int handle = 0; handle < box_handle_count; ++handle)
+			{
+				if (GetBoxElement(handle) != BOX_ELEMENT_CORNER)
+					continue;
+				if (dragging && handle != box_handle)
+					continue; // while dragging, only the dragged corner is shown
+				if (handle != box_handle && !IsBoxHandleVisible(handle, camera))
+					continue; // corners hidden behind the box are not shown, because they can't be picked
+				const XMVECTOR P = GetBoxHandlePosition(handle);
+				XMStoreFloat3(&fp.position, P);
+				fp.scaling = GetBoxHandleSize(P, camera) * 2 / fp.size;
+				fp.color = wi::Color::fromFloat4(handle == box_handle ? highlight_color : XMFLOAT4(1, 1, 1, 1));
+				fp.color.setA(uint8_t(255 * tool_opacity));
+				wi::font::Draw(ICON_SPLINE_NODE, fp, cmd);
+			}
+		}
+	}
+
 	// Origin:
-	if(!isRotator)
+	if (!isRotator && !isScalator)
 	{
 		device->BindPipelineState(&pso_solidpart, cmd);
 
@@ -960,7 +1342,7 @@ void Translator::Draw(const CameraComponent& camera, const XMFLOAT4& currentMous
 
 
 	// Axis texts:
-	if(!isRotator && !isLocalSpace)
+	if (!isRotator && !isScalator && !isLocalSpace)
 	{
 		char TEXT[3];
 		XMMATRIX R = XMLoadFloat3x3(&camera.rotationMatrix);
@@ -1180,7 +1562,7 @@ void Translator::Draw(const CameraComponent& camera, const XMFLOAT4& currentMous
 		}
 		if (isScalator)
 		{
-			snprintf(text, arraysize(text), "Scaling = %.2f, %.2f, %.2f", transform.scale_local.x / transform_start.scale_local.x, transform.scale_local.y / transform_start.scale_local.y, transform.scale_local.z / transform_start.scale_local.z);
+			snprintf(text, arraysize(text), "Scaling = %.2f, %.2f, %.2f\nSize = %.2f, %.2f, %.2f", box_scale.x, box_scale.y, box_scale.z, box_max.x - box_min.x, box_max.y - box_min.y, box_max.z - box_min.z);
 		}
 		params.shadowColor.setA(uint8_t(tool_opacity * 255.0f));
 		params.color.setA(uint8_t(tool_opacity * 255.0f));
@@ -1274,6 +1656,256 @@ void Translator::PostTranslate() const
 			}
 		}
 	}
+}
+
+void Translator::UpdateBox()
+{
+	const Scene& scene = *this->scene;
+
+	const XMMATRIX R = GetLocalRotation();
+	XMStoreFloat3x3(&box_rotation, R);
+	const XMMATRIX R_inverse = XMMatrixTranspose(R);
+
+	XMVECTOR _min = XMVectorReplicate(std::numeric_limits<float>::max());
+	XMVECTOR _max = XMVectorReplicate(std::numeric_limits<float>::lowest());
+	auto add_point = [&](const XMVECTOR& P) {
+		const XMVECTOR P_box = XMVector3TransformNormal(P, R_inverse);
+		_min = XMVectorMin(_min, P_box);
+		_max = XMVectorMax(_max, P_box);
+	};
+	auto add_aabb = [&](const AABB& aabb, const XMMATRIX& W) {
+		if (!aabb.IsValid())
+			return false;
+		for (int i = 0; i < 8; ++i)
+		{
+			const XMFLOAT3 corner = aabb.corner(i);
+			add_point(XMVector3Transform(XMLoadFloat3(&corner), W));
+		}
+		return true;
+	};
+	auto add_entity = [&](Entity entity) {
+		bool found = false;
+		if (scene.objects.Contains(entity))
+		{
+			const size_t index = scene.objects.GetIndex(entity);
+			const ObjectComponent& object = scene.objects[index];
+			const MeshComponent* mesh = scene.meshes.GetComponent(object.meshID);
+			if (mesh != nullptr && !mesh->IsSkinned() && !scene.softbodies.Contains(object.meshID) && index < scene.matrix_objects.size())
+			{
+				// Mesh bounds in object space give tight box in local space mode too:
+				found |= add_aabb(mesh->aabb, XMLoadFloat4x4(&scene.matrix_objects[index]));
+			}
+			if (!found && index < scene.aabb_objects.size())
+			{
+				found |= add_aabb(scene.aabb_objects[index], XMMatrixIdentity());
+			}
+		}
+		if (scene.lights.Contains(entity))
+		{
+			const size_t index = scene.lights.GetIndex(entity);
+			if (scene.lights[index].GetType() != LightComponent::DIRECTIONAL && index < scene.aabb_lights.size()) // directional light bounds are huge
+			{
+				found |= add_aabb(scene.aabb_lights[index], XMMatrixIdentity());
+			}
+		}
+		if (scene.decals.Contains(entity))
+		{
+			const size_t index = scene.decals.GetIndex(entity);
+			if (index < scene.aabb_decals.size())
+			{
+				found |= add_aabb(scene.aabb_decals[index], XMMatrixIdentity());
+			}
+		}
+		if (scene.probes.Contains(entity))
+		{
+			const size_t index = scene.probes.GetIndex(entity);
+			if (index < scene.aabb_probes.size())
+			{
+				found |= add_aabb(scene.aabb_probes[index], XMMatrixIdentity());
+			}
+		}
+		if (!found)
+		{
+			const TransformComponent* transform_selected = scene.transforms.GetComponent(entity);
+			if (transform_selected != nullptr)
+			{
+				add_point(transform_selected->GetPositionV());
+			}
+		}
+	};
+
+	// Selected entities and all their descendants are included in the box:
+	for (Entity entity : selectedEntitiesLookup)
+	{
+		add_entity(entity);
+	}
+	for (size_t i = 0; i < scene.hierarchy.GetCount(); ++i)
+	{
+		const Entity entity = scene.hierarchy.GetEntity(i);
+		if (selectedEntitiesLookup.count(entity) > 0)
+			continue;
+		Entity parent = scene.hierarchy[i].parentID;
+		while (parent != INVALID_ENTITY)
+		{
+			if (selectedEntitiesLookup.count(parent) > 0)
+			{
+				add_entity(entity);
+				break;
+			}
+			const HierarchyComponent* parent_hierarchy = scene.hierarchy.GetComponent(parent);
+			parent = parent_hierarchy != nullptr ? parent_hierarchy->parentID : INVALID_ENTITY;
+		}
+	}
+
+	if (XMVectorGetX(_min) > XMVectorGetX(_max))
+	{
+		// nothing was found, use the translator position
+		_min = _max = XMVector3TransformNormal(transform.GetPositionV(), R_inverse);
+	}
+	XMStoreFloat3(&box_min, _min);
+	XMStoreFloat3(&box_max, _max);
+
+	// Flat axes are inflated so that handles don't overlap, and they will be scaled around the center:
+	float* mins[] = { &box_min.x, &box_min.y, &box_min.z };
+	float* maxs[] = { &box_max.x, &box_max.y, &box_max.z };
+	for (int i = 0; i < 3; ++i)
+	{
+		box_flat[i] = (*maxs[i] - *mins[i]) < 0.001f;
+		if (box_flat[i])
+		{
+			const float center = (*mins[i] + *maxs[i]) * 0.5f;
+			*mins[i] = center - dist;
+			*maxs[i] = center + dist;
+		}
+	}
+}
+Translator::BOX_ELEMENT Translator::GetBoxElement(int handle) const
+{
+	if (handle < 0 || handle >= box_handle_count || handle == box_handle_center)
+		return BOX_ELEMENT_NONE;
+	const XMINT3 dir = GetBoxHandleDirection(handle);
+	if (is2D)
+	{
+		if (dir.z != 0)
+			return BOX_ELEMENT_NONE; // 2D mode can only scale on XY
+		return (std::abs(dir.x) + std::abs(dir.y)) == 2 ? BOX_ELEMENT_CORNER : BOX_ELEMENT_EDGE;
+	}
+	switch (std::abs(dir.x) + std::abs(dir.y) + std::abs(dir.z))
+	{
+	case 3:
+		return BOX_ELEMENT_CORNER;
+	case 2:
+		return BOX_ELEMENT_EDGE;
+	default:
+		return BOX_ELEMENT_FACE;
+	}
+}
+void Translator::GetBoxEdge(int handle, XMVECTOR& A, XMVECTOR& B) const
+{
+	const XMINT3 dir = GetBoxHandleDirection(handle);
+	const XMMATRIX R = XMLoadFloat3x3(&box_rotation);
+	XMFLOAT3 a = box_min;
+	XMFLOAT3 b = box_max;
+	float* pa[] = { &a.x, &a.y, &a.z };
+	float* pb[] = { &b.x, &b.y, &b.z };
+	const int dirs[] = { dir.x, dir.y, dir.z };
+	for (int i = 0; i < 3; ++i)
+	{
+		const bool along = dirs[i] == 0 && !(is2D && i == 2);
+		if (!along)
+		{
+			const float value = dirs[i] > 0 ? *pb[i] : (dirs[i] < 0 ? *pa[i] : (*pa[i] + *pb[i]) * 0.5f);
+			*pa[i] = value;
+			*pb[i] = value;
+		}
+	}
+	A = XMVector3TransformNormal(XMLoadFloat3(&a), R);
+	B = XMVector3TransformNormal(XMLoadFloat3(&b), R);
+}
+void Translator::GetBoxFace(int handle, XMVECTOR corners[4]) const
+{
+	const XMINT3 dir = GetBoxHandleDirection(handle);
+	const XMMATRIX R = XMLoadFloat3x3(&box_rotation);
+	const int dirs[] = { dir.x, dir.y, dir.z };
+	const float mins[] = { box_min.x, box_min.y, box_min.z };
+	const float maxs[] = { box_max.x, box_max.y, box_max.z };
+	int axis = 0;
+	while (dirs[axis] == 0)
+		axis++;
+	const int u = (axis + 1) % 3;
+	const int v = (axis + 2) % 3;
+	const float uv[4][2] = { {0,0}, {1,0}, {1,1}, {0,1} };
+	for (int i = 0; i < 4; ++i)
+	{
+		float p[3];
+		p[axis] = dirs[axis] > 0 ? maxs[axis] : mins[axis];
+		p[u] = uv[i][0] > 0 ? maxs[u] : mins[u];
+		p[v] = uv[i][1] > 0 ? maxs[v] : mins[v];
+		corners[i] = XMVector3TransformNormal(XMVectorSet(p[0], p[1], p[2], 0), R);
+	}
+}
+XMVECTOR Translator::GetBoxHandlePosition(int handle) const
+{
+	const XMINT3 dir = GetBoxHandleDirection(handle);
+	const XMVECTOR _min = XMLoadFloat3(&box_min);
+	const XMVECTOR _max = XMLoadFloat3(&box_max);
+	const XMVECTOR center = (_min + _max) * 0.5f;
+	const XMVECTOR extent = (_max - _min) * 0.5f;
+	const XMVECTOR P_box = center + extent * XMVectorSet((float)dir.x, (float)dir.y, (float)dir.z, 0);
+	return XMVector3TransformNormal(P_box, XMLoadFloat3x3(&box_rotation));
+}
+float Translator::GetBoxHandleSize(const XMVECTOR& position, const wi::scene::CameraComponent& camera) const
+{
+	const float screen_dist = is2D ? (camera.ortho_vertical_size * 0.025f) : std::max(XMVectorGetX(XMVector3Length(position - camera.GetEye())) * 0.05f, 0.0001f) * tool_scale;
+	return screen_dist * 0.35f * tool_thickness;
+}
+bool Translator::IsCameraInsideBox(const wi::scene::CameraComponent& camera) const
+{
+	if (camera.IsOrtho())
+		return false;
+	XMFLOAT3 eye;
+	XMStoreFloat3(&eye, XMVector3TransformNormal(camera.GetEye(), XMMatrixTranspose(XMLoadFloat3x3(&box_rotation))));
+	return
+		eye.x > box_min.x && eye.x < box_max.x &&
+		eye.y > box_min.y && eye.y < box_max.y &&
+		eye.z > box_min.z && eye.z < box_max.z;
+}
+bool Translator::IsBoxSideFacingCamera(int axis, int sign, const wi::scene::CameraComponent& camera) const
+{
+	const XMMATRIX R = XMLoadFloat3x3(&box_rotation);
+	float n[3] = {};
+	n[axis] = (float)sign;
+	const XMVECTOR N = XMVector3TransformNormal(XMVectorSet(n[0], n[1], n[2], 0), R);
+	if (camera.IsOrtho())
+	{
+		return XMVectorGetX(XMVector3Dot(N, camera.GetAt())) < 0;
+	}
+	const float mins[] = { box_min.x, box_min.y, box_min.z };
+	const float maxs[] = { box_max.x, box_max.y, box_max.z };
+	float p[3];
+	for (int i = 0; i < 3; ++i)
+	{
+		p[i] = (mins[i] + maxs[i]) * 0.5f;
+	}
+	p[axis] = sign > 0 ? maxs[axis] : mins[axis];
+	const XMVECTOR P = XMVector3TransformNormal(XMVectorSet(p[0], p[1], p[2], 0), R);
+	return XMVectorGetX(XMVector3Dot(N, camera.GetEye() - P)) > 0;
+}
+bool Translator::IsBoxHandleVisible(int handle, const wi::scene::CameraComponent& camera) const
+{
+	const BOX_ELEMENT element = GetBoxElement(handle);
+	if (element == BOX_ELEMENT_NONE)
+		return false;
+	if (is2D)
+		return true; // the box is seen from the front, everything is visible
+	if (IsCameraInsideBox(camera))
+		return element != BOX_ELEMENT_FACE; // from inside the sides are not interactive, so the objects inside can be selected
+	// Visible if it is on any side that faces the camera:
+	const XMINT3 dir = GetBoxHandleDirection(handle);
+	return
+		(dir.x != 0 && IsBoxSideFacingCamera(0, dir.x, camera)) ||
+		(dir.y != 0 && IsBoxSideFacingCamera(1, dir.y, camera)) ||
+		(dir.z != 0 && IsBoxSideFacingCamera(2, dir.z, camera));
 }
 
 XMMATRIX Translator::GetMirrorMatrix(TRANSLATOR_STATE state, const CameraComponent& camera) const

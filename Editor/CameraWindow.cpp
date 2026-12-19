@@ -256,10 +256,14 @@ void CameraWindow::Create(EditorComponent* _editor)
 	orthoCheckBox.SetPos(XMFLOAT2(x, y += step));
 	orthoCheckBox.SetCheck(editor->GetCurrentEditorScene().camera.IsOrtho());
 	orthoCheckBox.OnClick([this](wi::gui::EventArgs args) {
-		Scene& scene = editor->GetCurrentScene();
+		if (editor->is_2D_mode)
+		{
+			orthoCheckBox.SetCheck(true);
+			return;
+		}
 		CameraComponent& camera = editor->GetCurrentEditorScene().camera;
 		camera.SetOrtho(args.bValue);
-		camera.ortho_vertical_size = camera.ComputeOrthoVerticalSizeFromPerspective(wi::math::Length(camera.Eye)); // camera distance from origin
+		camera.ortho_vertical_size = camera.ComputeOrthoVerticalSizeFromPerspective(editor->GetCameraFocusDistance());
 	});
 	AddWidget(&orthoCheckBox);
 

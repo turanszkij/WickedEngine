@@ -272,6 +272,8 @@ public:
 
 	void Set2DMode(bool value);
 
+	float GetCameraFocusDistance();
+
 	struct FontData
 	{
 		std::string name;
