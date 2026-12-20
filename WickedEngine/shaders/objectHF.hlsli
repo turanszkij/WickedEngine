@@ -323,8 +323,7 @@ struct PixelInput
 	precise float4 pos : SV_Position;
 
 #ifdef OBJECTSHADER_USE_COLOR
-	// Note: float4 instead of half4 because AMD mesh shader driver issue
-	float4 color : COLOR;
+	half4 color : COLOR;
 #endif // OBJECTSHADER_USE_COLOR
 
 #ifndef OBJECTSHADER_USE_PER_PRIMITIVE_ATTRIBUTES // Per-primitive params are handled separately by mesh shader in prepass
@@ -343,7 +342,7 @@ struct PixelInput
 
 #ifdef OBJECTSHADER_USE_COMMON
 	float2 atl : ATLAS;
-	float2 ao_wet : COMMON;
+	half2 ao_wet : COMMON;
 #endif // OBJECTSHADER_USE_COMMON
 
 #ifdef OBJECTSHADER_USE_TANGENT
