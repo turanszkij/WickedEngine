@@ -1306,6 +1306,9 @@ void LoadShaders()
 		wi::jobsystem::Execute(mesh_shader_ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::MS, shaders[MSTYPE_OBJECT], "objectMS.cso"); });
 		wi::jobsystem::Execute(mesh_shader_ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::MS, shaders[MSTYPE_OBJECT_PREPASS], "objectMS_prepass.cso"); });
 		wi::jobsystem::Execute(mesh_shader_ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::MS, shaders[MSTYPE_OBJECT_PREPASS_ALPHATEST], "objectMS_prepass_alphatest.cso"); });
+		wi::jobsystem::Execute(mesh_shader_ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_OBJECT_PREPASS_MESHSHADER], "objectPS_prepass_meshshader.cso"); });
+		wi::jobsystem::Execute(mesh_shader_ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_OBJECT_PREPASS_ALPHATEST_MESHSHADER], "objectPS_prepass_alphatest_meshshader.cso"); });
+		wi::jobsystem::Execute(mesh_shader_ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_OBJECT_PREPASS_DEPTHONLY_ALPHATEST_MESHSHADER], "objectPS_prepass_depthonly_alphatest_meshshader.cso"); });
 
 		wi::jobsystem::Execute(mesh_shader_ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::MS, shaders[MSTYPE_SHADOW], "shadowMS.cso"); });
 		wi::jobsystem::Execute(mesh_shader_ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::MS, shaders[MSTYPE_SHADOW_ALPHATEST], "shadowMS_alphatest.cso"); });
@@ -1993,6 +1996,24 @@ void LoadShaders()
 									}
 
 									SHADERTYPE realPS = GetPSTYPE((RENDERPASS)renderPass, tessellation, alphatest, transparency, (MaterialComponent::SHADERTYPE)shaderType);
+									if (mesh_shader)
+									{
+										// Mesh shader prepass reads the primitive ID from SV_PrimitiveID instead of the provoking vertex
+										switch (realPS)
+										{
+										case PSTYPE_OBJECT_PREPASS:
+											realPS = PSTYPE_OBJECT_PREPASS_MESHSHADER;
+											break;
+										case PSTYPE_OBJECT_PREPASS_ALPHATEST:
+											realPS = PSTYPE_OBJECT_PREPASS_ALPHATEST_MESHSHADER;
+											break;
+										case PSTYPE_OBJECT_PREPASS_DEPTHONLY_ALPHATEST:
+											realPS = PSTYPE_OBJECT_PREPASS_DEPTHONLY_ALPHATEST_MESHSHADER;
+											break;
+										default:
+											break;
+										}
+									}
 #ifdef __APPLE__
 									if (mesh_shader && realPS == SHADERTYPE_COUNT)
 									{

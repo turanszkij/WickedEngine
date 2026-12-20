@@ -1,0 +1,2 @@
+#define OBJECTSHADER_MESH_SHADER_PS
+#include "objectPS_prepass_depthonly_alphatest.hlsl"

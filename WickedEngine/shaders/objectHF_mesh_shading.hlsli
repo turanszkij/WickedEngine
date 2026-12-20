@@ -102,9 +102,9 @@ void main(uint3 Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 	if (visible)
 	{
 		ShaderClusterBounds bounds = bindless_structured_cluster_bounds[descriptor_index(geometry.vb_bou)][meshletID];
-		if (geometry.vb_pre >= 0)
+		if (geometry.vb_pre >= 0 || GetMaterial().IsUsingWind())
 		{
-			// when object is skinned, we take the whole instance bounds, because skinned meshlet transforms are not computed
+			// when object is skinned or wind-animated, we take the whole instance bounds, because animated meshlets can move outside their rest-pose bounds
 			bounds.sphere.center = inst.center;
 			bounds.sphere.radius = inst.radius;
 		}
@@ -209,14 +209,15 @@ void main(uint3 Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 
 #ifdef OBJECTSHADER_COMPILE_MS
 
+// User-defined per-primitive attributes can't be linked to the pixel shader on Vulkan from HLSL (DXC #6862), only system values
 struct PrimitiveAttributes
 {
-#if defined(OBJECTSHADER_USE_INSTANCEINDEX) || defined(OBJECTSHADER_USE_DITHERING) || defined(OBJECTSHADER_USE_CAMERAINDEX)
+#if defined(OBJECTSHADER_USE_POI) && !defined(OBJECTSHADER_POI_PER_VERTEX)
 	uint poi : INSTANCEPOINTER;
-#endif // OBJECTSHADER_USE_INSTANCEINDEX || OBJECTSHADER_USE_DITHERING || OBJECTSHADER_USE_CAMERAINDEX
+#endif // OBJECTSHADER_USE_POI && !OBJECTSHADER_POI_PER_VERTEX
 
 #if defined(OBJECTSHADER_LAYOUT_PREPASS) || defined(OBJECTSHADER_LAYOUT_PREPASS_TEX)
-	uint primitiveID : PRIMITIVEID;
+	uint primitiveID : SV_PrimitiveID;
 #endif // defined(OBJECTSHADER_LAYOUT_PREPASS) || defined(OBJECTSHADER_LAYOUT_PREPASS_TEX)
 
 #ifdef OBJECTSHADER_USE_RENDERTARGETARRAYINDEX
@@ -239,7 +240,7 @@ void main(
 	in payload AmplificationPayload amplification_payload,
 	out indices uint3 triangles[MESHLET_TRIANGLE_COUNT],
 	out vertices PixelInput verts[MESHLET_VERTEX_COUNT]
-#if defined(OBJECTSHADER_LAYOUT_PREPASS) || defined(OBJECTSHADER_LAYOUT_PREPASS_TEX) || defined(OBJECTSHADER_USE_INSTANCEINDEX) || defined(OBJECTSHADER_USE_DITHERING) || defined(OBJECTSHADER_USE_RENDERTARGETARRAYINDEX) || defined(OBJECTSHADER_USE_VIEWPORTARRAYINDEX)
+#if defined(OBJECTSHADER_LAYOUT_PREPASS) || defined(OBJECTSHADER_LAYOUT_PREPASS_TEX) || defined(OBJECTSHADER_USE_RENDERTARGETARRAYINDEX) || defined(OBJECTSHADER_USE_VIEWPORTARRAYINDEX) || (defined(OBJECTSHADER_USE_POI) && !defined(OBJECTSHADER_POI_PER_VERTEX))
 	,out primitives PrimitiveAttributes primitives[MESHLET_TRIANGLE_COUNT]
 #endif
 	)
@@ -254,8 +255,10 @@ void main(
 	else
 	{
 		// Sparse visibility bitmask: need to find the SV_GroupID-th visible bit
+		//	The prefix count is computed from the bitmask instead of WavePrefixCountBits, because the wave size or
+		//	lane mapping can differ from the declared group size (AMD), and then no thread would write shared_groupMeshletIndex
 		const bool threadValidBit = amplification_payload.meshlets & (1u << groupIndex);
-		const uint prefixActiveBits = WavePrefixCountBits(threadValidBit);
+		const uint prefixActiveBits = countbits(amplification_payload.meshlets & ((1u << groupIndex) - 1u));
 		if (threadValidBit && prefixActiveBits == Gid)
 			shared_groupMeshletIndex = groupIndex;
 		GroupMemoryBarrierWithGroupSync();
@@ -265,9 +268,12 @@ void main(
 	const uint meshletID = amplification_payload.meshletGroupOffset + groupMeshletIndex;
 	ShaderGeometry geometry = GetMesh();
 	ShaderCluster cluster = bindless_structured_cluster[descriptor_index(geometry.vb_clu)][meshletID];
-	SetMeshOutputCounts(cluster.vertexCount, cluster.triangleCount);
+	// Output counts above the declared maximums are undefined behaviour (can hang the GPU), so clamp them
+	const uint vertexCount = min(cluster.vertexCount, MESHLET_VERTEX_COUNT);
+	const uint triangleCount = min(cluster.triangleCount, MESHLET_TRIANGLE_COUNT);
+	SetMeshOutputCounts(vertexCount, triangleCount);
 
-	for (uint vi = groupIndex; vi < cluster.vertexCount; vi += MS_GROUPSIZE)
+	for (uint vi = groupIndex; vi < vertexCount; vi += MS_GROUPSIZE)
 	{
 		uint vertexID = cluster.vertices[vi];
 
@@ -282,14 +288,14 @@ void main(
 	ShaderMeshInstance inst = load_instance(poi.GetInstanceIndex());
 	const uint frustum_index = poi.GetCameraIndex();
 	
-	for (uint ti = groupIndex; ti < cluster.triangleCount; ti += MS_GROUPSIZE)
+	for (uint ti = groupIndex; ti < triangleCount; ti += MS_GROUPSIZE)
 	{
 		triangles[ti] = cluster.triangles[ti].tri();
-		
-#if defined(OBJECTSHADER_USE_INSTANCEINDEX) || defined(OBJECTSHADER_USE_DITHERING) || defined(OBJECTSHADER_USE_CAMERAINDEX)
+
+#if defined(OBJECTSHADER_USE_POI) && !defined(OBJECTSHADER_POI_PER_VERTEX)
 		primitives[ti].poi = poi.data;
-#endif // defined(OBJECTSHADER_USE_INSTANCEINDEX) || defined(OBJECTSHADER_USE_DITHERING) || defined(OBJECTSHADER_USE_CAMERAINDEX)
-		
+#endif // OBJECTSHADER_USE_POI && !OBJECTSHADER_POI_PER_VERTEX
+
 #if defined(OBJECTSHADER_LAYOUT_PREPASS) || defined(OBJECTSHADER_LAYOUT_PREPASS_TEX)
 		PrimitiveID prim;
 		prim.init();

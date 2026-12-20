@@ -314,27 +314,44 @@ struct VertexSurface
 	}
 };
 
+#if defined(OBJECTSHADER_USE_INSTANCEINDEX) || defined(OBJECTSHADER_USE_DITHERING) || defined(OBJECTSHADER_USE_CAMERAINDEX)
+#define OBJECTSHADER_USE_POI
+#ifdef __spirv__
+// Vulkan: user-defined per-primitive attributes can't be linked to the pixel shader from HLSL (DXC #6862),
+//	so the mesh shader exports the instance pointer per vertex instead (it is uniform per meshlet).
+//	DX12 keeps it per primitive, because AMD drivers return invalid values for per-vertex integer outputs there.
+#define OBJECTSHADER_POI_PER_VERTEX
+#endif // __spirv__
+#endif // OBJECTSHADER_USE_INSTANCEINDEX || OBJECTSHADER_USE_DITHERING || OBJECTSHADER_USE_CAMERAINDEX
+
+// Interpolants are kept full precision (no half / min16float), because AMD drivers on DX12 mishandle
+//	min precision attributes passed from mesh shader to pixel shader: https://github.com/turanszkij/WickedEngine/issues/1803
 struct PixelInput
 {
 	precise float4 pos : SV_Position;
 
 #ifdef OBJECTSHADER_USE_COLOR
-	half4 color : COLOR;
+	float4 color : COLOR;
 #endif // OBJECTSHADER_USE_COLOR
 	
-#ifndef OBJECTSHADER_COMPILE_MS // Per-primitive params are handled separately by mesh shader
-#if defined(OBJECTSHADER_USE_INSTANCEINDEX) || defined(OBJECTSHADER_USE_DITHERING) || defined(OBJECTSHADER_USE_CAMERAINDEX)
+	// Mesh shader exports the instance pointer per primitive on DX12 and per vertex on Vulkan (OBJECTSHADER_POI_PER_VERTEX)
+#if defined(OBJECTSHADER_USE_POI) && (!defined(OBJECTSHADER_COMPILE_MS) || defined(OBJECTSHADER_POI_PER_VERTEX))
 	uint poi : INSTANCEPOINTER;
-#endif // OBJECTSHADER_USE_INSTANCEINDEX || OBJECTSHADER_USE_DITHERING || OBJECTSHADER_USE_CAMERAINDEX
+#endif // OBJECTSHADER_USE_POI
 
+#ifndef OBJECTSHADER_COMPILE_MS // Per-primitive params are handled separately by mesh shader
 #if defined(PREPASS)
+#ifdef OBJECTSHADER_MESH_SHADER_PS
+	uint primitiveID : SV_PrimitiveID; // written per primitive by the mesh shader
+#else
 	uint primitiveID : PRIMITIVEID;
+#endif // OBJECTSHADER_MESH_SHADER_PS
 #endif // defined(PREPASS)
 #endif // OBJECTSHADER_COMPILE_MS
 
 #ifdef OBJECTSHADER_USE_COMMON
 	float2 atl : ATLAS;
-	half2 ao_wet : COMMON;
+	float2 ao_wet : COMMON;
 #endif // OBJECTSHADER_USE_COMMON
 
 #ifdef OBJECTSHADER_USE_UVSETS
@@ -467,14 +484,14 @@ PixelInput vertex_to_pixel_export(VertexInput input)
 	Out.tan = surface.tangent;
 #endif // OBJECTSHADER_USE_TANGENT
 
+#if defined(OBJECTSHADER_USE_POI) && (!defined(OBJECTSHADER_COMPILE_MS) || defined(OBJECTSHADER_POI_PER_VERTEX))
+	Out.poi = input.GetInstancePointer().data;
+#endif // OBJECTSHADER_USE_POI
+
 // Per-primitive attribute export can go below here (excluded in mesh shaders)
 
 #ifndef OBJECTSHADER_COMPILE_MS
 
-#if defined(OBJECTSHADER_USE_INSTANCEINDEX) || defined(OBJECTSHADER_USE_DITHERING) || defined(OBJECTSHADER_USE_CAMERAINDEX)
-	Out.poi = input.GetInstancePointer().data;
-#endif // OBJECTSHADER_USE_INSTANCEINDEX || OBJECTSHADER_USE_DITHERING || OBJECTSHADER_USE_CAMERAINDEX
-	
 #if defined(PREPASS) && defined(OBJECTSHADER_USE_PROVOKING_INDEX_BUFFER)
 	Out.primitiveID = input.GetPrimitiveID();
 #endif // defined(PREPASS) && defined(OBJECTSHADER_USE_PROVOKING_INDEX_BUFFER)

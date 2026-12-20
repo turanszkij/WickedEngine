@@ -566,23 +566,27 @@ namespace wi
 		// Check whether reprojected depth is required:
 		if (!first_frame && wi::renderer::IsMeshShaderAllowed() && wi::renderer::IsMeshletOcclusionCullingEnabled())
 		{
-			TextureDesc desc;
-			desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
-			desc.format = Format::R16_UNORM;
-			desc.width = internalResolution.x;
-			desc.height = internalResolution.y;
-			desc.mip_levels = GetMipCount(desc.width, desc.height, 1, 4);
-			desc.layout = ResourceState::SHADER_RESOURCE_COMPUTE;
-			device->CreateTexture(&desc, nullptr, &reprojectedDepth);
-			device->SetName(&reprojectedDepth, "renderpath3D.reprojectedDepth");
-
-			for (uint32_t i = 0; i < reprojectedDepth.desc.mip_levels; ++i)
+			// Created only once, ResizeBuffers() clears it on resolution change
+			if (!reprojectedDepth.IsValid())
 			{
-				int subresource_index;
-				subresource_index = device->CreateSubresource(&reprojectedDepth, SubresourceType::SRV, 0, 1, i, 1);
-				assert(subresource_index == i);
-				subresource_index = device->CreateSubresource(&reprojectedDepth, SubresourceType::UAV, 0, 1, i, 1);
-				assert(subresource_index == i);
+				TextureDesc desc;
+				desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
+				desc.format = Format::R16_UNORM;
+				desc.width = internalResolution.x;
+				desc.height = internalResolution.y;
+				desc.mip_levels = GetMipCount(desc.width, desc.height, 1, 4);
+				desc.layout = ResourceState::SHADER_RESOURCE_COMPUTE;
+				device->CreateTexture(&desc, nullptr, &reprojectedDepth);
+				device->SetName(&reprojectedDepth, "renderpath3D.reprojectedDepth");
+
+				for (uint32_t i = 0; i < reprojectedDepth.desc.mip_levels; ++i)
+				{
+					int subresource_index;
+					subresource_index = device->CreateSubresource(&reprojectedDepth, SubresourceType::SRV, 0, 1, i, 1);
+					assert(subresource_index == i);
+					subresource_index = device->CreateSubresource(&reprojectedDepth, SubresourceType::UAV, 0, 1, i, 1);
+					assert(subresource_index == i);
+				}
 			}
 		}
 		else
@@ -963,8 +967,10 @@ namespace wi
 
 			if (reprojectedDepth.IsValid())
 			{
+				// depthBuffer_Copy1 holds the previous frame's depth at this point (swapped in Update()),
+				//	matching camera.previous_inverse_view_projection used for the reprojection
 				wi::renderer::ComputeReprojectedDepthPyramid(
-					depthBuffer_Copy,
+					depthBuffer_Copy1,
 					rtVelocity,
 					reprojectedDepth,
 					cmd
