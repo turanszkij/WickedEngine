@@ -244,6 +244,7 @@ void main(
 {
 	// Scan for group-relative visible meshlet bit that matches current groupID:
 	uint groupMeshletIndex = 0;
+	[branch]
 	if (amplification_payload.meshlets == ~0u)
 	{
 		// Full visibility bitmask: no need to search, every group of mesh shader maps to every thread of amplification shader
@@ -254,6 +255,7 @@ void main(
 		// Sparse visibility bitmask: need to find the SV_GroupID-th visible bit
 		const bool threadValidBit = amplification_payload.meshlets & (1u << groupIndex);
 		const uint prefixActiveBits = WavePrefixCountBits(threadValidBit);
+		[branch]
 		if (threadValidBit && prefixActiveBits == Gid)
 			shared_groupMeshletIndex = groupIndex;
 		GroupMemoryBarrierWithGroupSync();

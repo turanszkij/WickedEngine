@@ -154,7 +154,7 @@ namespace wi::shadercompiler
 			//L"-flegacy-macro-expansion",
 			//L"-no-legacy-cbuf-layout",
 			//L"-pack-optimized", // this has problem with tessellation shaders: https://github.com/microsoft/DirectXShaderCompiler/issues/3362
-			//L"-all-resources-bound",
+			L"-all-resources-bound",
 			//L"-Gis", // Force IEEE strictness
 			//L"-Gec", // Enable backward compatibility mode
 			//L"-Ges", // Enable strict mode
@@ -191,6 +191,7 @@ namespace wi::shadercompiler
 			args.push_back(L"-fvk-use-dx-layout");
 			args.push_back(L"-fvk-use-dx-position-w");
 			args.push_back(L"-fspv-use-unknown-image-format");
+			args.push_back(L"-fspv-reduce-load-size");
 			args.push_back(L"-fvk-b-shift"); args.push_back(std::to_wstring((int)wi::graphics::GraphicsDevice_Vulkan::VULKAN_BINDING_SHIFT_B)); args.push_back(L"0");
 			args.push_back(L"-fvk-t-shift"); args.push_back(std::to_wstring((int)wi::graphics::GraphicsDevice_Vulkan::VULKAN_BINDING_SHIFT_T)); args.push_back(L"0");
 			args.push_back(L"-fvk-u-shift"); args.push_back(std::to_wstring((int)wi::graphics::GraphicsDevice_Vulkan::VULKAN_BINDING_SHIFT_U)); args.push_back(L"0");
