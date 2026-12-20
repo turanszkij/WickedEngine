@@ -114,8 +114,10 @@ void main(uint3 Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 			bounds.sphere.radius *= inst.GetSize();
 		}
 
+		const float3 view_position = -mul(float3(camera.view._14, camera.view._24, camera.view._34), (float3x3)camera.view);
+
 		// Only allow culling when camera is not inside:
-		if (distance(camera.position, bounds.sphere.center) > bounds.sphere.radius)
+		if (camera.IsOrtho() || distance(view_position, bounds.sphere.center) > bounds.sphere.radius)
 		{
 		
 #ifdef CONE_CULLING
@@ -123,13 +125,14 @@ void main(uint3 Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 			{
 				// Cone culling:
 				bounds.cone_axis = mul(inst.transformRaw.GetMatrixAdjoint(), bounds.cone_axis);
+				bounds.cone_axis = any(bounds.cone_axis) ? normalize(bounds.cone_axis) : 0;
 				if (camera.IsOrtho())
 				{
 					visible &= dot(camera.forward, bounds.cone_axis) < bounds.cone_cutoff;
 				}
 				else
 				{
-					visible &= dot(bounds.sphere.center - camera.position, bounds.cone_axis) < bounds.cone_cutoff * length(bounds.sphere.center - camera.position) + bounds.sphere.radius;
+					visible &= dot(bounds.sphere.center - view_position, bounds.cone_axis) < bounds.cone_cutoff * length(bounds.sphere.center - view_position) + bounds.sphere.radius;
 				}
 			}
 #endif // CONE_CULLING
@@ -211,13 +214,9 @@ void main(uint3 Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 
 struct PrimitiveAttributes
 {
-#if defined(OBJECTSHADER_USE_INSTANCEINDEX) || defined(OBJECTSHADER_USE_DITHERING) || defined(OBJECTSHADER_USE_CAMERAINDEX)
-	uint poi : INSTANCEPOINTER;
-#endif // OBJECTSHADER_USE_INSTANCEINDEX || OBJECTSHADER_USE_DITHERING || OBJECTSHADER_USE_CAMERAINDEX
-
-#if defined(OBJECTSHADER_LAYOUT_PREPASS) || defined(OBJECTSHADER_LAYOUT_PREPASS_TEX)
+#ifdef OBJECTSHADER_USE_PER_PRIMITIVE_ATTRIBUTES
 	uint primitiveID : PRIMITIVEID;
-#endif // defined(OBJECTSHADER_LAYOUT_PREPASS) || defined(OBJECTSHADER_LAYOUT_PREPASS_TEX)
+#endif // OBJECTSHADER_USE_PER_PRIMITIVE_ATTRIBUTES
 
 #ifdef OBJECTSHADER_USE_RENDERTARGETARRAYINDEX
 	uint RTIndex : SV_RenderTargetArrayIndex;
@@ -233,19 +232,19 @@ groupshared uint shared_groupMeshletIndex;
 [outputtopology("triangle")]
 [numthreads(MS_GROUPSIZE, 1, 1)]
 void main(
-	uint DTid : SV_DispatchThreadID,
 	uint Gid : SV_GroupID,
 	uint groupIndex : SV_GroupIndex,
 	in payload AmplificationPayload amplification_payload,
 	out indices uint3 triangles[MESHLET_TRIANGLE_COUNT],
 	out vertices PixelInput verts[MESHLET_VERTEX_COUNT]
-#if defined(OBJECTSHADER_LAYOUT_PREPASS) || defined(OBJECTSHADER_LAYOUT_PREPASS_TEX) || defined(OBJECTSHADER_USE_INSTANCEINDEX) || defined(OBJECTSHADER_USE_DITHERING) || defined(OBJECTSHADER_USE_RENDERTARGETARRAYINDEX) || defined(OBJECTSHADER_USE_VIEWPORTARRAYINDEX)
+#if defined(OBJECTSHADER_LAYOUT_PREPASS) || defined(OBJECTSHADER_LAYOUT_PREPASS_TEX) || defined(OBJECTSHADER_USE_RENDERTARGETARRAYINDEX) || defined(OBJECTSHADER_USE_VIEWPORTARRAYINDEX)
 	,out primitives PrimitiveAttributes primitives[MESHLET_TRIANGLE_COUNT]
 #endif
 	)
 {
 	// Scan for group-relative visible meshlet bit that matches current groupID:
 	uint groupMeshletIndex = 0;
+	[branch]
 	if (amplification_payload.meshlets == ~0u)
 	{
 		// Full visibility bitmask: no need to search, every group of mesh shader maps to every thread of amplification shader
@@ -256,6 +255,7 @@ void main(
 		// Sparse visibility bitmask: need to find the SV_GroupID-th visible bit
 		const bool threadValidBit = amplification_payload.meshlets & (1u << groupIndex);
 		const uint prefixActiveBits = WavePrefixCountBits(threadValidBit);
+		[branch]
 		if (threadValidBit && prefixActiveBits == Gid)
 			shared_groupMeshletIndex = groupIndex;
 		GroupMemoryBarrierWithGroupSync();
@@ -264,12 +264,18 @@ void main(
 
 	const uint meshletID = amplification_payload.meshletGroupOffset + groupMeshletIndex;
 	ShaderGeometry geometry = GetMesh();
-	ShaderCluster cluster = bindless_structured_cluster[descriptor_index(geometry.vb_clu)][meshletID];
-	SetMeshOutputCounts(cluster.vertexCount, cluster.triangleCount);
+	StructuredBuffer<ShaderCluster> clusters = bindless_structured_cluster[descriptor_index(geometry.vb_clu)];
+	const uint vertexCount = clusters[meshletID].vertexCount;
+	const uint triangleCount = clusters[meshletID].triangleCount;
+	SetMeshOutputCounts(vertexCount, triangleCount);
 
-	for (uint vi = groupIndex; vi < cluster.vertexCount; vi += MS_GROUPSIZE)
+	ShaderMeshInstancePointer poi = bindless_buffers[descriptor_index(push.instances)].Load<ShaderMeshInstancePointer>(push.instance_offset + amplification_payload.instanceID * sizeof(ShaderMeshInstancePointer));
+	ShaderMeshInstance inst = load_instance(poi.GetInstanceIndex());
+	const uint frustum_index = poi.GetCameraIndex();
+
+	for (uint vi = groupIndex; vi < vertexCount; vi += MS_GROUPSIZE)
 	{
-		uint vertexID = cluster.vertices[vi];
+		uint vertexID = clusters[meshletID].vertices[vi];
 
 		VertexInput input;
 		input.vertexID = vertexID;
@@ -277,27 +283,19 @@ void main(
 		
 		verts[vi] = vertex_to_pixel_export(input);
 	}
-
-	ShaderMeshInstancePointer poi = bindless_buffers[descriptor_index(push.instances)].Load<ShaderMeshInstancePointer>(push.instance_offset + amplification_payload.instanceID * sizeof(ShaderMeshInstancePointer));
-	ShaderMeshInstance inst = load_instance(poi.GetInstanceIndex());
-	const uint frustum_index = poi.GetCameraIndex();
 	
-	for (uint ti = groupIndex; ti < cluster.triangleCount; ti += MS_GROUPSIZE)
+	for (uint ti = groupIndex; ti < triangleCount; ti += MS_GROUPSIZE)
 	{
-		triangles[ti] = cluster.triangles[ti].tri();
+		triangles[ti] = clusters[meshletID].triangles[ti].tri();
 		
-#if defined(OBJECTSHADER_USE_INSTANCEINDEX) || defined(OBJECTSHADER_USE_DITHERING) || defined(OBJECTSHADER_USE_CAMERAINDEX)
-		primitives[ti].poi = poi.data;
-#endif // defined(OBJECTSHADER_USE_INSTANCEINDEX) || defined(OBJECTSHADER_USE_DITHERING) || defined(OBJECTSHADER_USE_CAMERAINDEX)
-		
-#if defined(OBJECTSHADER_LAYOUT_PREPASS) || defined(OBJECTSHADER_LAYOUT_PREPASS_TEX)
+#ifdef OBJECTSHADER_USE_PER_PRIMITIVE_ATTRIBUTES
 		PrimitiveID prim;
 		prim.init();
 		prim.primitiveIndex = (meshletID - geometry.meshletOffset) * MESHLET_TRIANGLE_COUNT + ti;
 		prim.instanceIndex = poi.GetInstanceIndex();
 		prim.subsetIndex = push.geometryIndex - inst.geometryOffset;
 		primitives[ti].primitiveID = prim.pack(inst, geometry);
-#endif // defined(OBJECTSHADER_LAYOUT_PREPASS) || defined(OBJECTSHADER_LAYOUT_PREPASS_TEX)
+#endif // OBJECTSHADER_USE_PER_PRIMITIVE_ATTRIBUTES
 		
 #ifdef OBJECTSHADER_USE_RENDERTARGETARRAYINDEX
 		primitives[ti].RTIndex = frustum_index;

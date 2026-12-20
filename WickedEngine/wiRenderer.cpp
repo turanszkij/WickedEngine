@@ -627,7 +627,7 @@ SHADERTYPE GetDSTYPE(RENDERPASS renderPass, bool tessellation, bool alphatest)
 
 	return SHADERTYPE_COUNT;
 }
-SHADERTYPE GetPSTYPE(RENDERPASS renderPass, bool tessellation, bool alphatest, bool transparent, MaterialComponent::SHADERTYPE shaderType)
+SHADERTYPE GetPSTYPE(RENDERPASS renderPass, bool tessellation, bool alphatest, bool transparent, MaterialComponent::SHADERTYPE shaderType, bool mesh_shader = false)
 {
 	SHADERTYPE realPS = SHADERTYPE_COUNT;
 
@@ -639,17 +639,17 @@ SHADERTYPE GetPSTYPE(RENDERPASS renderPass, bool tessellation, bool alphatest, b
 	case RENDERPASS_PREPASS:
 		if (alphatest)
 		{
-			realPS = PSTYPE_OBJECT_PREPASS_ALPHATEST;
+			realPS = mesh_shader ? PSTYPE_OBJECT_PREPASS_ALPHATEST_MS : PSTYPE_OBJECT_PREPASS_ALPHATEST;
 		}
 		else
 		{
-			realPS = PSTYPE_OBJECT_PREPASS;
+			realPS = mesh_shader ? PSTYPE_OBJECT_PREPASS_MS : PSTYPE_OBJECT_PREPASS;
 		}
 		break;
 	case RENDERPASS_PREPASS_DEPTHONLY:
 		if (alphatest)
 		{
-			realPS = PSTYPE_OBJECT_PREPASS_DEPTHONLY_ALPHATEST;
+			realPS = mesh_shader ? PSTYPE_OBJECT_PREPASS_DEPTHONLY_ALPHATEST_MS : PSTYPE_OBJECT_PREPASS_DEPTHONLY_ALPHATEST;
 		}
 		break;
 	case RENDERPASS_ENVMAPCAPTURE:
@@ -767,8 +767,31 @@ const Shader* GetShader(SHADERTYPE id)
 	{
 		wi::jobsystem::Wait(objectps_ctx);
 	}
-	wi::jobsystem::Wait(raytracing_ctx);
-	wi::jobsystem::Wait(mesh_shader_ctx);
+	if (id == ASTYPE_OBJECT ||
+		(id >= MSTYPE_OBJECT && id <= MSTYPE_SHADOW_TRANSPARENT) ||
+		id == PSTYPE_OBJECT_PREPASS_MS ||
+		id == PSTYPE_OBJECT_PREPASS_ALPHATEST_MS ||
+		id == PSTYPE_OBJECT_PREPASS_DEPTHONLY_ALPHATEST_MS)
+	{
+		wi::jobsystem::Wait(mesh_shader_ctx);
+	}
+	if (id == CSTYPE_POSTPROCESS_RTSHADOW ||
+		id == CSTYPE_POSTPROCESS_RTSHADOW_DENOISE_TILECLASSIFICATION ||
+		id == CSTYPE_POSTPROCESS_RTSHADOW_DENOISE_FILTER ||
+		id == CSTYPE_POSTPROCESS_RTSHADOW_DENOISE_TEMPORAL ||
+		id == CSTYPE_POSTPROCESS_RTAO ||
+		id == CSTYPE_POSTPROCESS_RTAO_DENOISE_TILECLASSIFICATION ||
+		id == CSTYPE_POSTPROCESS_RTAO_DENOISE_FILTER ||
+		id == CSTYPE_POSTPROCESS_RTREFLECTION ||
+		id == CSTYPE_POSTPROCESS_RTDIFFUSE ||
+		id == CSTYPE_SURFEL_RAYTRACE ||
+		id == CSTYPE_RAYTRACE ||
+		id == CSTYPE_DDGI_RAYTRACE ||
+		id == PSTYPE_RENDERLIGHTMAP ||
+		id == RTTYPE_RTREFLECTION)
+	{
+		wi::jobsystem::Wait(raytracing_ctx);
+	}
 
 	return &shaders[id];
 }
@@ -1306,6 +1329,10 @@ void LoadShaders()
 		wi::jobsystem::Execute(mesh_shader_ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::MS, shaders[MSTYPE_OBJECT], "objectMS.cso"); });
 		wi::jobsystem::Execute(mesh_shader_ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::MS, shaders[MSTYPE_OBJECT_PREPASS], "objectMS_prepass.cso"); });
 		wi::jobsystem::Execute(mesh_shader_ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::MS, shaders[MSTYPE_OBJECT_PREPASS_ALPHATEST], "objectMS_prepass_alphatest.cso"); });
+
+		wi::jobsystem::Execute(mesh_shader_ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_OBJECT_PREPASS_MS], "objectPS_prepass.cso", ShaderModel::SM_6_0, { "MESH_SHADER" }); });
+		wi::jobsystem::Execute(mesh_shader_ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_OBJECT_PREPASS_ALPHATEST_MS], "objectPS_prepass_alphatest.cso", ShaderModel::SM_6_0, { "MESH_SHADER" }); });
+		wi::jobsystem::Execute(mesh_shader_ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_OBJECT_PREPASS_DEPTHONLY_ALPHATEST_MS], "objectPS_prepass_depthonly_alphatest.cso", ShaderModel::SM_6_0, { "MESH_SHADER" }); });
 
 		wi::jobsystem::Execute(mesh_shader_ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::MS, shaders[MSTYPE_SHADOW], "shadowMS.cso"); });
 		wi::jobsystem::Execute(mesh_shader_ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::MS, shaders[MSTYPE_SHADOW_ALPHATEST], "shadowMS_alphatest.cso"); });
@@ -1962,6 +1989,8 @@ void LoadShaders()
 									const bool transparency = blendMode != BLENDMODE_OPAQUE;
 									if ((renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY) && transparency)
 										continue;
+									if (alphatest && renderPass != RENDERPASS_PREPASS && renderPass != RENDERPASS_PREPASS_DEPTHONLY && renderPass != RENDERPASS_SHADOW)
+										continue;
 
 									PipelineStateDesc desc;
 
@@ -1992,7 +2021,7 @@ void LoadShaders()
 										desc.gs = realGS < SHADERTYPE_COUNT ? &shaders[realGS] : nullptr;
 									}
 
-									SHADERTYPE realPS = GetPSTYPE((RENDERPASS)renderPass, tessellation, alphatest, transparency, (MaterialComponent::SHADERTYPE)shaderType);
+									SHADERTYPE realPS = GetPSTYPE((RENDERPASS)renderPass, tessellation, alphatest, transparency, (MaterialComponent::SHADERTYPE)shaderType, mesh_shader);
 #ifdef __APPLE__
 									if (mesh_shader && realPS == SHADERTYPE_COUNT)
 									{
@@ -2906,8 +2935,8 @@ void ReloadShaders()
 static CustomShader CreateHologramShader()
 {
 	PipelineStateDesc desc;
-	desc.vs = GetShader(GetVSTYPE(RENDERPASS_MAIN, false, false, true));
-	desc.ps = GetShader(PSTYPE_OBJECT_HOLOGRAM);
+	desc.vs = &shaders[GetVSTYPE(RENDERPASS_MAIN, false, false, true)];
+	desc.ps = &shaders[PSTYPE_OBJECT_HOLOGRAM];
 	desc.bs = GetBlendState(BSTYPE_ADDITIVE);
 	desc.rs = GetRasterizerState(RSTYPE_FRONT);
 	desc.dss = GetDepthStencilState(DSSTYPE_HOLOGRAM);
@@ -3338,7 +3367,7 @@ void RenderMeshes(
 					variant.bits.blendmode = material.GetBlendMode();
 					variant.bits.cullmode = (mesh.IsDoubleSided() || material.IsDoubleSided() || (shadowRendering && mesh.IsDoubleSidedShadow())) ? (uint32_t)CullMode::NONE : (uint32_t)CullMode::BACK;
 					variant.bits.tessellation = tessellatorRequested;
-					variant.bits.alphatest = alphatestRequested;
+					variant.bits.alphatest = (renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY || renderPass == RENDERPASS_SHADOW) ? alphatestRequested : 0;
 					variant.bits.sample_count = renderpass_info.sample_count;
 					variant.bits.mesh_shader = meshShaderRequested;
 
