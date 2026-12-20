@@ -2714,8 +2714,7 @@ using namespace vulkan_internal;
 			}
 			if (mesh_shader_features.meshShader == VK_TRUE && mesh_shader_features.taskShader == VK_TRUE)
 			{
-				// Mesh shader still has issues on Vulkan: https://github.com/microsoft/DirectXShaderCompiler/issues/6862
-				//capabilities |= GraphicsDeviceCapability::MESH_SHADER;
+				capabilities |= GraphicsDeviceCapability::MESH_SHADER;
 			}
 			if (fragment_shading_rate_features.pipelineFragmentShadingRate == VK_TRUE)
 			{
@@ -5122,7 +5121,10 @@ using namespace vulkan_internal;
 		}
 		inputAssembly.primitiveRestartEnable = VK_FALSE;
 
-		pipelineInfo.pInputAssemblyState = &inputAssembly;
+		if (pso->desc.ms == nullptr)
+		{
+			pipelineInfo.pInputAssemblyState = &inputAssembly;
+		}
 
 
 		// Rasterizer:
@@ -5266,7 +5268,10 @@ using namespace vulkan_internal;
 		tessellationInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO;
 		tessellationInfo.patchControlPoints = desc->patch_control_points;
 
-		pipelineInfo.pTessellationState = &tessellationInfo;
+		if (pso->desc.hs != nullptr || pso->desc.ds != nullptr)
+		{
+			pipelineInfo.pTessellationState = &tessellationInfo;
+		}
 
 		if (pso->desc.ms == nullptr)
 		{
@@ -5405,7 +5410,10 @@ using namespace vulkan_internal;
 				vertexInputInfo.vertexAttributeDescriptionCount = static_cast<uint32_t>(attributes.size());
 				vertexInputInfo.pVertexAttributeDescriptions = attributes.data();
 			}
-			pipelineInfo.pVertexInputState = &vertexInputInfo;
+			if (pso->desc.ms == nullptr)
+			{
+				pipelineInfo.pVertexInputState = &vertexInputInfo;
+			}
 
 			pipelineInfo.renderPass = VK_NULL_HANDLE; // instead we use VkPipelineRenderingCreateInfo
 
