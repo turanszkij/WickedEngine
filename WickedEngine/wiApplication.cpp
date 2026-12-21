@@ -145,7 +145,7 @@ namespace wi
 			viewport.width = (float)swapChain.desc.width;
 			viewport.height = (float)swapChain.desc.height;
 			graphicsDevice->BindViewports(1, &viewport, cmd);
-			Rect rect = { 0, 0, (int32_t)swapChain.desc.width, (int32_t)swapChain.desc.height };
+			wi::graphics::Rect rect = { 0, 0, (int32_t)swapChain.desc.width, (int32_t)swapChain.desc.height };
 			graphicsDevice->BindScissorRects(1, &rect, cmd);
 			wi::image::Draw(&hdrComposition, fx, cmd);
 			graphicsDevice->RenderPassEnd(cmd);
