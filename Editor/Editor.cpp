@@ -3483,8 +3483,6 @@ void EditorComponent::Update(float dt)
 	ResizeViewport3D();
 	renderPath->colorspace = colorspace;
 	renderPath->sdr_white_level = main->canvas.sdr_white_level;
-	renderPath->hdr_ui_calibration = main->canvas.hdr_ui_calibration;
-	renderPath->hdr_calibration = main->canvas.hdr_calibration;
 	renderPath->Update(dt);
 
 	if (navtest_enabled)

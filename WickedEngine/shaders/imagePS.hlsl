@@ -199,8 +199,7 @@ float4 main(VertextoPixel input) : SV_TARGET
 	if (image.flags & IMAGE_FLAG_OUTPUT_COLOR_SPACE_HDR10_ST2084)
 	{
 		const float3 rec2020 = REC709toREC2020(color.rgb);
-		// One linear unit is wi::Canvas::HDR_REFERENCE_WHITE nits. PQ spans 10,000 nits.
-		return float4(ApplyREC2084Curve(saturate(rec2020 * (203.0 / 10000.0))), color.a);
+		return float4(ApplyREC2084Curve(saturate(rec2020 * HDR_REFERENCE_WHITE_DIV10000)), color.a);
 	}
 
 	return color;

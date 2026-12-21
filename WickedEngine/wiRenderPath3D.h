@@ -31,6 +31,7 @@ namespace wi
 		};
 	private:
 		float exposure = 1.0f;
+		float hdr_calibration = 1.0f;
 		float brightness = 0.0f;
 		float contrast = 1.0f;
 		float saturation = 1.0f;

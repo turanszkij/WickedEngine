@@ -134,7 +134,7 @@ namespace wi
 			if (colorspace == ColorSpace::HDR10_ST2084)
 				fx.enableHDR10OutputMapping();
 			else
-				fx.intensity = Canvas::HDR_REFERENCE_WHITE / wi::platform::SCRGB_UNIT_NITS;
+				fx.intensity = HDR_REFERENCE_WHITE / wi::platform::SCRGB_UNIT_NITS;
 
 			graphicsDevice->RenderPassBegin(&swapChain, cmd);
 
