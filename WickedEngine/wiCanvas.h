@@ -17,7 +17,7 @@ namespace wi
 		float scaling = 1; // custom DPI scaling factor (optional)
 		
 		float sdr_white_level = HDR_REFERENCE_WHITE;
-		float GetHDRUIScaling() const { return sdr_white_level / HDR_REFERENCE_WHITE; }
+		constexpr float GetHDRUIScaling() const { return sdr_white_level / HDR_REFERENCE_WHITE; }
 
 		// Safe area insets in logical coordinates without user scaling:
 		//	the safe area can indicate an offset from the borders of the canvas from where it is safe to put important visual elements that will be always well-visible

@@ -2,8 +2,8 @@
 #define WI_SHADERINTEROP_IMAGE_H
 #include "ShaderInterop.h"
 
-static const float HDR_REFERENCE_WHITE = 203.0f;
-static const float HDR_REFERENCE_WHITE_DIV10000 = HDR_REFERENCE_WHITE / 10000.0f;
+static constexpr float HDR_REFERENCE_WHITE = 203.0f;
+static constexpr float HDR_REFERENCE_WHITE_DIV10000 = HDR_REFERENCE_WHITE / 10000.0f;
 
 enum IMAGE_FLAGS
 {
