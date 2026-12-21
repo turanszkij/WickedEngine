@@ -216,6 +216,7 @@ namespace wi::shadercompiler
 		case ShaderFormat::METAL:
 			args.push_back(L"-D"); args.push_back(L"__metal__");
 			args.push_back(L"-enable-16bit-types");
+			args.push_back(L"-Wno-ignored-attributes"); // silence vulkan attribute warnings
 			break;
 		default:
 			assert(0);

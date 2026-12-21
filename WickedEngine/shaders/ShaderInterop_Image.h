@@ -5,11 +5,11 @@
 // PQ luminance corresponding to 1.0 in the native linear swapchain.
 // Offline shader compilation must follow the target, independent of the host.
 #if defined(__metal__) || (defined(__cplusplus) && defined(__APPLE__))
-static const float HDR_REFERENCE_WHITE = 100.0f;
+static constexpr float HDR_REFERENCE_WHITE = 100.0f;
 #else
-static const float HDR_REFERENCE_WHITE = 80.0f;
+static constexpr float HDR_REFERENCE_WHITE = 80.0f;
 #endif
-static const float HDR_REFERENCE_WHITE_DIV10000 = HDR_REFERENCE_WHITE / 10000.0f;
+static constexpr float HDR_REFERENCE_WHITE_DIV10000 = HDR_REFERENCE_WHITE / 10000.0f;
 
 enum IMAGE_FLAGS
 {
