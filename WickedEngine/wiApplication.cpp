@@ -99,10 +99,7 @@ namespace wi
 
 		ColorSpace colorspace = graphicsDevice->GetSwapChainColorSpace(&swapChain);
 
-		// EDR already uses display-relative units, so only PQ and scRGB need a conversion.
-		const bool pq = colorspace == ColorSpace::HDR10_ST2084;
-		const bool scRGB = colorspace == ColorSpace::HDR_LINEAR;
-		if (pq || scRGB)
+		if (colorspace == ColorSpace::HDR10_ST2084 || colorspace == ColorSpace::HDR_LINEAR)
 		{
 			if (!hdrComposition.IsValid() || hdrComposition.desc.width != swapChain.desc.width || hdrComposition.desc.height != swapChain.desc.height)
 			{
@@ -134,7 +131,7 @@ namespace wi
 			wi::image::Params fx;
 			fx.enableFullScreen();
 			fx.blendFlag = wi::enums::BLENDMODE_OPAQUE;
-			if (pq)
+			if (colorspace == ColorSpace::HDR10_ST2084)
 				fx.enableHDR10OutputMapping();
 			else
 				fx.intensity = Canvas::HDR_REFERENCE_WHITE / wi::platform::SCRGB_UNIT_NITS;
