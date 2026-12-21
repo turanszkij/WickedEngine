@@ -174,7 +174,8 @@ namespace wi
 			archive >> params.shadow_bolden;
 			archive >> params.shadow_offset_x;
 			archive >> params.shadow_offset_y;
-			archive >> params.hdr_scaling;
+			float legacy_hdr_scaling;
+			archive >> legacy_hdr_scaling;
 			archive >> params.intensity;
 			archive >> params.shadow_intensity;
 
@@ -221,7 +222,7 @@ namespace wi
 			archive << params.shadow_bolden;
 			archive << params.shadow_offset_x;
 			archive << params.shadow_offset_y;
-			archive << params.hdr_scaling;
+			archive << 1.0f; // legacy per-draw HDR scaling
 			archive << params.intensity;
 			archive << params.shadow_intensity;
 

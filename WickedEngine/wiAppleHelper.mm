@@ -675,9 +675,6 @@ bool SetMetalLayerColorSpace(void* _layer, MetalLayerColorSpace colorspace)
 		case MetalLayerColorSpace::HDR10_ST2084:
 			name = kCGColorSpaceITUR_2100_PQ;
 			break;
-		case MetalLayerColorSpace::HDR_LINEAR:
-			name = kCGColorSpaceExtendedLinearSRGB;
-			break;
 		default:
 			break;
 		}

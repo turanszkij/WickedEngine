@@ -86,7 +86,6 @@ namespace wi::image
 		float fade = 0;
 		float opacity = 1;
 		float intensity = 1;
-		float hdr_scaling = 1.0f; // a scaling value for use by linear output mapping
 		float mask_alpha_range_start = 0; // constrain mask alpha to not go below this level
 		float mask_alpha_range_end = 1; // constrain mask alpha to not go above this level
 		XMFLOAT2 angular_softness_direction = XMFLOAT2(0, 1);
@@ -176,7 +175,7 @@ namespace wi::image
 		// enable HDR10 output mapping, if this image can be interpreted in linear space and converted to HDR10 display format
 		constexpr void enableHDR10OutputMapping() { _flags |= OUTPUT_COLOR_SPACE_HDR10_ST2084; }
 		// enable linear output mapping, which means removing gamma curve and outputting in linear space (useful for blending in HDR space)
-		constexpr void enableLinearOutputMapping(float scaling = 1.0f) { _flags |= OUTPUT_COLOR_SPACE_LINEAR; hdr_scaling = scaling; }
+		constexpr void enableLinearOutputMapping() { _flags |= OUTPUT_COLOR_SPACE_LINEAR; }
 		constexpr void enableCornerRounding() { _flags |= CORNER_ROUNDING; }
 		constexpr void enableDepthTest() { _flags |= DEPTH_TEST; }
 		constexpr void enableAngularSoftnessDoubleSided() { _flags |= ANGULAR_DOUBLESIDED; }

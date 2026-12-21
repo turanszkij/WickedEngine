@@ -603,6 +603,8 @@ FadeType = {
 		lunamethod(Canvas_BindLua, GetDPIScaling),
 		lunamethod(Canvas_BindLua, GetCustomScaling),
 		lunamethod(Canvas_BindLua, SetCustomScaling),
+		lunamethod(Canvas_BindLua, GetHDRReferenceWhite),
+		lunamethod(Canvas_BindLua, SetHDRReferenceWhite),
 		lunamethod(Canvas_BindLua, GetPhysicalWidth),
 		lunamethod(Canvas_BindLua, GetPhysicalHeight),
 		lunamethod(Canvas_BindLua, GetLogicalWidth),
@@ -640,6 +642,23 @@ FadeType = {
 		{
 			wi::lua::SError(L, "SetCustomScaling(float scaling) not enough arguments!");
 		}
+		return 0;
+	}
+	int Canvas_BindLua::GetHDRReferenceWhite(lua_State* L)
+	{
+		wi::lua::SSetFloat(L, canvas.hdr_reference_white);
+		wi::lua::SSetFloat(L, canvas.hdr_ui_reference_white);
+		return 2;
+	}
+	int Canvas_BindLua::SetHDRReferenceWhite(lua_State* L)
+	{
+		if (wi::lua::SGetArgCount(L) < 2)
+		{
+			wi::lua::SError(L, "SetHDRReferenceWhite(float scene_nits, float ui_nits) not enough arguments!");
+			return 0;
+		}
+		canvas.hdr_reference_white = wi::lua::SGetFloat(L, 1);
+		canvas.hdr_ui_reference_white = wi::lua::SGetFloat(L, 2);
 		return 0;
 	}
 	int Canvas_BindLua::GetPhysicalWidth(lua_State* L)

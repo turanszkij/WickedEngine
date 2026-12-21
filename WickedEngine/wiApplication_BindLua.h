@@ -21,6 +21,8 @@ namespace wi::lua
 		int GetDPIScaling(lua_State* L);
 		int GetCustomScaling(lua_State* L);
 		int SetCustomScaling(lua_State* L);
+		int GetHDRReferenceWhite(lua_State* L);
+		int SetHDRReferenceWhite(lua_State* L);
 		int GetPhysicalWidth(lua_State* L);
 		int GetPhysicalHeight(lua_State* L);
 		int GetLogicalWidth(lua_State* L);

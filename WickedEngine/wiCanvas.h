@@ -15,6 +15,13 @@ namespace wi
 		float dpi = 96;
 		float scaling = 1; // custom DPI scaling factor (optional)
 		
+		static constexpr float HDR_UNIT_NITS = 80.0f;
+		float hdr_reference_white = HDR_UNIT_NITS;
+		float hdr_ui_reference_white = 9.0f * HDR_UNIT_NITS;
+
+		constexpr float GetHDRSceneScaling() const { return hdr_reference_white / HDR_UNIT_NITS; }
+		constexpr float GetHDRUIScaling() const { return hdr_ui_reference_white / HDR_UNIT_NITS; }
+
 		// Safe area insets in logical coordinates without user scaling:
 		//	the safe area can indicate an offset from the borders of the canvas from where it is safe to put important visual elements that will be always well-visible
 		float window_inset_left = 0;

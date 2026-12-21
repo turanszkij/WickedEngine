@@ -113,12 +113,11 @@ namespace wi
 				TextureDesc desc;
 				desc.width = swapChain.desc.width;
 				desc.height = swapChain.desc.height;
-				desc.format = Format::R11G11B10_FLOAT;
+				desc.format = Format::R16G16B16A16_FLOAT;
 				desc.bind_flags = BindFlag::RENDER_TARGET | BindFlag::SHADER_RESOURCE;
-				// try to set background color for swapchain color as if it's using hdr scaling:
-				desc.clear.color[0] = swapChain.desc.clear_color[0] * 9;
-				desc.clear.color[1] = swapChain.desc.clear_color[1] * 9;
-				desc.clear.color[2] = swapChain.desc.clear_color[2] * 9;
+				desc.clear.color[0] = swapChain.desc.clear_color[0];
+				desc.clear.color[1] = swapChain.desc.clear_color[1];
+				desc.clear.color[2] = swapChain.desc.clear_color[2];
 				desc.clear.color[3] = swapChain.desc.clear_color[3];
 				bool success = graphicsDevice->CreateTexture(&desc, nullptr, &rendertargetPreHDR10);
 				assert(success);
@@ -190,7 +189,7 @@ namespace wi
 					fx.pivot = XMFLOAT2(0.5f, 0.5f);
 					if (colorspace != ColorSpace::SRGB)
 					{
-						fx.enableLinearOutputMapping(9);
+						fx.enableLinearOutputMapping();
 					}
 					fx.image_subresource = splash_screen_subresource;
 					wi::image::Draw(&splash_screen, fx, cmd);
@@ -210,6 +209,7 @@ namespace wi
 				graphicsDevice->RenderPassBegin(&swapChain, cmd);
 				wi::image::Params fx;
 				fx.enableFullScreen();
+				fx.blendFlag = wi::enums::BLENDMODE_OPAQUE;
 				fx.enableHDR10OutputMapping(); // this is doing the linear -> HDR10_ST2084 conversion
 				wi::image::Draw(&rendertargetPreHDR10, fx, cmd);
 				graphicsDevice->RenderPassEnd(cmd);
@@ -378,6 +378,7 @@ namespace wi
 			graphicsDevice->RenderPassBegin(&swapChain, cmd);
 			wi::image::Params fx;
 			fx.enableFullScreen();
+			fx.blendFlag = wi::enums::BLENDMODE_OPAQUE;
 			fx.enableHDR10OutputMapping();
 			wi::image::Draw(&rendertargetPreHDR10, fx, cmd);
 			graphicsDevice->RenderPassEnd(cmd);
@@ -444,7 +445,11 @@ namespace wi
 
 		if (activePath != nullptr)
 		{
+			wi::image::SetCanvas(*activePath);
+			wi::font::SetCanvas(*activePath);
 			activePath->Compose(cmd);
+			wi::image::SetCanvas(canvas);
+			wi::font::SetCanvas(canvas);
 		}
 
 		if (fadeManager.IsActive())
@@ -634,7 +639,7 @@ namespace wi
 			//	If HDR10, the HDR10 output mapping will be performed on whole image later when drawing to swapchain
 			if (colorspace != ColorSpace::SRGB)
 			{
-				params.enableLinearOutputMapping(9);
+				params.enableLinearOutputMapping();
 			}
 
 			params.cursor = wi::font::Draw(infodisplay_str, params, cmd);

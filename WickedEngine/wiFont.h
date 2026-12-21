@@ -55,7 +55,6 @@ namespace wi::font
 		float shadow_offset_x = 0; // offset for shadow under the text in logical canvas coordinates
 		float shadow_offset_y = 0; // offset for shadow under the text in logical canvas coordinates
 		Cursor cursor; // cursor can be used to continue text drawing by taking the Draw's return value (optional)
-		float hdr_scaling = 1.0f; // a scaling value for use by linear output mapping
 		float intensity = 1.0f; // color multiplier
 		float shadow_intensity = 1.0f; // shadow color multiplier
 		const XMMATRIX* customProjection = nullptr;
@@ -85,7 +84,7 @@ namespace wi::font
 		// enable HDR10 output mapping, if this image can be interpreted in linear space and converted to HDR10 display format
 		constexpr void enableHDR10OutputMapping() { _flags |= OUTPUT_COLOR_SPACE_HDR10_ST2084; }
 		// enable linear output mapping, which means removing gamma curve and outputting in linear space (useful for blending in HDR space)
-		constexpr void enableLinearOutputMapping(float scaling = 1.0f) { _flags |= OUTPUT_COLOR_SPACE_LINEAR; hdr_scaling = scaling; }
+		constexpr void enableLinearOutputMapping() { _flags |= OUTPUT_COLOR_SPACE_LINEAR; }
 		constexpr void enableDepthTest() { _flags |= DEPTH_TEST; }
 		constexpr void enableFlipHorizontally() { _flags |= FLIP_HORIZONTAL; }
 		constexpr void enableFlipVertically() { _flags |= FLIP_VERTICAL; }

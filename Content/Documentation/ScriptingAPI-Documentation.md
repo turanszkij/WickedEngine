@@ -7724,6 +7724,17 @@ Describes a Collider object.
     ---@param value number
     function Canvas.SetCustomScaling(value) end
 
+    --- Returns the scene and UI reference whites in nits, defaulting to 80 and 720.
+    ---@return number scene_nits
+    ---@return number ui_nits
+    function Canvas.GetHDRReferenceWhite() end
+
+    --- Sets HDR reference whites for this canvas. After editing a copy from
+    --- application.GetCanvas(), apply it with application.SetCanvas(canvas).
+    ---@param scene_nits number
+    ---@param ui_nits number
+    function Canvas.SetHDRReferenceWhite(scene_nits, ui_nits) end
+
     --- Get the canvas width in pixels.
     ---
     ---@return integer
@@ -8070,8 +8081,8 @@ path and change application behavior.
     ---@return number
     function RenderPath2D.GetHDRScaling() end
 
-    --- Sets HDR scaling value used for SDR to HDR linear output mapping
-    --- conversion (default: 9.0).
+    --- Sets UI white in multiples of 80 nits until the next canvas update.
+    --- Use the application canvas for persistent changes.
     ---
     ---@param value number
     function RenderPath2D.SetHDRScaling(value) end
@@ -8289,7 +8300,8 @@ path and change application behavior.
     ---@param value number
     function RenderPath3D.SetExposure(value) end
 
-    --- Sets the hdrcalibration.
+    --- Sets scene white in multiples of 80 nits until the next canvas update.
+    --- Use the application canvas for persistent changes.
     ---
     ---@param value number
     function RenderPath3D.SetHDRCalibration(value) end

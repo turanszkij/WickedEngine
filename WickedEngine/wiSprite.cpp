@@ -181,7 +181,8 @@ namespace wi
 			archive >> params.fade;
 			archive >> params.opacity;
 			archive >> params.intensity;
-			archive >> params.hdr_scaling;
+			float legacy_hdr_scaling;
+			archive >> legacy_hdr_scaling;
 			archive >> params.mask_alpha_range_start;
 			archive >> params.mask_alpha_range_end;
 			archive >> params.border_soften;
@@ -261,7 +262,7 @@ namespace wi
 			archive << params.fade;
 			archive << params.opacity;
 			archive << params.intensity;
-			archive << params.hdr_scaling;
+			archive << 1.0f; // legacy per-draw HDR scaling
 			archive << params.mask_alpha_range_start;
 			archive << params.mask_alpha_range_end;
 			archive << params.border_soften;
