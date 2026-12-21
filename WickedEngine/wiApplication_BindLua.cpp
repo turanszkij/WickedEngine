@@ -646,8 +646,8 @@ FadeType = {
 	}
 	int Canvas_BindLua::GetHDRReferenceWhite(lua_State* L)
 	{
-		wi::lua::SSetFloat(L, canvas.hdr_reference_white);
-		wi::lua::SSetFloat(L, canvas.hdr_ui_reference_white);
+		wi::lua::SSetFloat(L, canvas.GetHDRSceneWhite());
+		wi::lua::SSetFloat(L, canvas.GetHDRUIWhite());
 		return 2;
 	}
 	int Canvas_BindLua::SetHDRReferenceWhite(lua_State* L)
@@ -657,8 +657,8 @@ FadeType = {
 			wi::lua::SError(L, "SetHDRReferenceWhite(float scene_nits, float ui_nits) not enough arguments!");
 			return 0;
 		}
-		canvas.hdr_reference_white = wi::lua::SGetFloat(L, 1);
-		canvas.hdr_ui_reference_white = wi::lua::SGetFloat(L, 2);
+		canvas.hdr_calibration = wi::lua::SGetFloat(L, 1) / Canvas::HDR_REFERENCE_WHITE;
+		canvas.hdr_ui_calibration = wi::lua::SGetFloat(L, 2) / canvas.sdr_white_level;
 		return 0;
 	}
 	int Canvas_BindLua::GetPhysicalWidth(lua_State* L)

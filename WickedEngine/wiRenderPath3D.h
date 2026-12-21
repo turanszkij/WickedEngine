@@ -251,7 +251,7 @@ namespace wi
 		const wi::graphics::Texture* GetGUIBlurredBackground() const override { return &rtGUIBlurredBackground[2]; }
 
 		constexpr float getExposure() const { return exposure; }
-		constexpr float getHDRCalibration() const { return GetHDRSceneScaling(); }
+		constexpr float getHDRCalibration() const { return hdr_calibration; }
 		constexpr float getBrightness() const { return brightness; }
 		constexpr float getContrast() const { return contrast; }
 		constexpr float getSaturation() const { return saturation; }
@@ -315,7 +315,7 @@ namespace wi
 		constexpr bool getMeshBlendEnabled() const { return mesh_blend; }
 
 		constexpr void setExposure(float value) { exposure = value; }
-		constexpr void setHDRCalibration(float value) { hdr_reference_white = value * HDR_UNIT_NITS; }
+		constexpr void setHDRCalibration(float value) { hdr_calibration = value; }
 		constexpr void setBrightness(float value) { brightness = value; }
 		constexpr void setContrast(float value) { contrast = value; }
 		constexpr void setSaturation(float value) { saturation = value; }

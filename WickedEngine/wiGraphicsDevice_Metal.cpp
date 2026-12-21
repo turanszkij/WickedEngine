@@ -1882,7 +1882,7 @@ using namespace metal_internal;
 				break;
 			case Format::R16G16B16A16_FLOAT:
 				layer_colorspace = wi::apple::MetalLayerColorSpace::HDR_LINEAR;
-				colorspace = ColorSpace::HDR_LINEAR;
+				colorspace = ColorSpace::HDR_LINEAR_EDR;
 				break;
 			default:
 				break;

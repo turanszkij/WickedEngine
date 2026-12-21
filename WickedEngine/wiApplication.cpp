@@ -98,17 +98,13 @@ namespace wi
 		wi::font::UpdateAtlas(canvas.GetDPIScaling());
 
 		ColorSpace colorspace = graphicsDevice->GetSwapChainColorSpace(&swapChain);
-		if (colorspace == ColorSpace::HDR10_ST2084)
+
+		// EDR already uses display-relative units, so only PQ and scRGB need a conversion.
+		const bool pq = colorspace == ColorSpace::HDR10_ST2084;
+		const bool scRGB = colorspace == ColorSpace::HDR_LINEAR;
+		if (pq || scRGB)
 		{
-			// In HDR10, we perform the compositing in a custom linear color space render target
-			//	The reason is that blending doesn't look good in HDR10 color space
-			//	In HDR10 the composition is done like:
-			//	rendertargetPreHDR10:
-			//		- RenderPath3D: linear space
-			//		- RenderPath2D: SRGB space -> linear space with HDR scaling
-			//	swapChain:
-			//		- HDR10 composition: linear -> HDR10_ST2084
-			if (!rendertargetPreHDR10.IsValid())
+			if (!hdrComposition.IsValid() || hdrComposition.desc.width != swapChain.desc.width || hdrComposition.desc.height != swapChain.desc.height)
 			{
 				TextureDesc desc;
 				desc.width = swapChain.desc.width;
@@ -119,26 +115,49 @@ namespace wi
 				desc.clear.color[1] = swapChain.desc.clear_color[1];
 				desc.clear.color[2] = swapChain.desc.clear_color[2];
 				desc.clear.color[3] = swapChain.desc.clear_color[3];
-				bool success = graphicsDevice->CreateTexture(&desc, nullptr, &rendertargetPreHDR10);
+				bool success = graphicsDevice->CreateTexture(&desc, nullptr, &hdrComposition);
 				assert(success);
-				graphicsDevice->SetName(&rendertargetPreHDR10, "Application::rendertargetPreHDR10");
+				graphicsDevice->SetName(&hdrComposition, "Application::hdrComposition");
 			}
 		}
 		else
 		{
-			// If swapchain is SRGB or Linear HDR, it can be used for blending and rendertargetPreHDR10 is not needed
-			//	- If it is SRGB, the render path will ensure tonemapping to SDR
-			//	- If it is Linear HDR, we can blend trivially in linear space
-			rendertargetPreHDR10 = {};
+			hdrComposition = {};
 		}
+
+		auto presentHDR = [&](CommandList cmd)
+		{
+			if (!hdrComposition.IsValid())
+				return;
+
+			wi::image::SetCanvas(canvas);
+			wi::image::Params fx;
+			fx.enableFullScreen();
+			fx.blendFlag = wi::enums::BLENDMODE_OPAQUE;
+			if (pq)
+				fx.enableHDR10OutputMapping();
+			else
+				fx.intensity = Canvas::HDR_REFERENCE_WHITE / wi::platform::SCRGB_UNIT_NITS;
+
+			graphicsDevice->RenderPassBegin(&swapChain, cmd);
+
+			Viewport viewport;
+			viewport.width = (float)swapChain.desc.width;
+			viewport.height = (float)swapChain.desc.height;
+			graphicsDevice->BindViewports(1, &viewport, cmd);
+			Rect rect = { 0, 0, (int32_t)swapChain.desc.width, (int32_t)swapChain.desc.height };
+			graphicsDevice->BindScissorRects(1, &rect, cmd);
+			wi::image::Draw(&hdrComposition, fx, cmd);
+			graphicsDevice->RenderPassEnd(cmd);
+		};
 
 		if (!wi::initializer::IsInitializeFinished())
 		{
 			// Until engine is not loaded, present initialization screen...
 			CommandList cmd = graphicsDevice->BeginCommandList();
-			if (rendertargetPreHDR10.IsValid())
+			if (hdrComposition.IsValid())
 			{
-				graphicsDevice->RenderPassBegin(&rendertargetPreHDR10, cmd, true);
+				graphicsDevice->RenderPassBegin(&hdrComposition, cmd, true);
 			}
 			else
 			{
@@ -203,16 +222,9 @@ namespace wi
 			}
 			graphicsDevice->RenderPassEnd(cmd);
 
-			if (rendertargetPreHDR10.IsValid() && wi::initializer::IsInitializeFinished(wi::initializer::INITIALIZED_SYSTEM_IMAGE))
+			if (wi::initializer::IsInitializeFinished(wi::initializer::INITIALIZED_SYSTEM_IMAGE))
 			{
-				// In HDR10, we perform a final mapping from linear to HDR10, into the swapchain
-				graphicsDevice->RenderPassBegin(&swapChain, cmd);
-				wi::image::Params fx;
-				fx.enableFullScreen();
-				fx.blendFlag = wi::enums::BLENDMODE_OPAQUE;
-				fx.enableHDR10OutputMapping(); // this is doing the linear -> HDR10_ST2084 conversion
-				wi::image::Draw(&rendertargetPreHDR10, fx, cmd);
-				graphicsDevice->RenderPassEnd(cmd);
+				presentHDR(cmd);
 			}
 
 			graphicsDevice->SubmitCommandLists();
@@ -331,7 +343,7 @@ namespace wi
 		// CrossFade texture save:
 		if (fadeManager.crossFadeTextureSaveRequired)
 		{
-			Texture backbuffer = rendertargetPreHDR10.IsValid() ? rendertargetPreHDR10 : graphicsDevice->GetBackBuffer(&swapChain);
+			Texture backbuffer = hdrComposition.IsValid() ? hdrComposition : graphicsDevice->GetBackBuffer(&swapChain);
 			if (
 				fadeManager.crossFadeTexture.desc.width != backbuffer.desc.width ||
 				fadeManager.crossFadeTexture.desc.height != backbuffer.desc.height ||
@@ -361,9 +373,9 @@ namespace wi
 		viewport.height = (float)swapChain.desc.height;
 		graphicsDevice->BindViewports(1, &viewport, cmd);
 
-		if (rendertargetPreHDR10.IsValid())
+		if (hdrComposition.IsValid())
 		{
-			graphicsDevice->RenderPassBegin(&rendertargetPreHDR10, cmd, true);
+			graphicsDevice->RenderPassBegin(&hdrComposition, cmd, true);
 		}
 		else
 		{
@@ -372,17 +384,7 @@ namespace wi
 		Compose(cmd);
 		graphicsDevice->RenderPassEnd(cmd);
 
-		if (rendertargetPreHDR10.IsValid())
-		{
-			// In HDR10, we perform a final mapping from linear to HDR10, into the swapchain
-			graphicsDevice->RenderPassBegin(&swapChain, cmd);
-			wi::image::Params fx;
-			fx.enableFullScreen();
-			fx.blendFlag = wi::enums::BLENDMODE_OPAQUE;
-			fx.enableHDR10OutputMapping();
-			wi::image::Draw(&rendertargetPreHDR10, fx, cmd);
-			graphicsDevice->RenderPassEnd(cmd);
-		}
+		presentHDR(cmd);
 
 		wi::input::ClearForNextFrame();
 		wi::profiler::EndFrame(cmd);
@@ -555,7 +557,10 @@ namespace wi
 					infodisplay_str += "ST.2084 (HDR10)";
 					break;
 				case wi::graphics::ColorSpace::HDR_LINEAR:
-					infodisplay_str += "Linear (HDR)";
+					infodisplay_str += "scRGB (HDR)";
+					break;
+				case wi::graphics::ColorSpace::HDR_LINEAR_EDR:
+					infodisplay_str += "Linear (EDR)";
 					break;
 				}
 				infodisplay_str += "\n";
@@ -854,7 +859,7 @@ namespace wi
 		bool success = graphicsDevice->CreateSwapChain(&desc, window, &swapChain);
 		assert(success);
 
-		rendertargetPreHDR10 = {};
+		hdrComposition = {};
 
 #ifdef PLATFORM_PS5
 		// PS5 swapchain resolution was decided in CreateSwapchain(), so reinit canvas:

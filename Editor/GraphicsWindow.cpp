@@ -754,28 +754,28 @@ void GraphicsWindow::Create(EditorComponent* _editor)
 	float mod_wid = 100;
 
 	hdrcalibrationSlider.Create(0, 8, 1, 100, "HDR calibration: ");
-	hdrcalibrationSlider.SetTooltip("Scale the HDR scene after exposure. At neutral contrast and brightness, 1 maps linear white to 80 nits.");
+	hdrcalibrationSlider.SetTooltip("Scale the HDR scene after exposure, independently of the Windows SDR brightness setting.");
 	hdrcalibrationSlider.OnSlide([=](wi::gui::EventArgs args) {
-		editor->main->canvas.hdr_reference_white = wi::Canvas::HDR_UNIT_NITS * args.fValue;
+		editor->main->canvas.hdr_calibration = args.fValue;
 		editor->main->config.GetSection("graphics").Set("hdr_calibration", args.fValue);
 		editor->main->config.Commit();
 		});
 	if (editor->main->config.GetSection("graphics").Has("hdr_calibration"))
 	{
-		editor->main->canvas.hdr_reference_white = wi::Canvas::HDR_UNIT_NITS * editor->main->config.GetSection("graphics").GetFloat("hdr_calibration");
+		editor->main->canvas.hdr_calibration = editor->main->config.GetSection("graphics").GetFloat("hdr_calibration");
 	}
 	AddWidget(&hdrcalibrationSlider);
 
 	hdrScalingSlider.Create(0.1f, 18, 1, 100, "HDR UI calibration: ");
-	hdrScalingSlider.SetTooltip("HDR white for this window's UI, images and text. A scale of 1 is 80 nits. Actual brightness depends on display headroom.");
+	hdrScalingSlider.SetTooltip("HDR white for this window's UI, images and text. A scale of 1 matches the display's SDR white. Actual brightness depends on display headroom.");
 	hdrScalingSlider.OnSlide([=](wi::gui::EventArgs args) {
-		editor->main->canvas.hdr_ui_reference_white = wi::Canvas::HDR_UNIT_NITS * args.fValue;
+		editor->main->canvas.hdr_ui_calibration = args.fValue;
 		editor->main->config.GetSection("graphics").Set("hdr_scaling", args.fValue);
 		editor->main->config.Commit();
 		});
 	if (editor->main->config.GetSection("graphics").Has("hdr_scaling"))
 	{
-		editor->main->canvas.hdr_ui_reference_white = wi::Canvas::HDR_UNIT_NITS * editor->main->config.GetSection("graphics").GetFloat("hdr_scaling");
+		editor->main->canvas.hdr_ui_calibration = editor->main->config.GetSection("graphics").GetFloat("hdr_scaling");
 	}
 	AddWidget(&hdrScalingSlider);
 
@@ -1791,8 +1791,8 @@ void GraphicsWindow::UpdateData()
 	ddgiY.SetValue(std::to_string(scene.ddgi.grid_dimensions.y));
 	ddgiZ.SetValue(std::to_string(scene.ddgi.grid_dimensions.z));
 
-	hdrcalibrationSlider.SetValue(editor->main->canvas.GetHDRSceneScaling());
-	hdrScalingSlider.SetValue(editor->main->canvas.GetHDRUIScaling());
+	hdrcalibrationSlider.SetValue(editor->main->canvas.hdr_calibration);
+	hdrScalingSlider.SetValue(editor->main->canvas.hdr_ui_calibration);
 	occlusionCullingCheckBox.SetCheck(wi::renderer::GetOcclusionCullingEnabled());
 	GIBoostSlider.SetValue(wi::renderer::GetGIBoost());
 	visibilityComputeShadingCheckBox.SetCheck(editor->renderPath->getVisibilityComputeShadingEnabled());

@@ -129,8 +129,8 @@ namespace wi
 			);
 		}
 
-		float GetHDRScaling() const { return GetHDRUIScaling(); }
-		void SetHDRScaling(float value) { hdr_ui_reference_white = value * HDR_UNIT_NITS; }
+		float GetHDRScaling() const { return hdr_ui_calibration; }
+		void SetHDRScaling(float value) { hdr_ui_calibration = value; }
 
 		// This is an identifier of RenderPath subtype that is used for lua binding.
 		static constexpr const auto script_check_identifier = relative_path_storage(__FILE__);
