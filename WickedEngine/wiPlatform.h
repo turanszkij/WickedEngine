@@ -88,25 +88,24 @@ namespace wi::platform
 		
 	}
 
-	inline constexpr float SCRGB_UNIT_NITS = 80.0f;
-
 #if defined(PLATFORM_WINDOWS_DESKTOP)
 	// Windows reports desktop SDR white in thousandths of an 80-nit scRGB unit.
 	inline float GetSDRWhiteNits(HMONITOR monitor)
 	{
+		constexpr float unit_nits = 80.0f;
 		MONITORINFOEXW info = {};
 		info.cbSize = sizeof(info);
 		if (!GetMonitorInfoW(monitor, &info))
-			return SCRGB_UNIT_NITS;
+			return unit_nits;
 
 		UINT32 path_count = 0, mode_count = 0;
 		if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &path_count, &mode_count) != ERROR_SUCCESS)
-			return SCRGB_UNIT_NITS;
+			return unit_nits;
 
 		std::vector<DISPLAYCONFIG_PATH_INFO> paths(path_count);
 		std::vector<DISPLAYCONFIG_MODE_INFO> modes(mode_count);
 		if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &path_count, paths.data(), &mode_count, modes.data(), nullptr) != ERROR_SUCCESS)
-			return SCRGB_UNIT_NITS;
+			return unit_nits;
 
 		for (UINT32 i = 0; i < path_count; ++i)
 		{
@@ -125,9 +124,9 @@ namespace wi::platform
 			white.header.adapterId = path.targetInfo.adapterId;
 			white.header.id = path.targetInfo.id;
 			if (DisplayConfigGetDeviceInfo(&white.header) == ERROR_SUCCESS && white.SDRWhiteLevel > 0)
-				return SCRGB_UNIT_NITS * float(white.SDRWhiteLevel) / 1000.0f;
+				return unit_nits * float(white.SDRWhiteLevel) / 1000.0f;
 		}
-		return SCRGB_UNIT_NITS;
+		return unit_nits;
 	}
 #endif
 
