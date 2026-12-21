@@ -7724,12 +7724,14 @@ Describes a Collider object.
     ---@param value number
     function Canvas.SetCustomScaling(value) end
 
-    --- Returns the scene and UI reference whites in nits, defaulting to 80 and 720.
+    --- Returns calibrated scene and UI whites in nits. Scene white defaults to 203.
+    --- Linear EDR treats 203 as nominal display white. Windows SDR brightness
+    --- affects only the UI.
     ---@return number scene_nits
     ---@return number ui_nits
     function Canvas.GetHDRReferenceWhite() end
 
-    --- Sets HDR reference whites for this canvas. After editing a copy from
+    --- Sets scene and UI whites in nits. After editing a copy from
     --- application.GetCanvas(), apply it with application.SetCanvas(canvas).
     ---@param scene_nits number
     ---@param ui_nits number
@@ -8075,15 +8077,12 @@ path and change application behavior.
     ---@param order integer
     function RenderPath2D.SetFontOrder(font, order) end
 
-    --- Returns HDR scaling value used for SDR to HDR linear output mapping
-    --- conversion (default: 9.0).
-    ---
+    --- Returns the UI white multiplier for HDR composition (default 1).
     ---@return number
     function RenderPath2D.GetHDRScaling() end
 
-    --- Sets UI white in multiples of 80 nits until the next canvas update.
+    --- Sets the UI white multiplier until the next canvas update.
     --- Use the application canvas for persistent changes.
-    ---
     ---@param value number
     function RenderPath2D.SetHDRScaling(value) end
 
@@ -8300,7 +8299,8 @@ path and change application behavior.
     ---@param value number
     function RenderPath3D.SetExposure(value) end
 
-    --- Sets scene white in multiples of 80 nits until the next canvas update.
+    --- Sets scene paper white as a multiplier until the next canvas update.
+    --- A value of 1 targets 203 nits on HDR10 and scRGB, or display white on linear EDR.
     --- Use the application canvas for persistent changes.
     ---
     ---@param value number
