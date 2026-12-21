@@ -1870,26 +1870,23 @@ using namespace metal_internal;
 		}
 
 		const bool hdr = desc->allow_hdr && IsSwapChainSupportsHDR(swapchain);
-		wi::apple::MetalLayerColorSpace layer_colorspace = wi::apple::MetalLayerColorSpace::SDR;
 		ColorSpace colorspace = ColorSpace::SRGB;
 		if (hdr)
 		{
 			switch (desc->format)
 			{
 			case Format::R10G10B10A2_UNORM:
-				layer_colorspace = wi::apple::MetalLayerColorSpace::HDR10_ST2084;
 				colorspace = ColorSpace::HDR10_ST2084;
 				break;
 			case Format::R16G16B16A16_FLOAT:
-				layer_colorspace = wi::apple::MetalLayerColorSpace::HDR_LINEAR;
-				colorspace = ColorSpace::HDR_LINEAR_EDR;
+				colorspace = ColorSpace::HDR_LINEAR;
 				break;
 			default:
 				break;
 			}
 		}
 		internal_state->colorSpace = ColorSpace::SRGB;
-		if (wi::apple::SetMetalLayerColorSpace(internal_state->layer.get(), layer_colorspace))
+		if (wi::apple::SetMetalLayerColorSpace(internal_state->layer.get(), colorspace))
 		{
 			internal_state->colorSpace = colorspace;
 		}

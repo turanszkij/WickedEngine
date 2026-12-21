@@ -3,6 +3,8 @@
 
 #include <string>
 
+namespace wi::graphics { enum class ColorSpace : uint8_t; }
+
 // The purpose of this helper is to expose functionality that is specific to Apple platform and must be implemented in Objective C++
 
 namespace wi::apple
@@ -30,11 +32,5 @@ void SetClipboardImagePNG(const void* data, size_t size);
 void* CreateCursorFromARGB8ImageData(const void* data, uint32_t width, uint32_t height, int hotspotX, int hotspotY);
 void GetSafeArea(void* window, float& left, float& right, float& top, float& bottom);
 bool IsWindowHDRCapable(void* window);
-enum class MetalLayerColorSpace
-{
-	SDR,			// default color space, no EDR
-	HDR10_ST2084,	// ITU-R BT.2100 PQ with EDR
-	HDR_LINEAR,		// extended linear sRGB with EDR
-};
-bool SetMetalLayerColorSpace(void* layer, MetalLayerColorSpace colorspace);
+bool SetMetalLayerColorSpace(void* layer, wi::graphics::ColorSpace colorspace);
 }

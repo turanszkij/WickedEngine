@@ -99,7 +99,16 @@ namespace wi
 
 		ColorSpace colorspace = graphicsDevice->GetSwapChainColorSpace(&swapChain);
 
-		if (colorspace == ColorSpace::HDR10_ST2084 || colorspace == ColorSpace::HDR_LINEAR)
+#if defined(PLATFORM_APPLE)
+		// Metal presents linear 1.0 and PQ 100 nits at the same display white.
+		const float hdr10_scale = 100.0f / HDR_REFERENCE_WHITE;
+		const float hdr16_scale = 1.0f;
+#else
+		const float hdr10_scale = 1.0f;
+		const float hdr16_scale = HDR_REFERENCE_WHITE / wi::platform::SCRGB_UNIT_NITS;
+#endif
+		const bool hdr10 = colorspace == ColorSpace::HDR10_ST2084;
+		if (hdr10 || (colorspace == ColorSpace::HDR_LINEAR && hdr16_scale != 1.0f))
 		{
 			if (!hdrComposition.IsValid() || hdrComposition.desc.width != swapChain.desc.width || hdrComposition.desc.height != swapChain.desc.height)
 			{
@@ -131,10 +140,9 @@ namespace wi
 			wi::image::Params fx;
 			fx.enableFullScreen();
 			fx.blendFlag = wi::enums::BLENDMODE_OPAQUE;
-			if (colorspace == ColorSpace::HDR10_ST2084)
+			fx.intensity = hdr10 ? hdr10_scale : hdr16_scale;
+			if (hdr10)
 				fx.enableHDR10OutputMapping();
-			else
-				fx.intensity = HDR_REFERENCE_WHITE / wi::platform::SCRGB_UNIT_NITS;
 
 			graphicsDevice->RenderPassBegin(&swapChain, cmd);
 
@@ -554,10 +562,7 @@ namespace wi
 					infodisplay_str += "ST.2084 (HDR10)";
 					break;
 				case wi::graphics::ColorSpace::HDR_LINEAR:
-					infodisplay_str += "scRGB (HDR)";
-					break;
-				case wi::graphics::ColorSpace::HDR_LINEAR_EDR:
-					infodisplay_str += "Linear (EDR)";
+					infodisplay_str += "Linear (HDR16)";
 					break;
 				}
 				infodisplay_str += "\n";

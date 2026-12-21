@@ -2350,8 +2350,7 @@ enum class ColorSpace
 {
 	SRGB,			// SDR color space (8 or 10 bits per channel)
 	HDR10_ST2084,	// HDR10 color space (10 bits per channel)
-	HDR_LINEAR,		// scRGB, 1.0 = 80 nits
-	HDR_LINEAR_EDR,	// Extended linear sRGB, 1.0 = display white
+	HDR_LINEAR,		// Linear HDR (16 bits per channel)
 };
 
 
