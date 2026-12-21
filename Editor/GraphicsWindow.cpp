@@ -754,7 +754,7 @@ void GraphicsWindow::Create(EditorComponent* _editor)
 	float mod_wid = 100;
 
 	hdrcalibrationSlider.Create(0, 8, 1, 100, "HDR calibration: ");
-	hdrcalibrationSlider.SetTooltip("Scale the HDR scene after exposure, independently of the Windows SDR brightness setting.");
+	hdrcalibrationSlider.SetTooltip("HDR output calibration. Doesn't affect the UI, that is set by the operating system's SDR white level setting.");
 	hdrcalibrationSlider.OnSlide([=](wi::gui::EventArgs args) {
 		editor->renderPath->setHDRCalibration(args.fValue);
 		editor->main->config.GetSection("graphics").Set("hdr_calibration", args.fValue);
