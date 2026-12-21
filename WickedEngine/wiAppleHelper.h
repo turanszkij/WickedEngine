@@ -34,6 +34,7 @@ enum class MetalLayerColorSpace
 {
 	SDR,			// default color space, no EDR
 	HDR10_ST2084,	// ITU-R BT.2100 PQ with EDR
+	HDR_LINEAR,		// extended linear sRGB with EDR
 };
 bool SetMetalLayerColorSpace(void* layer, MetalLayerColorSpace colorspace);
 }
