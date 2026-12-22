@@ -2,6 +2,7 @@
 #include "CommonInclude.h"
 #include "wiPlatform.h"
 #include "wiMath.h"
+#include "shaders/ShaderInterop_Image.h"
 
 namespace wi
 {
@@ -15,6 +16,9 @@ namespace wi
 		float dpi = 96;
 		float scaling = 1; // custom DPI scaling factor (optional)
 		
+		float sdr_white_level = HDR_REFERENCE_WHITE;
+		constexpr float GetHDRUIScaling() const { return sdr_white_level / HDR_REFERENCE_WHITE; }
+
 		// Safe area insets in logical coordinates without user scaling:
 		//	the safe area can indicate an offset from the borders of the canvas from where it is safe to put important visual elements that will be always well-visible
 		float window_inset_left = 0;

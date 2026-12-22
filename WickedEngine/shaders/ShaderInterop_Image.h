@@ -2,6 +2,13 @@
 #define WI_SHADERINTEROP_IMAGE_H
 #include "ShaderInterop.h"
 
+#if defined(__metal__) || (defined(__cplusplus) && defined(__APPLE__))
+static constexpr float HDR_REFERENCE_WHITE = 100.0f;
+#else
+static constexpr float HDR_REFERENCE_WHITE = 80.0f;
+#endif
+static constexpr float HDR_REFERENCE_WHITE_DIV10000 = HDR_REFERENCE_WHITE / 10000.0f;
+
 enum IMAGE_FLAGS
 {
 	IMAGE_FLAG_EXTRACT_NORMALMAP = 1u << 0u,
@@ -22,8 +29,6 @@ enum IMAGE_FLAGS
 
 	FONT_FLAG_ISFONT = 1u << 15u,
 	FONT_FLAG_SDF_RENDERING = 1u << 16u,
-	FONT_FLAG_OUTPUT_COLOR_SPACE_HDR10_ST2084 = 1u << 17u,
-	FONT_FLAG_OUTPUT_COLOR_SPACE_LINEAR = 1u << 18u,
 };
 
 namespace SDF

@@ -31,6 +31,7 @@ namespace wi
 		};
 	private:
 		float exposure = 1.0f;
+		float hdr_calibration = 1.0f;
 		float brightness = 0.0f;
 		float contrast = 1.0f;
 		float saturation = 1.0f;
@@ -58,7 +59,6 @@ namespace wi
 		float reflectionRoughnessCutoff = 0.6f;
 		float ssgiDepthRejection = 8;
 		wi::renderer::Tonemap tonemap = wi::renderer::Tonemap::ACES;
-		float hdr_calibration = 1;
 		wi::renderer::PostProcessQuality raytracedDiffuseQuality = wi::renderer::PostProcessQuality::Medium;
 		wi::renderer::PostProcessQuality raytracedReflectionsQuality = wi::renderer::PostProcessQuality::Medium;
 		wi::renderer::PostProcessQuality ssrQuality = wi::renderer::PostProcessQuality::Medium;

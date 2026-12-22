@@ -754,7 +754,7 @@ void GraphicsWindow::Create(EditorComponent* _editor)
 	float mod_wid = 100;
 
 	hdrcalibrationSlider.Create(0, 8, 1, 100, "HDR calibration: ");
-	hdrcalibrationSlider.SetTooltip("Set multiplier for HDR output for the 3D rendering, this only takes effect when swapchain output format is non-SRGB.\nNote: 3D content (RenderPath3D) is always rendered in HDR internally, this affects the output mapping for HDR display.");
+	hdrcalibrationSlider.SetTooltip("HDR output calibration. Doesn't affect the UI, that is set by the operating system's SDR white level setting.");
 	hdrcalibrationSlider.OnSlide([=](wi::gui::EventArgs args) {
 		editor->renderPath->setHDRCalibration(args.fValue);
 		editor->main->config.GetSection("graphics").Set("hdr_calibration", args.fValue);
@@ -765,19 +765,6 @@ void GraphicsWindow::Create(EditorComponent* _editor)
 		editor->renderPath->setHDRCalibration(editor->main->config.GetSection("graphics").GetFloat("hdr_calibration"));
 	}
 	AddWidget(&hdrcalibrationSlider);
-
-	hdrScalingSlider.Create(0.1f, 18, 1, 100, "HDR UI calibration: ");
-	hdrScalingSlider.SetTooltip("Set multiplier for HDR output for the 2D rendering, this only takes effect when swapchain output format is non-SRGB.\nNote: 2D content (RenderPath2D) is always rendered in SDR internally, this affects the output mapping for HDR display.");
-	hdrScalingSlider.OnSlide([=](wi::gui::EventArgs args) {
-		editor->SetHDRScaling(args.fValue);
-		editor->main->config.GetSection("graphics").Set("hdr_scaling", args.fValue);
-		editor->main->config.Commit();
-		});
-	if (editor->main->config.GetSection("graphics").Has("hdr_scaling"))
-	{
-		editor->SetHDRScaling(editor->main->config.GetSection("graphics").GetFloat("hdr_scaling"));
-	}
-	AddWidget(&hdrScalingSlider);
 
 	tonemapCombo.Create("Tonemap: ");
 	tonemapCombo.SetTooltip("Choose tone mapping type");
@@ -1792,7 +1779,6 @@ void GraphicsWindow::UpdateData()
 	ddgiZ.SetValue(std::to_string(scene.ddgi.grid_dimensions.z));
 
 	hdrcalibrationSlider.SetValue(editor->renderPath->getHDRCalibration());
-	hdrScalingSlider.SetValue(editor->GetHDRScaling());
 	occlusionCullingCheckBox.SetCheck(wi::renderer::GetOcclusionCullingEnabled());
 	GIBoostSlider.SetValue(wi::renderer::GetGIBoost());
 	visibilityComputeShadingCheckBox.SetCheck(editor->renderPath->getVisibilityComputeShadingEnabled());
@@ -1885,6 +1871,7 @@ void GraphicsWindow::UpdateData()
 
 void GraphicsWindow::ChangeRenderPath(RENDERPATH path)
 {
+	const float hdr_calibration = editor->renderPath ? editor->renderPath->getHDRCalibration() : 1.0f;
 	editor->pathtracer = nullptr;
 
 	switch (path)
@@ -1915,6 +1902,7 @@ void GraphicsWindow::ChangeRenderPath(RENDERPATH path)
 
 	editor->renderPath->resolutionScale = editor->resolutionScale;
 	editor->renderPath->setBloomThreshold(3.0f);
+	editor->renderPath->setHDRCalibration(hdr_calibration);
 
 	editor->renderPath->Load();
 	editor->ResizeBuffers();
@@ -1929,7 +1917,6 @@ void GraphicsWindow::ResizeLayout()
 	layout.add_right(vsyncCheckBox);
 	layout.add(swapchainComboBox);
 	layout.add(hdrcalibrationSlider);
-	layout.add(hdrScalingSlider);
 	layout.add(renderPathComboBox);
 	layout.add(resolutionScaleSlider);
 	layout.add(streamingSlider);

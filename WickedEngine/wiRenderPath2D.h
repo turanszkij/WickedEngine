@@ -25,8 +25,6 @@ namespace wi
 		XMUINT2 current_buffersize{};
 		float current_layoutscale{};
 
-		float hdr_scaling = 9.0f;
-
 		uint32_t msaaSampleCount = 1;
 		uint32_t msaaSampleCount2D = 1;
 
@@ -130,9 +128,6 @@ namespace wi
 				uint32_t((float)GetPhysicalHeight() * resolutionScale)
 			);
 		}
-
-		float GetHDRScaling() const { return hdr_scaling; }
-		void SetHDRScaling(float value) { hdr_scaling = value; }
 
 		// This is an identifier of RenderPath subtype that is used for lua binding.
 		static constexpr const auto script_check_identifier = relative_path_storage(__FILE__);

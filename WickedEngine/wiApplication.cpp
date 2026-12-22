@@ -98,27 +98,20 @@ namespace wi
 		wi::font::UpdateAtlas(canvas.GetDPIScaling());
 
 		ColorSpace colorspace = graphicsDevice->GetSwapChainColorSpace(&swapChain);
+
 		if (colorspace == ColorSpace::HDR10_ST2084)
 		{
 			// In HDR10, we perform the compositing in a custom linear color space render target
-			//	The reason is that blending doesn't look good in HDR10 color space
-			//	In HDR10 the composition is done like:
-			//	rendertargetPreHDR10:
-			//		- RenderPath3D: linear space
-			//		- RenderPath2D: SRGB space -> linear space with HDR scaling
-			//	swapChain:
-			//		- HDR10 composition: linear -> HDR10_ST2084
-			if (!rendertargetPreHDR10.IsValid())
+			if (!rendertargetPreHDR10.IsValid() || rendertargetPreHDR10.desc.width != swapChain.desc.width || rendertargetPreHDR10.desc.height != swapChain.desc.height)
 			{
 				TextureDesc desc;
 				desc.width = swapChain.desc.width;
 				desc.height = swapChain.desc.height;
 				desc.format = Format::R11G11B10_FLOAT;
 				desc.bind_flags = BindFlag::RENDER_TARGET | BindFlag::SHADER_RESOURCE;
-				// try to set background color for swapchain color as if it's using hdr scaling:
-				desc.clear.color[0] = swapChain.desc.clear_color[0] * 9;
-				desc.clear.color[1] = swapChain.desc.clear_color[1] * 9;
-				desc.clear.color[2] = swapChain.desc.clear_color[2] * 9;
+				desc.clear.color[0] = swapChain.desc.clear_color[0];
+				desc.clear.color[1] = swapChain.desc.clear_color[1];
+				desc.clear.color[2] = swapChain.desc.clear_color[2];
 				desc.clear.color[3] = swapChain.desc.clear_color[3];
 				bool success = graphicsDevice->CreateTexture(&desc, nullptr, &rendertargetPreHDR10);
 				assert(success);
@@ -127,11 +120,32 @@ namespace wi
 		}
 		else
 		{
-			// If swapchain is SRGB or Linear HDR, it can be used for blending and rendertargetPreHDR10 is not needed
-			//	- If it is SRGB, the render path will ensure tonemapping to SDR
-			//	- If it is Linear HDR, we can blend trivially in linear space
 			rendertargetPreHDR10 = {};
 		}
+
+		auto presentHDR10 = [&](CommandList cmd) {
+			if (!rendertargetPreHDR10.IsValid())
+				return;
+
+			wi::image::SetCanvas(canvas);
+			wi::image::Params fx;
+			fx.enableFullScreen();
+			fx.blendFlag = wi::enums::BLENDMODE_OPAQUE;
+			fx.enableHDR10OutputMapping();
+
+			graphicsDevice->RenderPassBegin(&swapChain, cmd);
+
+			Viewport viewport;
+			viewport.width = (float)swapChain.desc.width;
+			viewport.height = (float)swapChain.desc.height;
+			graphicsDevice->BindViewports(1, &viewport, cmd);
+			wi::graphics::Rect rect;
+			rect.right = (int32_t)swapChain.desc.width;
+			rect.bottom = (int32_t)swapChain.desc.height;
+			graphicsDevice->BindScissorRects(1, &rect, cmd);
+			wi::image::Draw(&rendertargetPreHDR10, fx, cmd);
+			graphicsDevice->RenderPassEnd(cmd);
+		};
 
 		if (!wi::initializer::IsInitializeFinished())
 		{
@@ -190,7 +204,7 @@ namespace wi
 					fx.pivot = XMFLOAT2(0.5f, 0.5f);
 					if (colorspace != ColorSpace::SRGB)
 					{
-						fx.enableLinearOutputMapping(9);
+						fx.enableLinearOutputMapping();
 					}
 					fx.image_subresource = splash_screen_subresource;
 					wi::image::Draw(&splash_screen, fx, cmd);
@@ -204,15 +218,9 @@ namespace wi
 			}
 			graphicsDevice->RenderPassEnd(cmd);
 
-			if (rendertargetPreHDR10.IsValid() && wi::initializer::IsInitializeFinished(wi::initializer::INITIALIZED_SYSTEM_IMAGE))
+			if (wi::initializer::IsInitializeFinished(wi::initializer::INITIALIZED_SYSTEM_IMAGE))
 			{
-				// In HDR10, we perform a final mapping from linear to HDR10, into the swapchain
-				graphicsDevice->RenderPassBegin(&swapChain, cmd);
-				wi::image::Params fx;
-				fx.enableFullScreen();
-				fx.enableHDR10OutputMapping(); // this is doing the linear -> HDR10_ST2084 conversion
-				wi::image::Draw(&rendertargetPreHDR10, fx, cmd);
-				graphicsDevice->RenderPassEnd(cmd);
+				presentHDR10(cmd);
 			}
 
 			graphicsDevice->SubmitCommandLists();
@@ -372,16 +380,7 @@ namespace wi
 		Compose(cmd);
 		graphicsDevice->RenderPassEnd(cmd);
 
-		if (rendertargetPreHDR10.IsValid())
-		{
-			// In HDR10, we perform a final mapping from linear to HDR10, into the swapchain
-			graphicsDevice->RenderPassBegin(&swapChain, cmd);
-			wi::image::Params fx;
-			fx.enableFullScreen();
-			fx.enableHDR10OutputMapping();
-			wi::image::Draw(&rendertargetPreHDR10, fx, cmd);
-			graphicsDevice->RenderPassEnd(cmd);
-		}
+		presentHDR10(cmd);
 
 		wi::input::ClearForNextFrame();
 		wi::profiler::EndFrame(cmd);
@@ -444,7 +443,11 @@ namespace wi
 
 		if (activePath != nullptr)
 		{
+			wi::image::SetCanvas(*activePath);
+			wi::font::SetCanvas(*activePath);
 			activePath->Compose(cmd);
+			wi::image::SetCanvas(canvas);
+			wi::font::SetCanvas(canvas);
 		}
 
 		if (fadeManager.IsActive())
@@ -550,7 +553,7 @@ namespace wi
 					infodisplay_str += "ST.2084 (HDR10)";
 					break;
 				case wi::graphics::ColorSpace::HDR_LINEAR:
-					infodisplay_str += "Linear (HDR)";
+					infodisplay_str += "Linear (HDR16)";
 					break;
 				}
 				infodisplay_str += "\n";
@@ -634,7 +637,7 @@ namespace wi
 			//	If HDR10, the HDR10 output mapping will be performed on whole image later when drawing to swapchain
 			if (colorspace != ColorSpace::SRGB)
 			{
-				params.enableLinearOutputMapping(9);
+				params.enableLinearOutputMapping();
 			}
 
 			params.cursor = wi::font::Draw(infodisplay_str, params, cmd);

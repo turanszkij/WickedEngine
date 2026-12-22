@@ -67,6 +67,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
 			break;
 		case WM_SETFOCUS:
 			editor.is_window_active = true;
+			editor.canvas.sdr_white_level = wi::platform::GetSDRWhiteNits(MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST));
 			editor.HotReload();
 			break;
 		case WM_DROPFILES:

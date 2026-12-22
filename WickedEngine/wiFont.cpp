@@ -587,12 +587,12 @@ namespace wi::font
 		}
 		if (params.isHDR10OutputMappingEnabled())
 		{
-			image.flags |= FONT_FLAG_OUTPUT_COLOR_SPACE_HDR10_ST2084;
+			image.flags |= IMAGE_FLAG_OUTPUT_COLOR_SPACE_HDR10_ST2084;
 		}
 		if (params.isLinearOutputMappingEnabled())
 		{
-			image.flags |= FONT_FLAG_OUTPUT_COLOR_SPACE_LINEAR;
-			hdr_scaling = params.hdr_scaling;
+			image.flags |= IMAGE_FLAG_OUTPUT_COLOR_SPACE_LINEAR;
+			hdr_scaling = canvas.GetHDRUIScaling();
 		}
 
 		device->EventBegin("Font", cmd);

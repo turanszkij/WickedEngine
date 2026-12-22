@@ -3482,6 +3482,7 @@ void EditorComponent::Update(float dt)
 
 	ResizeViewport3D();
 	renderPath->colorspace = colorspace;
+	renderPath->sdr_white_level = main->canvas.sdr_white_level;
 	renderPath->Update(dt);
 
 	if (navtest_enabled)
@@ -5039,7 +5040,7 @@ void EditorComponent::Compose(CommandList cmd) const
 		params.shadow_softness = 1;
 		if (colorspace != ColorSpace::SRGB)
 		{
-			params.enableLinearOutputMapping(9);
+			params.enableLinearOutputMapping();
 		}
 		wi::font::Cursor cursor = wi::font::Draw(save_text_message, params, cmd);
 

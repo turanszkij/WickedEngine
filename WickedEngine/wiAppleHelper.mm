@@ -1,4 +1,5 @@
 #include "wiAppleHelper.h"
+#include "wiGraphics.h"
 #include "wiHelper.h"
 #include "wiInput.h"
 
@@ -661,7 +662,7 @@ bool IsWindowHDRCapable(void* _window)
 namespace wi::apple
 {
 
-bool SetMetalLayerColorSpace(void* _layer, MetalLayerColorSpace colorspace)
+bool SetMetalLayerColorSpace(void* _layer, wi::graphics::ColorSpace colorspace)
 {
 	CAMetalLayer* layer = (__bridge CAMetalLayer*)_layer;
 	if (!layer)
@@ -672,10 +673,10 @@ bool SetMetalLayerColorSpace(void* _layer, MetalLayerColorSpace colorspace)
 		CFStringRef name = nullptr;
 		switch (colorspace)
 		{
-		case MetalLayerColorSpace::HDR10_ST2084:
+		case wi::graphics::ColorSpace::HDR10_ST2084:
 			name = kCGColorSpaceITUR_2100_PQ;
 			break;
-		case MetalLayerColorSpace::HDR_LINEAR:
+		case wi::graphics::ColorSpace::HDR_LINEAR:
 			name = kCGColorSpaceExtendedLinearSRGB;
 			break;
 		default:
@@ -698,7 +699,7 @@ bool SetMetalLayerColorSpace(void* _layer, MetalLayerColorSpace colorspace)
 		layer.colorspace = nil;
 	}
 	// Before these OS versions the layer is never modified, so it stays in default SDR state
-	return colorspace == MetalLayerColorSpace::SDR;
+	return colorspace == wi::graphics::ColorSpace::SRGB;
 }
 
 } // namespace wi::apple

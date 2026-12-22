@@ -11,7 +11,6 @@ public:
 	wi::gui::CheckBox vsyncCheckBox;
 	wi::gui::ComboBox swapchainComboBox;
 	wi::gui::Slider hdrcalibrationSlider;
-	wi::gui::Slider hdrScalingSlider;
 	wi::gui::ComboBox renderPathComboBox;
 	wi::gui::Slider pathTraceTargetSlider;
 	wi::gui::Label pathTraceStatisticsLabel;

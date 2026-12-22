@@ -8064,18 +8064,6 @@ path and change application behavior.
     ---@param order integer
     function RenderPath2D.SetFontOrder(font, order) end
 
-    --- Returns HDR scaling value used for SDR to HDR linear output mapping
-    --- conversion (default: 9.0).
-    ---
-    ---@return number
-    function RenderPath2D.GetHDRScaling() end
-
-    --- Sets HDR scaling value used for SDR to HDR linear output mapping
-    --- conversion (default: 9.0).
-    ---
-    ---@param value number
-    function RenderPath2D.SetHDRScaling(value) end
-
     --- Copies everything from other renderpath into this.
     ---
     ---@param other RenderPath
@@ -8289,8 +8277,7 @@ path and change application behavior.
     ---@param value number
     function RenderPath3D.SetExposure(value) end
 
-    --- Sets the hdrcalibration.
-    ---
+    --- Sets the multiplier for HDR display output color for the 3D scene.
     ---@param value number
     function RenderPath3D.SetHDRCalibration(value) end
 

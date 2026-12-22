@@ -16,6 +16,7 @@
 #define PLATFORM_XBOX
 #else
 #define PLATFORM_WINDOWS_DESKTOP
+#include <vector>
 #endif // WINAPI_FAMILY_GAMES
 #define wiLoadLibrary(name) LoadLibraryA(name)
 #define wiFreeLibrary(handle) FreeLibrary(handle)
@@ -86,6 +87,48 @@ namespace wi::platform
 #endif
 		
 	}
+
+#if defined(PLATFORM_WINDOWS_DESKTOP)
+	// Windows reports desktop SDR white in thousandths of an 80-nit scRGB unit.
+	inline float GetSDRWhiteNits(HMONITOR monitor)
+	{
+		constexpr float unit_nits = 80.0f;
+		MONITORINFOEXW info = {};
+		info.cbSize = sizeof(info);
+		if (!GetMonitorInfoW(monitor, &info))
+			return unit_nits;
+
+		UINT32 path_count = 0, mode_count = 0;
+		if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &path_count, &mode_count) != ERROR_SUCCESS)
+			return unit_nits;
+
+		std::vector<DISPLAYCONFIG_PATH_INFO> paths(path_count);
+		std::vector<DISPLAYCONFIG_MODE_INFO> modes(mode_count);
+		if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &path_count, paths.data(), &mode_count, modes.data(), nullptr) != ERROR_SUCCESS)
+			return unit_nits;
+
+		for (UINT32 i = 0; i < path_count; ++i)
+		{
+			const auto& path = paths[i];
+			DISPLAYCONFIG_SOURCE_DEVICE_NAME source = {};
+			source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+			source.header.size = sizeof(source);
+			source.header.adapterId = path.sourceInfo.adapterId;
+			source.header.id = path.sourceInfo.id;
+			if (DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS || lstrcmpiW(source.viewGdiDeviceName, info.szDevice) != 0)
+				continue;
+
+			DISPLAYCONFIG_SDR_WHITE_LEVEL white = {};
+			white.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL;
+			white.header.size = sizeof(white);
+			white.header.adapterId = path.targetInfo.adapterId;
+			white.header.id = path.targetInfo.id;
+			if (DisplayConfigGetDeviceInfo(&white.header) == ERROR_SUCCESS && white.SDRWhiteLevel > 0)
+				return unit_nits * float(white.SDRWhiteLevel) / 1000.0f;
+		}
+		return unit_nits;
+	}
+#endif
 
 	struct WindowProperties
 	{
