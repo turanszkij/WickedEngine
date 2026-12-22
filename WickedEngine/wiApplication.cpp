@@ -101,7 +101,8 @@ namespace wi
 
 		if (colorspace == ColorSpace::HDR10_ST2084)
 		{
-			if (!hdrComposition.IsValid() || hdrComposition.desc.width != swapChain.desc.width || hdrComposition.desc.height != swapChain.desc.height)
+			// In HDR10, we perform the compositing in a custom linear color space render target
+			if (!rendertargetPreHDR10.IsValid() || rendertargetPreHDR10.desc.width != swapChain.desc.width || rendertargetPreHDR10.desc.height != swapChain.desc.height)
 			{
 				TextureDesc desc;
 				desc.width = swapChain.desc.width;
@@ -112,19 +113,18 @@ namespace wi
 				desc.clear.color[1] = swapChain.desc.clear_color[1];
 				desc.clear.color[2] = swapChain.desc.clear_color[2];
 				desc.clear.color[3] = swapChain.desc.clear_color[3];
-				bool success = graphicsDevice->CreateTexture(&desc, nullptr, &hdrComposition);
+				bool success = graphicsDevice->CreateTexture(&desc, nullptr, &rendertargetPreHDR10);
 				assert(success);
-				graphicsDevice->SetName(&hdrComposition, "Application::hdrComposition");
+				graphicsDevice->SetName(&rendertargetPreHDR10, "Application::rendertargetPreHDR10");
 			}
 		}
 		else
 		{
-			hdrComposition = {};
+			rendertargetPreHDR10 = {};
 		}
 
-		auto presentHDR10 = [&](CommandList cmd)
-		{
-			if (!hdrComposition.IsValid())
+		auto presentHDR10 = [&](CommandList cmd) {
+			if (!rendertargetPreHDR10.IsValid())
 				return;
 
 			wi::image::SetCanvas(canvas);
@@ -139,9 +139,11 @@ namespace wi
 			viewport.width = (float)swapChain.desc.width;
 			viewport.height = (float)swapChain.desc.height;
 			graphicsDevice->BindViewports(1, &viewport, cmd);
-			wi::graphics::Rect rect = { 0, 0, (int32_t)swapChain.desc.width, (int32_t)swapChain.desc.height };
+			wi::graphics::Rect rect;
+			rect.right = (int32_t)swapChain.desc.width;
+			rect.bottom = (int32_t)swapChain.desc.height;
 			graphicsDevice->BindScissorRects(1, &rect, cmd);
-			wi::image::Draw(&hdrComposition, fx, cmd);
+			wi::image::Draw(&rendertargetPreHDR10, fx, cmd);
 			graphicsDevice->RenderPassEnd(cmd);
 		};
 
@@ -149,9 +151,9 @@ namespace wi
 		{
 			// Until engine is not loaded, present initialization screen...
 			CommandList cmd = graphicsDevice->BeginCommandList();
-			if (hdrComposition.IsValid())
+			if (rendertargetPreHDR10.IsValid())
 			{
-				graphicsDevice->RenderPassBegin(&hdrComposition, cmd, true);
+				graphicsDevice->RenderPassBegin(&rendertargetPreHDR10, cmd, true);
 			}
 			else
 			{
@@ -337,7 +339,7 @@ namespace wi
 		// CrossFade texture save:
 		if (fadeManager.crossFadeTextureSaveRequired)
 		{
-			Texture backbuffer = hdrComposition.IsValid() ? hdrComposition : graphicsDevice->GetBackBuffer(&swapChain);
+			Texture backbuffer = rendertargetPreHDR10.IsValid() ? rendertargetPreHDR10 : graphicsDevice->GetBackBuffer(&swapChain);
 			if (
 				fadeManager.crossFadeTexture.desc.width != backbuffer.desc.width ||
 				fadeManager.crossFadeTexture.desc.height != backbuffer.desc.height ||
@@ -367,9 +369,9 @@ namespace wi
 		viewport.height = (float)swapChain.desc.height;
 		graphicsDevice->BindViewports(1, &viewport, cmd);
 
-		if (hdrComposition.IsValid())
+		if (rendertargetPreHDR10.IsValid())
 		{
-			graphicsDevice->RenderPassBegin(&hdrComposition, cmd, true);
+			graphicsDevice->RenderPassBegin(&rendertargetPreHDR10, cmd, true);
 		}
 		else
 		{
@@ -850,7 +852,7 @@ namespace wi
 		bool success = graphicsDevice->CreateSwapChain(&desc, window, &swapChain);
 		assert(success);
 
-		hdrComposition = {};
+		rendertargetPreHDR10 = {};
 
 #ifdef PLATFORM_PS5
 		// PS5 swapchain resolution was decided in CreateSwapchain(), so reinit canvas:

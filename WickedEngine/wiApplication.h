@@ -42,7 +42,7 @@ namespace wi
 
 		std::string infodisplay_str;
 
-		wi::graphics::Texture hdrComposition;
+		wi::graphics::Texture rendertargetPreHDR10;
 
 		uint32_t renderWidth = 0;
 		uint32_t renderHeight = 0;

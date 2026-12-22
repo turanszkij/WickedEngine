@@ -8277,10 +8277,7 @@ path and change application behavior.
     ---@param value number
     function RenderPath3D.SetExposure(value) end
 
-    --- Sets the HDR scene brightness multiplier for this 3D render path.
-    --- A value of 1 targets 203 nits on Windows and display white on Apple in both HDR modes.
-    --- Canvas updates preserve this setting. UI brightness follows OS SDR white.
-    ---
+    --- Sets the multiplier for HDR display output color for the 3D scene.
     ---@param value number
     function RenderPath3D.SetHDRCalibration(value) end
 
