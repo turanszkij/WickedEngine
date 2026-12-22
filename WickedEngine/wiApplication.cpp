@@ -107,7 +107,7 @@ namespace wi
 				TextureDesc desc;
 				desc.width = swapChain.desc.width;
 				desc.height = swapChain.desc.height;
-				desc.format = Format::R16G16B16A16_FLOAT;
+				desc.format = Format::R11G11B10_FLOAT;
 				desc.bind_flags = BindFlag::RENDER_TARGET | BindFlag::SHADER_RESOURCE;
 				desc.clear.color[0] = swapChain.desc.clear_color[0];
 				desc.clear.color[1] = swapChain.desc.clear_color[1];
