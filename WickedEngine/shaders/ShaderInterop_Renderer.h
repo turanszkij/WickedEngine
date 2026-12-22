@@ -579,7 +579,7 @@ struct PrimitiveVisibilityTile
 
 struct VisibilityTile
 {
-	uint64_t shaderType_or_primitiveID; // divergent tiles: shaderType | uniform tiles: primitiveID
+	uint shaderType_or_primitiveID; // divergent tiles: shaderType | uniform tiles: primitiveID
 	uint visibility_tile_id;
 };
 
