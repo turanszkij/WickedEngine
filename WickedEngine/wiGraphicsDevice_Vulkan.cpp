@@ -480,6 +480,7 @@ namespace vulkan_internal
 		{
 			flags |= VK_ACCESS_2_SHADER_READ_BIT;
 			flags |= VK_ACCESS_2_SHADER_WRITE_BIT;
+			flags |= VK_ACCESS_2_TRANSFER_WRITE_BIT; // ClearUAV uses vkCmdClearColorImage / vkCmdFillBuffer
 		}
 		if (has_flag(value, ResourceState::COPY_SRC))
 		{
@@ -8775,7 +8776,7 @@ using namespace vulkan_internal;
 				barrierdesc.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
 				barrierdesc.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
 				barrierdesc.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
-				barrierdesc.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT;
+				barrierdesc.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
 
 				if (CheckCapability(GraphicsDeviceCapability::RAYTRACING))
 				{
