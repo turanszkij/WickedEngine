@@ -265,8 +265,9 @@ void main(
 	const uint meshletID = amplification_payload.meshletGroupOffset + groupMeshletIndex;
 	ShaderGeometry geometry = GetMesh();
 	StructuredBuffer<ShaderCluster> clusters = bindless_structured_cluster[descriptor_index(geometry.vb_clu)];
-	const uint vertexCount = clusters[meshletID].vertexCount;
-	const uint triangleCount = clusters[meshletID].triangleCount;
+	const uint counts = clusters[meshletID].triangleCount_vertexCount;
+	const uint triangleCount = counts & 0xFFFFu;
+	const uint vertexCount = counts >> 16u;
 	SetMeshOutputCounts(vertexCount, triangleCount);
 
 	ShaderMeshInstancePointer poi = bindless_buffers[descriptor_index(push.instances)].Load<ShaderMeshInstancePointer>(push.instance_offset + amplification_payload.instanceID * sizeof(ShaderMeshInstancePointer));
@@ -286,7 +287,15 @@ void main(
 	
 	for (uint ti = groupIndex; ti < triangleCount; ti += MS_GROUPSIZE)
 	{
-		triangles[ti] = clusters[meshletID].triangles[ti].tri();
+		const uint byteOffset = ti * 3u;
+		const uint wordIndex = byteOffset >> 2u;
+		const uint bitShift = (byteOffset & 3u) << 3u;
+		uint packed = clusters[meshletID].triangles[wordIndex] >> bitShift;
+		if (bitShift > 8u)
+		{
+			packed |= clusters[meshletID].triangles[wordIndex + 1u] << (32u - bitShift);
+		}
+		triangles[ti] = uint3(packed & 0xFFu, (packed >> 8u) & 0xFFu, (packed >> 16u) & 0xFFu);
 		
 #ifdef OBJECTSHADER_USE_PER_PRIMITIVE_ATTRIBUTES
 		PrimitiveID prim;

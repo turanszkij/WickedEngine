@@ -688,32 +688,41 @@ struct alignas(16) ShaderMeshlet
 	uint materialIndex_shaderType; // 24bit materialIndex | 8bit shaderType
 };
 
-struct ShaderClusterTriangle
-{
-	uint raw;
-	void init(uint i0, uint i1, uint i2, uint flags = 0u)
-	{
-		raw = 0;
-		raw |= i0 & 0xFF;
-		raw |= (i1 & 0xFF) << 8u;
-		raw |= (i2 & 0xFF) << 16u;
-		raw |= (flags & 0xFF) << 24u;
-	}
-	uint i0() { return raw & 0xFF; }
-	uint i1() { return (raw >> 8u) & 0xFF; }
-	uint i2() { return (raw >> 16u) & 0xFF; }
-	uint3 tri() { return uint3(i0(), i1(), i2()); }
-	uint flags() { return raw >> 24u; }
-};
 struct alignas(16) ShaderCluster
 {
-	uint triangleCount;
-	uint vertexCount;
-	uint padding0;
-	uint padding1;
-
 	uint vertices[MESHLET_VERTEX_COUNT];
-	ShaderClusterTriangle triangles[MESHLET_TRIANGLE_COUNT];
+	uint triangles[(MESHLET_TRIANGLE_COUNT * 3u + 3u) / 4u]; // 8-bit local indices packed tightly
+	uint triangleCount_vertexCount; // 16bit triangleCount | 16bit vertexCount
+	uint triangleOffset;
+	uint padding0;
+
+	inline uint GetTriangleCount() { return triangleCount_vertexCount & 0xFFFFu; }
+	inline uint GetVertexCount() { return triangleCount_vertexCount >> 16u; }
+	inline uint3 GetTriangle(uint ti)
+	{
+		const uint byteOffset = ti * 3u;
+		const uint wordIndex = byteOffset >> 2u;
+		const uint bitShift = (byteOffset & 3u) << 3u;
+		uint packed = triangles[wordIndex] >> bitShift;
+		if (bitShift > 8u)
+		{
+			packed |= triangles[wordIndex + 1u] << (32u - bitShift);
+		}
+		return uint3(packed & 0xFFu, (packed >> 8u) & 0xFFu, (packed >> 16u) & 0xFFu);
+	}
+#ifdef __cplusplus
+	inline void SetCounts(uint triangleCount, uint vertexCount)
+	{
+		triangleCount_vertexCount = (triangleCount & 0xFFFFu) | ((vertexCount & 0xFFFFu) << 16u);
+	}
+	inline void SetTriangle(uint ti, uint i0, uint i1, uint i2)
+	{
+		uint8_t* bytes = (uint8_t*)triangles;
+		bytes[ti * 3u + 0u] = uint8_t(i0);
+		bytes[ti * 3u + 1u] = uint8_t(i1);
+		bytes[ti * 3u + 2u] = uint8_t(i2);
+	}
+#endif // __cplusplus
 };
 
 struct alignas(16) ShaderSphere

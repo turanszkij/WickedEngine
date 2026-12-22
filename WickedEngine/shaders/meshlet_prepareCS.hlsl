@@ -56,7 +56,8 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint groupIn
 			}
 			else
 			{
-				meshlet.primitiveOffset = (geometry.meshletOffset + j - mesh.meshletOffset) << 7u;
+				uint clusterID = geometry.meshletOffset + j - mesh.meshletOffset;
+				meshlet.primitiveOffset = bindless_structured_cluster[descriptor_index(mesh.vb_clu)][clusterID].triangleOffset;
 			}
 
 			uint meshletIndex = globalMeshletOffset + geometry.meshletOffset + j;

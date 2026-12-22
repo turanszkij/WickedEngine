@@ -686,7 +686,6 @@ struct PrimitiveID
 	uint primitiveIndex;
 	uint instanceIndex;
 	uint subsetIndex;
-	bool maybe_clustered;
 
 	uint materialIndex; // only available when unpacking from meshlet data, in this case the PRIMITIVEID_FROM_MESHLET_OPTIMIZED define can be used
 	uint shaderType; // only available when unpacking from meshlet data, in this case the PRIMITIVEID_FROM_MESHLET_OPTIMIZED define can be used
@@ -696,7 +695,6 @@ struct PrimitiveID
 		primitiveIndex = 0;
 		instanceIndex = 0;
 		subsetIndex = 0;
-		maybe_clustered = false;
 		materialIndex = 0;
 		shaderType = 0;
 	}
@@ -732,7 +730,6 @@ struct PrimitiveID
 		subsetIndex = meshlet.geometryIndex - inst.geometryOffset;
 		materialIndex = meshlet.materialIndex_shaderType & 0xFFFFFF;
 		shaderType = meshlet.materialIndex_shaderType >> 24u;
-		maybe_clustered = true;
 	}
 
 	// These packing methods don't need meshlets, but they are packed into 64 bits:
@@ -750,30 +747,18 @@ struct PrimitiveID
 		subsetIndex = (value.y >> 24u) & 0xFF;
 		materialIndex = 0;
 		shaderType = 0;
-		maybe_clustered = false;
 	}
 
 	inline uint3 tri()
 	{
 		ShaderMeshInstance inst = load_instance(instanceIndex);
 		ShaderGeometry geometry = load_geometry(inst.geometryOffset + subsetIndex);
-		[branch]
-		if (maybe_clustered && geometry.vb_clu >= 0 && geometry.tessellation_factor == 0)
-		{
-			const uint clusterID = primitiveIndex >> 7u;
-			const uint triangleID = primitiveIndex & 0x7F;
-#ifdef PRIMITIVEID_UNIFORM
-			ShaderCluster cluster = bindless_structured_cluster[descriptor_index(geometry.vb_clu)][clusterID];
-#else
-			ShaderCluster cluster = bindless_structured_cluster[NonUniformResourceIndex(descriptor_index(geometry.vb_clu))][clusterID];
-#endif // PRIMITIVEID_UNIFORM
-			const uint i0 = cluster.vertices[cluster.triangles[triangleID].i0()];
-			const uint i1 = cluster.vertices[cluster.triangles[triangleID].i1()];
-			const uint i2 = cluster.vertices[cluster.triangles[triangleID].i2()];
-			return uint3(i0, i1, i2);
-		}
 		const uint startIndex = primitiveIndex * 3 + geometry.indexOffset;
+#ifdef PRIMITIVEID_UNIFORM
+		Buffer<uint> indexBuffer = bindless_buffers_uint[descriptor_index(geometry.ib)];
+#else
 		Buffer<uint> indexBuffer = bindless_buffers_uint[NonUniformResourceIndex(descriptor_index(geometry.ib))];
+#endif // PRIMITIVEID_UNIFORM
 		const uint i0 = indexBuffer[startIndex + 0];
 		const uint i1 = indexBuffer[startIndex + 1];
 		const uint i2 = indexBuffer[startIndex + 2];

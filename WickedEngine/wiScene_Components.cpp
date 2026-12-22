@@ -595,161 +595,8 @@ namespace wi::scene
 			}
 		}
 
-		// SV_PrimitiveID avoiding workaround: provoking vertex can refer to triangel index
-		//	SV_PrimitiveID needs geometry shader emulation on some platforms (on PC is can happen automatically by driver), but with this that can be avoided.
-		wi::vector<unsigned int> provoke(indices.size()); // mesh needs to be drawn with this as index buffer when SV_PrimitiveID is required
-		wi::vector<unsigned int> reorder(vertex_positions.size() + indices.size() / 3); // This can be used as vertexID lookup from current index
-		reorder.resize(meshopt_generateProvokingIndexBuffer(&provoke[0], &reorder[0], &indices[0], indices.size(), vertex_positions.size()));
-
-		const size_t uv_count = std::max(vertex_uvset_0.size(), vertex_uvset_1.size());
-
-		// Bounds computation:
-		XMFLOAT3 _min = XMFLOAT3(std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max());
-		XMFLOAT3 _max = XMFLOAT3(std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest());
-		for (size_t i = 0; i < vertex_positions.size(); ++i)
-		{
-			const XMFLOAT3& pos = vertex_positions[i];
-			_min = wi::math::Min(_min, pos);
-			_max = wi::math::Max(_max, pos);
-		}
-		aabb = AABB(_min, _max);
-
-		if (IsQuantizedPositionsDisabled())
-		{
-			position_format = vertex_windweights.empty() ? Vertex_POS32::FORMAT : Vertex_POS32W::FORMAT;
-		}
-		else
-		{
-			// Determine minimum precision for positions:
-			const float target_precision = 1.0f / 1000.0f; // millimeter
-			position_format = Vertex_POS16::FORMAT;
-			for (size_t i = 0; i < vertex_positions.size(); ++i)
-			{
-				const XMFLOAT3& pos = vertex_positions[i];
-				const uint8_t wind = vertex_windweights.empty() ? 0xFF : vertex_windweights[i];
-				
-				Vertex_POS16 v;
-				v.FromFULL(aabb, pos, wind);
-				XMFLOAT3 p = v.GetPOS(aabb);
-				if (
-					std::abs(p.x - pos.x) <= target_precision &&
-					std::abs(p.y - pos.y) <= target_precision &&
-					std::abs(p.z - pos.z) <= target_precision &&
-					wind == v.GetWind()
-					)
-				{
-					// success, continue to next vertex with 16 bits
-					continue;
-				}
-				position_format = vertex_windweights.empty() ? Vertex_POS32::FORMAT : Vertex_POS32W::FORMAT; // failed, increase to 32 bits
-				break; // since 32 bit is the max, we can bail out
-			}
-
-			if (IsFormatUnorm(position_format))
-			{
-				// This is done to avoid 0 scaling on any axis of the UNORM remap matrix of the AABB
-				//	It specifically solves a problem with hardware raytracing which treats AABB with zero axis as invisible
-				//	Also there was problem with using float epsilon value, it did not enough precision for raytracing
-				constexpr float min_dim = 0.01f;
-				if (aabb._max.x - aabb._min.x < min_dim)
-				{
-					aabb._max.x += min_dim;
-					aabb._min.x -= min_dim;
-				}
-				if (aabb._max.y - aabb._min.y < min_dim)
-				{
-					aabb._max.y += min_dim;
-					aabb._min.y -= min_dim;
-				}
-				if (aabb._max.z - aabb._min.z < min_dim)
-				{
-					aabb._max.z += min_dim;
-					aabb._min.z -= min_dim;
-				}
-			}
-		}
-
-#ifdef __APPLE__
-		if (position_format == Vertex_POS32::FORMAT)
-		{
-			// Apple Metal API can't do rgb32float format, so I add a wasted alpha channel for these cases:
-			position_format = Vertex_POS32W::FORMAT;
-		}
-#endif // __APPLE__
-
-		// Determine UV range for normalization:
-		size_t uv_stride = sizeof(Vertex_UVS);
-		Format uv_format = Vertex_UVS::FORMAT;
-		if (!vertex_uvset_0.empty() || !vertex_uvset_1.empty())
-		{
-			const XMFLOAT2* uv0_stream = vertex_uvset_0.empty() ? vertex_uvset_1.data() : vertex_uvset_0.data();
-			const XMFLOAT2* uv1_stream = vertex_uvset_1.empty() ? vertex_uvset_0.data() : vertex_uvset_1.data();
-
-			uv_range_min = XMFLOAT2(std::numeric_limits<float>::max(), std::numeric_limits<float>::max());
-			uv_range_max = XMFLOAT2(std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest());
-			for (size_t i = 0; i < uv_count; ++i)
-			{
-				uv_range_max = wi::math::Max(uv_range_max, uv0_stream[i]);
-				uv_range_max = wi::math::Max(uv_range_max, uv1_stream[i]);
-				uv_range_min = wi::math::Min(uv_range_min, uv0_stream[i]);
-				uv_range_min = wi::math::Min(uv_range_min, uv1_stream[i]);
-			}
-
-			if (std::abs(uv_range_max.x - uv_range_min.x) > 65536 || std::abs(uv_range_max.y - uv_range_min.y) > 65536)
-			{
-				// The bounding box of UVs is too large, fall back to full precision UVs:
-				uv_stride = sizeof(Vertex_UVS32);
-				uv_format = Vertex_UVS32::FORMAT;
-			}
-		}
-
-		const size_t position_stride = GetFormatStride(position_format);
-
-		GPUBufferDesc bd;
-		if (device->CheckCapability(GraphicsDeviceCapability::CACHE_COHERENT_UMA))
-		{
-			// In UMA mode, it is better to create UPLOAD buffer, this avoids one copy from UPLOAD to DEFAULT
-			bd.usage = Usage::UPLOAD;
-		}
-		else
-		{
-			bd.usage = Usage::DEFAULT;
-		}
-		bd.bind_flags = BindFlag::VERTEX_BUFFER | BindFlag::INDEX_BUFFER | BindFlag::SHADER_RESOURCE;
-		bd.misc_flags = ResourceMiscFlag::BUFFER_RAW | ResourceMiscFlag::TYPED_FORMAT_CASTING | ResourceMiscFlag::NO_DEFAULT_DESCRIPTORS;
-		if (device->CheckCapability(GraphicsDeviceCapability::RAYTRACING))
-		{
-			bd.misc_flags |= ResourceMiscFlag::RAY_TRACING;
-		}
-		const uint64_t alignment = device->GetMinOffsetAlignment(&bd);
-		bd.size =
-			align(uint64_t(vertex_positions.size() * position_stride), alignment) + // position will be first to have 0 offset for flexible alignment!
-			align(uint64_t(provoke.size() * GetProvokingIndexStride()), alignment) +
-			align(uint64_t(reorder.size() * GetIndexStride()), alignment) +
-			align(uint64_t(indices.size() * GetIndexStride()), alignment) +
-			align(uint64_t(vertex_normals.size() * sizeof(Vertex_NOR)), alignment) +
-			align(uint64_t(vertex_tangents.size() * sizeof(Vertex_TAN)), alignment) +
-			align(uint64_t(uv_count * uv_stride), alignment) +
-			align(uint64_t(vertex_atlas.size() * sizeof(Vertex_TEX)), alignment) +
-			align(uint64_t(vertex_colors.size() * sizeof(Vertex_COL)), alignment) +
-			align(uint64_t(vertex_boneindices.size() * sizeof(Vertex_BON)), alignment) +
-			align(uint64_t(vertex_boneindices2.size() * sizeof(Vertex_BON)), alignment)
-			;
-
-		constexpr Format morph_format = Format::R16G16B16A16_FLOAT;
-		constexpr size_t morph_stride = GetFormatStride(morph_format);
-		for (MorphTarget& morph : morph_targets)
-		{
-			if (!morph.vertex_positions.empty())
-			{
-				bd.size += align(uint64_t(vertex_positions.size() * morph_stride), alignment);
-			}
-			if (!morph.vertex_normals.empty())
-			{
-				bd.size += align(uint64_t(vertex_normals.size() * morph_stride), alignment);
-			}
-		}
-
+		wi::vector<uint32_t> reordered_indices;
+		wi::vector<uint32_t> clod_indices;
 		wi::vector<ShaderCluster> clusters;
 		wi::vector<ShaderClusterBounds> cluster_bounds;
 		wi::vector<ShaderClusterLOD> cluster_lods;
@@ -782,11 +629,12 @@ namespace wi::scene
 				clusterbound.cone_cutoff = bounds.cone_cutoff;
 
 				ShaderCluster& cluster = clusters.emplace_back();
-				cluster.vertexCount = (uint)vertex_count;
-				cluster.triangleCount = (uint)triangle_count;
+				cluster.SetCounts((uint)triangle_count, (uint)vertex_count);
+				cluster.triangleOffset = 0;
 				for (size_t tri = 0; tri < triangle_count; ++tri)
 				{
-					cluster.triangles[tri].init(
+					cluster.SetTriangle(
+						(uint)tri,
 						meshlet_triangles[tri * 3 + 0],
 						meshlet_triangles[tri * 3 + 1],
 						meshlet_triangles[tri * 3 + 2]
@@ -800,6 +648,10 @@ namespace wi::scene
 
 			// Cluster LOD is not used for deforming geometry, because the simplification is computed on the bind pose:
 			const bool cluster_lod = IsClusterLODEnabled() && !IsSkinned() && morph_targets.empty();
+			if (!cluster_lod)
+			{
+				reordered_indices = indices;
+			}
 
 			// Attributes for attribute-aware simplification: normals are weighted, UVs are only protected from collapsing across seams
 			static constexpr size_t clod_attribute_stride = 5;
@@ -943,6 +795,21 @@ namespace wi::scene
 						std::copy(sorted_clusters.begin(), sorted_clusters.end(), clusters.begin() + meshlet_range.clusterOffset);
 						std::copy(sorted_bounds.begin(), sorted_bounds.end(), cluster_bounds.begin() + meshlet_range.clusterOffset);
 
+						// Append CLOD cluster triangles to the GPU index buffer so PrimitiveID::tri() can always read flat IB:
+						for (size_t i = 0; i < count; ++i)
+						{
+							ShaderCluster& cluster = clusters[meshlet_range.clusterOffset + i];
+							cluster.triangleOffset = uint32_t((indices.size() + clod_indices.size() - subset.indexOffset) / 3);
+							const uint32_t tri_count = cluster.GetTriangleCount();
+							for (uint32_t tri = 0; tri < tri_count; ++tri)
+							{
+								const uint3 t = cluster.GetTriangle(tri);
+								clod_indices.push_back(cluster.vertices[t.x]);
+								clod_indices.push_back(cluster.vertices[t.y]);
+								clod_indices.push_back(cluster.vertices[t.z]);
+							}
+						}
+
 						meshlet_range.clusterCount = (uint32_t)count;
 						continue;
 					}
@@ -978,6 +845,8 @@ namespace wi::scene
 					meshlet_triangles.resize(last.triangle_offset + ((last.triangle_count * 3 + 3) & ~3));
 					meshopt_meshlets.resize(meshlet_count);
 
+					// Reorder this subset's GPU indices to match cluster order so PrimitiveID::tri() can always read flat IB:
+					size_t write_index = subset.indexOffset;
 					for (size_t i = 0; i < meshopt_meshlets.size(); ++i)
 					{
 						const meshopt_Meshlet& meshlet = meshopt_meshlets[i];
@@ -988,10 +857,181 @@ namespace wi::scene
 							meshlet.vertex_count
 						);
 						create_cluster(&meshlet_vertices[meshlet.vertex_offset], &meshlet_triangles[meshlet.triangle_offset], meshlet.vertex_count, meshlet.triangle_count);
+						ShaderCluster& cluster = clusters.back();
+						cluster.triangleOffset = uint32_t((write_index - subset.indexOffset) / 3);
+						const uint32_t tri_count = cluster.GetTriangleCount();
+						for (uint32_t tri = 0; tri < tri_count; ++tri)
+						{
+							const uint3 t = cluster.GetTriangle(tri);
+							reordered_indices[write_index++] = cluster.vertices[t.x];
+							reordered_indices[write_index++] = cluster.vertices[t.y];
+							reordered_indices[write_index++] = cluster.vertices[t.z];
+						}
 					}
+					assert(write_index == subset.indexOffset + subset.indexCount);
 				}
 			}
+		}
 
+		const wi::vector<uint32_t>& base_indices = reordered_indices.empty() ? indices : reordered_indices;
+
+		// SV_PrimitiveID avoiding workaround: provoking vertex can refer to triangle index
+		//	SV_PrimitiveID needs geometry shader emulation on some platforms (on PC is can happen automatically by driver), but with this that can be avoided.
+		wi::vector<unsigned int> provoke(base_indices.size()); // mesh needs to be drawn with this as index buffer when SV_PrimitiveID is required
+		wi::vector<unsigned int> reorder(vertex_positions.size() + base_indices.size() / 3); // This can be used as vertexID lookup from current index
+		reorder.resize(meshopt_generateProvokingIndexBuffer(&provoke[0], &reorder[0], &base_indices[0], base_indices.size(), vertex_positions.size()));
+
+		const size_t uv_count = std::max(vertex_uvset_0.size(), vertex_uvset_1.size());
+
+		// Bounds computation:
+		XMFLOAT3 _min = XMFLOAT3(std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max());
+		XMFLOAT3 _max = XMFLOAT3(std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest());
+		for (size_t i = 0; i < vertex_positions.size(); ++i)
+		{
+			const XMFLOAT3& pos = vertex_positions[i];
+			_min = wi::math::Min(_min, pos);
+			_max = wi::math::Max(_max, pos);
+		}
+		aabb = AABB(_min, _max);
+
+		if (IsQuantizedPositionsDisabled())
+		{
+			position_format = vertex_windweights.empty() ? Vertex_POS32::FORMAT : Vertex_POS32W::FORMAT;
+		}
+		else
+		{
+			// Determine minimum precision for positions:
+			const float target_precision = 1.0f / 1000.0f; // millimeter
+			position_format = Vertex_POS16::FORMAT;
+			for (size_t i = 0; i < vertex_positions.size(); ++i)
+			{
+				const XMFLOAT3& pos = vertex_positions[i];
+				const uint8_t wind = vertex_windweights.empty() ? 0xFF : vertex_windweights[i];
+				
+				Vertex_POS16 v;
+				v.FromFULL(aabb, pos, wind);
+				XMFLOAT3 p = v.GetPOS(aabb);
+				if (
+					std::abs(p.x - pos.x) <= target_precision &&
+					std::abs(p.y - pos.y) <= target_precision &&
+					std::abs(p.z - pos.z) <= target_precision &&
+					wind == v.GetWind()
+					)
+				{
+					// success, continue to next vertex with 16 bits
+					continue;
+				}
+				position_format = vertex_windweights.empty() ? Vertex_POS32::FORMAT : Vertex_POS32W::FORMAT; // failed, increase to 32 bits
+				break; // since 32 bit is the max, we can bail out
+			}
+
+			if (IsFormatUnorm(position_format))
+			{
+				// This is done to avoid 0 scaling on any axis of the UNORM remap matrix of the AABB
+				//	It specifically solves a problem with hardware raytracing which treats AABB with zero axis as invisible
+				//	Also there was problem with using float epsilon value, it did not enough precision for raytracing
+				constexpr float min_dim = 0.01f;
+				if (aabb._max.x - aabb._min.x < min_dim)
+				{
+					aabb._max.x += min_dim;
+					aabb._min.x -= min_dim;
+				}
+				if (aabb._max.y - aabb._min.y < min_dim)
+				{
+					aabb._max.y += min_dim;
+					aabb._min.y -= min_dim;
+				}
+				if (aabb._max.z - aabb._min.z < min_dim)
+				{
+					aabb._max.z += min_dim;
+					aabb._min.z -= min_dim;
+				}
+			}
+		}
+
+#ifdef __APPLE__
+		if (position_format == Vertex_POS32::FORMAT)
+		{
+			// Apple Metal API can't do rgb32float format, so I add a wasted alpha channel for these cases:
+			position_format = Vertex_POS32W::FORMAT;
+		}
+#endif // __APPLE__
+
+		// Determine UV range for normalization:
+		size_t uv_stride = sizeof(Vertex_UVS);
+		Format uv_format = Vertex_UVS::FORMAT;
+		if (!vertex_uvset_0.empty() || !vertex_uvset_1.empty())
+		{
+			const XMFLOAT2* uv0_stream = vertex_uvset_0.empty() ? vertex_uvset_1.data() : vertex_uvset_0.data();
+			const XMFLOAT2* uv1_stream = vertex_uvset_1.empty() ? vertex_uvset_0.data() : vertex_uvset_1.data();
+
+			uv_range_min = XMFLOAT2(std::numeric_limits<float>::max(), std::numeric_limits<float>::max());
+			uv_range_max = XMFLOAT2(std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest());
+			for (size_t i = 0; i < uv_count; ++i)
+			{
+				uv_range_max = wi::math::Max(uv_range_max, uv0_stream[i]);
+				uv_range_max = wi::math::Max(uv_range_max, uv1_stream[i]);
+				uv_range_min = wi::math::Min(uv_range_min, uv0_stream[i]);
+				uv_range_min = wi::math::Min(uv_range_min, uv1_stream[i]);
+			}
+
+			if (std::abs(uv_range_max.x - uv_range_min.x) > 65536 || std::abs(uv_range_max.y - uv_range_min.y) > 65536)
+			{
+				// The bounding box of UVs is too large, fall back to full precision UVs:
+				uv_stride = sizeof(Vertex_UVS32);
+				uv_format = Vertex_UVS32::FORMAT;
+			}
+		}
+
+		const size_t position_stride = GetFormatStride(position_format);
+
+		GPUBufferDesc bd;
+		if (device->CheckCapability(GraphicsDeviceCapability::CACHE_COHERENT_UMA))
+		{
+			// In UMA mode, it is better to create UPLOAD buffer, this avoids one copy from UPLOAD to DEFAULT
+			bd.usage = Usage::UPLOAD;
+		}
+		else
+		{
+			bd.usage = Usage::DEFAULT;
+		}
+		bd.bind_flags = BindFlag::VERTEX_BUFFER | BindFlag::INDEX_BUFFER | BindFlag::SHADER_RESOURCE;
+		bd.misc_flags = ResourceMiscFlag::BUFFER_RAW | ResourceMiscFlag::TYPED_FORMAT_CASTING | ResourceMiscFlag::NO_DEFAULT_DESCRIPTORS;
+		if (device->CheckCapability(GraphicsDeviceCapability::RAYTRACING))
+		{
+			bd.misc_flags |= ResourceMiscFlag::RAY_TRACING;
+		}
+		const uint64_t alignment = device->GetMinOffsetAlignment(&bd);
+		bd.size =
+			align(uint64_t(vertex_positions.size() * position_stride), alignment) + // position will be first to have 0 offset for flexible alignment!
+			align(uint64_t(provoke.size() * GetProvokingIndexStride()), alignment) +
+			align(uint64_t(reorder.size() * GetIndexStride()), alignment) +
+			align(uint64_t((indices.size() + clod_indices.size()) * GetIndexStride()), alignment) +
+			align(uint64_t(vertex_normals.size() * sizeof(Vertex_NOR)), alignment) +
+			align(uint64_t(vertex_tangents.size() * sizeof(Vertex_TAN)), alignment) +
+			align(uint64_t(uv_count * uv_stride), alignment) +
+			align(uint64_t(vertex_atlas.size() * sizeof(Vertex_TEX)), alignment) +
+			align(uint64_t(vertex_colors.size() * sizeof(Vertex_COL)), alignment) +
+			align(uint64_t(vertex_boneindices.size() * sizeof(Vertex_BON)), alignment) +
+			align(uint64_t(vertex_boneindices2.size() * sizeof(Vertex_BON)), alignment)
+			;
+
+		constexpr Format morph_format = Format::R16G16B16A16_FLOAT;
+		constexpr size_t morph_stride = GetFormatStride(morph_format);
+		for (MorphTarget& morph : morph_targets)
+		{
+			if (!morph.vertex_positions.empty())
+			{
+				bd.size += align(uint64_t(vertex_positions.size() * morph_stride), alignment);
+			}
+			if (!morph.vertex_normals.empty())
+			{
+				bd.size += align(uint64_t(vertex_normals.size() * morph_stride), alignment);
+			}
+		}
+
+		if (!clusters.empty())
+		{
 			bd.size = align(bd.size, uint64_t(sizeof(ShaderCluster)));
 			bd.size = align(uint64_t(bd.size + clusters.size() * sizeof(ShaderCluster)), alignment);
 
@@ -1107,20 +1147,28 @@ namespace wi::scene
 			if (GetIndexFormat() == IndexBufferFormat::UINT32)
 			{
 				ib.offset = buffer_offset;
-				ib.size = indices.size() * sizeof(uint32_t);
+				ib.size = (base_indices.size() + clod_indices.size()) * sizeof(uint32_t);
 				uint32_t* indexdata = (uint32_t*)(buffer_data + buffer_offset);
 				buffer_offset += align(ib.size, alignment);
-				std::memcpy(indexdata, indices.data(), ib.size);
+				std::memcpy(indexdata, base_indices.data(), base_indices.size() * sizeof(uint32_t));
+				if (!clod_indices.empty())
+				{
+					std::memcpy(indexdata + base_indices.size(), clod_indices.data(), clod_indices.size() * sizeof(uint32_t));
+				}
 			}
 			else
 			{
 				ib.offset = buffer_offset;
-				ib.size = indices.size() * sizeof(uint16_t);
+				ib.size = (base_indices.size() + clod_indices.size()) * sizeof(uint16_t);
 				uint16_t* indexdata = (uint16_t*)(buffer_data + buffer_offset);
 				buffer_offset += align(ib.size, alignment);
-				for (size_t i = 0; i < indices.size(); ++i)
+				for (size_t i = 0; i < base_indices.size(); ++i)
 				{
-					std::memcpy(indexdata + i, &indices[i], sizeof(uint16_t));
+					std::memcpy(indexdata + i, &base_indices[i], sizeof(uint16_t));
+				}
+				for (size_t i = 0; i < clod_indices.size(); ++i)
+				{
+					std::memcpy(indexdata + base_indices.size() + i, &clod_indices[i], sizeof(uint16_t));
 				}
 			}
 

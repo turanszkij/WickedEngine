@@ -111,7 +111,7 @@ void main(uint3 DTid : SV_DispatchThreadID)
 				{
 					ShaderGeometry geometry = load_geometry(geometryIndex);
 					[branch]
-					if (geometry.vb_pos_wind >= 0 && (geometry.vb_clu >= 0 || geometry.ib >= 0))
+					if (geometry.vb_pos_wind >= 0 && geometry.ib >= 0)
 					{
 						const uint3 tri = prim.tri();
 						Buffer<float4> buf = bindless_buffers_float4[NonUniformResourceIndex(descriptor_index(geometry.vb_pos_wind))];
