@@ -5575,34 +5575,72 @@ void UpdateRenderData(
 	}
 
 	// Meshlets:
-	if(vis.scene->instanceArraySize > 0 && buffers[BUFFERTYPE_MESHLET].IsValid())
+	if (vis.scene->instanceArraySize > 0 && buffers[BUFFERTYPE_MESHLET].IsValid())
 	{
-		device->EventBegin("Meshlet prepare", cmd);
-		auto range = wi::profiler::BeginRangeGPU("Meshlet prepare", cmd);
-		device->BindComputeShader(&shaders[CSTYPE_MESHLET_PREPARE], cmd);
+		const size_t alloc_size = (vis.visibleObjects.size() + vis.visibleHairs.size() + 1) * sizeof(uint32_t);
+		const GraphicsDevice::GPUAllocation alloc = device->AllocateGPU(alloc_size, cmd);
+		uint32_t* dst = (uint32_t*)alloc.data;
+		uint32_t dst_count = 0;
 
-		const GPUResource* uavs[] = {
-			instanceBuffer,
-			&buffers[BUFFERTYPE_MESHLET],
-			&counterBuffer
-		};
-		device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
-
-		uint32_t instanceCountRemaining = (uint32_t)vis.scene->instanceArraySize;
-		uint32_t startInstance = 0;
-		while (instanceCountRemaining > 0)
+		for (uint32_t objectIndex : vis.visibleObjects)
 		{
-			const uint32_t instanceCountProcessed = std::min(instanceCountRemaining, uint32_t(65535));
-			device->PushConstants(&startInstance, sizeof(startInstance), cmd);
-			device->Dispatch(instanceCountProcessed, 1, 1, cmd);
-			startInstance += instanceCountProcessed;
-			instanceCountRemaining -= instanceCountProcessed;
+			const ObjectComponent& object = vis.scene->objects[objectIndex];
+			if ((object.GetFilterMask() & FILTER_OPAQUE) && object.meshletCount > 0)
+			{
+				std::memcpy(&dst[dst_count++], &objectIndex, sizeof(uint32_t));
+			}
+		}
+		for (uint32_t hairIndex : vis.visibleHairs)
+		{
+			const wi::HairParticleSystem& hair = vis.scene->hairs[hairIndex];
+			if (hair.meshletCount > 0)
+			{
+				const uint32_t hairOffset = (uint32_t)vis.scene->objects.GetCount() + hairIndex;
+				std::memcpy(&dst[dst_count++], &hairOffset, sizeof(uint32_t));
+			}
+		}
+		if (vis.scene->impostors.GetCount() > 0 && vis.scene->impostorMeshletCount > 0)
+		{
+			std::memcpy(&dst[dst_count++], &vis.scene->impostorInstanceOffset, sizeof(uint32_t));
+		}
+
+		if (dst_count > 0)
+		{
+			device->EventBegin("Meshlet prepare", cmd);
+			auto range = wi::profiler::BeginRangeGPU("Meshlet prepare", cmd);
+			device->BindComputeShader(&shaders[CSTYPE_MESHLET_PREPARE], cmd);
+
+			const GPUResource* uavs[] = {
+				instanceBuffer,
+				&buffers[BUFFERTYPE_MESHLET],
+				&counterBuffer
+			};
+			device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
+
+			struct PushConstantsMeshletPrepare
+			{
+				int instances;
+				uint32_t instance_offset;
+				uint32_t startInstance;
+			} push = {};
+			push.instances = device->GetDescriptorIndex(&alloc.buffer, SubresourceType::SRV);
+			push.instance_offset = (uint32_t)alloc.offset;
+
+			uint32_t instanceCountRemaining = dst_count;
+			while (instanceCountRemaining > 0)
+			{
+				const uint32_t instanceCountProcessed = std::min(instanceCountRemaining, uint32_t(65535));
+				device->PushConstants(&push, sizeof(push), cmd);
+				device->Dispatch(instanceCountProcessed, 1, 1, cmd);
+				push.startInstance += instanceCountProcessed;
+				instanceCountRemaining -= instanceCountProcessed;
+			}
+
+			wi::profiler::EndRange(range);
+			device->EventEnd(cmd);
 		}
 
 		PushBarrier(GPUBarrier::Buffer(&buffers[BUFFERTYPE_MESHLET], ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE));
-
-		wi::profiler::EndRange(range);
-		device->EventEnd(cmd);
 	}
 
 	PushBarrier(GPUBarrier::Buffer(instanceBuffer, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE));

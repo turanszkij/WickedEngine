@@ -4924,6 +4924,7 @@ namespace wi::scene
 			object.SetRequestPlanarReflection(false);
 			object.fadeDistance = object.draw_distance;
 			object.mesh_blend_required = false;
+			object.meshletCount = 0;
 
 			if (object.meshID != INVALID_ENTITY && meshes.Contains(object.meshID) && transforms.Contains(entity))
 			{

@@ -4,6 +4,8 @@ static const uint THREADCOUNT = 64;
 
 struct PushConstantsMeshletPrepare
 {
+	int instances;
+	uint instance_offset;
 	uint startInstance;
 };
 PUSHCONSTANT(push, PushConstantsMeshletPrepare);
@@ -17,11 +19,13 @@ groupshared uint globalMeshletOffset;
 [numthreads(1, THREADCOUNT, 1)]
 void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 {
-	const uint instanceIndex = push.startInstance + Gid.x;
+	const uint instanceIndex = bindless_buffers[descriptor_index(push.instances)].Load(push.instance_offset + (push.startInstance + Gid.x) * sizeof(uint));
 	ShaderMeshInstance inst = output_instances[instanceIndex];
+	if (inst.meshletCount == 0)
+		return;
 	const float dist2 = distance_squared(GetCamera().position, inst.center);
 	const bool distance_culled = dist2 > sqr(inst.fadeDistance + inst.radius);
-	if (distance_culled || !GetCamera().frustum.intersects(inst.GetSphere()))
+	if (distance_culled)
 		return;
 
 	if (groupIndex == 0)
