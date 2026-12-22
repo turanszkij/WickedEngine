@@ -70,8 +70,11 @@ float4 main(VertexToPixel input) : SV_Target
 
 	surface.update();
 
+	half3 ambient = GetAmbient(surface.N);
+	ambient = lerp(ambient, ambient * surface.sss.rgb, saturate(surface.sss.a));
+
 	Lighting lighting;
-	lighting.create(0, 0, GetAmbient(surface.N), 0);
+	lighting.create(0, 0, ambient, 0);
 
 	TiledLighting(surface, lighting, GetFlatTileIndex(pixel, camera), camera);
 	

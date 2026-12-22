@@ -72,7 +72,7 @@ void main(uint2 Gid : SV_GroupID, uint2 DTid : SV_DispatchThreadID, uint groupIn
 			PrimitiveVisibilityTile tile;
 			tile.visibility_tile_id = pack_pixel(Gid.xy);
 			tile.primitiveID = 0;
-			output_primitive_binned_tiles[GetCamera().visibility_tilecount_flat + prevCount] = tile;
+			output_primitive_binned_tiles[GetCamera().visibility_tilecount_flat - 1 - prevCount] = tile;
 		}
 	}
 

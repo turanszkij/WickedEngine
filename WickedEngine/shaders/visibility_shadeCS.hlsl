@@ -36,7 +36,11 @@ RWTexture2D<float4> output : register(u0);
 [numthreads(VISIBILITY_BLOCKSIZE * VISIBILITY_BLOCKSIZE, 1, 1)]
 void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 {
+#ifdef PRIMITIVEID_UNIFORM
 	const uint tile_offset = push.global_tile_offset + Gid.x;
+#else
+	const uint tile_offset = push.global_tile_offset - Gid.x;
+#endif // PRIMITIVEID_UNIFORM
 	VisibilityTile tile = binned_tiles[tile_offset];
 	const uint2 GTid = remap_lane_quads(groupIndex);
 	const uint2 tileID = unpack_pixel(tile.visibility_tile_id);
@@ -127,6 +131,8 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 #endif // UNLIT
 
 	ApplyFog(surface.hit_depth, surface.V, color);
+
+	color.rgb = mul(saturationMatrix(surface.material.GetSaturation()), color.rgb);
 
 	color = saturateMediump(color);
 

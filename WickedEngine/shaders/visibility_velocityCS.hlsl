@@ -19,12 +19,12 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 	const uint2 GTid = remap_lane_quads(groupIndex);
 
 #ifdef PRIMITIVEID_UNIFORM
-	const uint tile_offset = 0;
+	const uint tile_index = Gid;
 #else
-	const uint tile_offset = GetCamera().visibility_tilecount_flat;
+	const uint tile_index = GetCamera().visibility_tilecount_flat - 1 - Gid;
 #endif // PRIMITIVEID_UNIFORM
 
-	PrimitiveVisibilityTile primitive_tile = primitive_binned_tiles[tile_offset + Gid];
+	PrimitiveVisibilityTile primitive_tile = primitive_binned_tiles[tile_index];
 
 	const uint2 tileID = unpack_pixel(primitive_tile.visibility_tile_id);
 	const uint2 pixel = tileID * VISIBILITY_BLOCKSIZE + GTid;

@@ -42,12 +42,12 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 	ShaderCamera camera = GetCamera();
 
 #ifdef PRIMITIVEID_UNIFORM
-	const uint tile_offset = 0;
+	const uint primitive_tile_index = Gid;
 #else
-	const uint tile_offset = camera.visibility_tilecount_flat;
+	const uint primitive_tile_index = camera.visibility_tilecount_flat - 1 - Gid;
 #endif // PRIMITIVEID_UNIFORM
 
-	PrimitiveVisibilityTile primitive_tile = primitive_binned_tiles[tile_offset + Gid];
+	PrimitiveVisibilityTile primitive_tile = primitive_binned_tiles[primitive_tile_index];
 
 	const uint2 tileID = unpack_pixel(primitive_tile.visibility_tile_id);
 	const uint2 pixel = tileID * VISIBILITY_BLOCKSIZE + GTid;
@@ -101,11 +101,8 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 	{
 		if (local_bin_mask & (1u << groupIndex))
 		{
-			uint bin_tile_list_offset = groupIndex * camera.visibility_tilecount_flat;
 			uint bucket_index = groupIndex;
-
 #ifndef PRIMITIVEID_UNIFORM
-			bin_tile_list_offset += camera.visibility_tilecount_flat * SHADERTYPE_BIN_COUNT;
 			bucket_index += SHADERTYPE_BIN_COUNT;
 #endif // PRIMITIVEID_UNIFORM
 
@@ -116,10 +113,12 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 			tile.visibility_tile_id = primitive_tile.visibility_tile_id;
 #ifdef PRIMITIVEID_UNIFORM
 			tile.shaderType_or_primitiveID = primitive_tile.primitiveID;
+			const uint bin_tile_index = groupIndex * camera.visibility_tilecount_flat + tile_offset;
 #else
 			tile.shaderType_or_primitiveID = groupIndex;
+			const uint bin_tile_index = (groupIndex + 1) * camera.visibility_tilecount_flat - 1 - tile_offset;
 #endif // PRIMITIVEID_UNIFORM
-			output_binned_tiles[bin_tile_list_offset + tile_offset] = tile;
+			output_binned_tiles[bin_tile_index] = tile;
 		}
 	}
 #endif // MATERIAL_BINNING

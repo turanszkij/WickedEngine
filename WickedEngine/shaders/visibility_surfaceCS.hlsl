@@ -23,7 +23,11 @@ RWTexture2D<half3> output_normals_roughness : register(u0);
 [numthreads(VISIBILITY_BLOCKSIZE * VISIBILITY_BLOCKSIZE, 1, 1)]
 void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 {
+#ifdef PRIMITIVEID_UNIFORM
 	const uint tile_offset = push.global_tile_offset + Gid.x;
+#else
+	const uint tile_offset = push.global_tile_offset - Gid.x;
+#endif // PRIMITIVEID_UNIFORM
 	VisibilityTile tile = binned_tiles[tile_offset];
 	const uint2 GTid = remap_lane_quads(groupIndex);
 	const uint2 tileID = unpack_pixel(tile.visibility_tile_id);

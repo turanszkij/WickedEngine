@@ -11873,7 +11873,7 @@ void CreateVisibilityResourcesSimple(VisibilityResources& res, XMUINT2 resolutio
 	device->SetName(&res.primitive_bins, "visibility.primitive_bins");
 
 	desc.stride = sizeof(PrimitiveVisibilityTile);
-	desc.size = desc.stride * res.tile_count.x * res.tile_count.y * 2; // uniform, divergent
+	desc.size = desc.stride * res.tile_count.x * res.tile_count.y; // double-ended: uniform from front, divergent from back
 	desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
 	desc.misc_flags = ResourceMiscFlag::BUFFER_STRUCTURED;
 	success = device->CreateBuffer(&desc, nullptr, &res.primitive_binned_tiles);
@@ -11897,8 +11897,7 @@ void CreateVisibilityResources(VisibilityResources& res, XMUINT2 resolution)
 		device->SetName(&res.bins, "visibility.bins");
 
 		desc.stride = sizeof(VisibilityTile);
-		desc.size = desc.stride * res.tile_count.x * res.tile_count.y * MaterialComponent::SHADERTYPE_COUNT;
-		desc.size *= 2; // uniform, divergent
+		desc.size = desc.stride * res.tile_count.x * res.tile_count.y * MaterialComponent::SHADERTYPE_COUNT; // double-ended: uniform from front, divergent from back per shadertype
 		desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
 		desc.misc_flags = ResourceMiscFlag::BUFFER_STRUCTURED;
 		success = device->CreateBuffer(&desc, nullptr, &res.binned_tiles);
@@ -12099,6 +12098,7 @@ void Visibility_Surface(
 	device->EventEnd(cmd);
 
 	device->EventBegin("Surface parameters DIVERGENT", cmd);
+	visibility_tile_offset = visibility_tilecount_flat - 1;
 	for (uint i = 0; i < MaterialComponent::SHADERTYPE_COUNT; ++i)
 	{
 		if (i != MaterialComponent::SHADERTYPE_UNLIT && i != MaterialComponent::SHADERTYPE_INTERIORMAPPING) // these shaders are special, they don't use normals or roughness based post processing
@@ -12153,6 +12153,7 @@ void Visibility_Shade(
 	device->EventEnd(cmd);
 
 	device->EventBegin("Shading DIVERGENT", cmd);
+	visibility_tile_offset = visibility_tilecount_flat - 1;
 	for (uint i = 0; i < MaterialComponent::SHADERTYPE_COUNT; ++i)
 	{
 		device->BindComputeShader(&shaders[CSTYPE_VISIBILITY_SHADE_DIVERGENT_PERMUTATION_BEGIN + i], cmd);
