@@ -480,7 +480,7 @@ namespace vulkan_internal
 		{
 			flags |= VK_ACCESS_2_SHADER_READ_BIT;
 			flags |= VK_ACCESS_2_SHADER_WRITE_BIT;
-			flags |= VK_ACCESS_2_TRANSFER_WRITE_BIT; // ClearUAV uses vkCmdClearColorImage / vkCmdFillBuffer
+			flags |= VK_ACCESS_2_TRANSFER_WRITE_BIT;
 		}
 		if (has_flag(value, ResourceState::COPY_SRC))
 		{
