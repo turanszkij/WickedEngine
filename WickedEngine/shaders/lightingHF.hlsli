@@ -50,7 +50,7 @@ inline void ApplyLighting(in Surface surface, in Lighting lighting, inout half4 
 	color.rgb = saturateMediump(color.rgb);
 }
 
-// Removing shadows in subsurface scattering, because shadows at wrapped backlight look bad:
+// High SSS can remove shadows (cheap shadow soften effect):
 inline half3 shadow_sss(in half3 shadow, in Surface surface)
 {
 	return max(shadow, surface.sss.rgb * saturate(surface.sss.a - 1));
