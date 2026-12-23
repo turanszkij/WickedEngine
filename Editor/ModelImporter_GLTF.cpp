@@ -204,6 +204,41 @@ void LoadNode(int nodeIndex, Entity parent, LoaderState& state)
 	Scene& scene = *state.scene;
 	Entity entity = INVALID_ENTITY;
 
+	// https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Vendor/EXT_mesh_gpu_instancing/README.md
+	auto ext_gpu_instancing = node.extensions.find("EXT_mesh_gpu_instancing");
+	int instancing_translation_acc = -1;
+	int instancing_rotation_acc = -1;
+	int instancing_scale_acc = -1;
+	size_t instancing_count = 0;
+	if (ext_gpu_instancing != node.extensions.end() && ext_gpu_instancing->second.Has("attributes"))
+	{
+		const auto& attributes = ext_gpu_instancing->second.Get("attributes");
+		if (attributes.IsObject())
+		{
+			if (attributes.Has("TRANSLATION"))
+			{
+				instancing_translation_acc = attributes.Get("TRANSLATION").GetNumberAsInt();
+			}
+			if (attributes.Has("ROTATION"))
+			{
+				instancing_rotation_acc = attributes.Get("ROTATION").GetNumberAsInt();
+			}
+			if (attributes.Has("SCALE"))
+			{
+				instancing_scale_acc = attributes.Get("SCALE").GetNumberAsInt();
+			}
+			for (const auto& key : attributes.Keys())
+			{
+				int acc_idx = attributes.Get(key).GetNumberAsInt();
+				if (acc_idx >= 0 && acc_idx < (int)state.gltfModel.accessors.size())
+				{
+					instancing_count = state.gltfModel.accessors[acc_idx].count;
+					break;
+				}
+			}
+		}
+	}
+
 	if(node.mesh >= 0)
 	{
 		assert(node.mesh < (int)scene.meshes.GetCount());
@@ -232,7 +267,7 @@ void LoadNode(int nodeIndex, Entity parent, LoaderState& state)
 			object.meshID = meshEntity;
 			scene.Component_Attach(objectEntity, entity, true);
 		}
-		else
+		else if (instancing_count == 0)
 		{
 			// This node is a mesh instance:
 			entity = scene.Entity_CreateObject(node.name);
@@ -331,6 +366,119 @@ void LoadNode(int nodeIndex, Entity parent, LoaderState& state)
 	if (parent != INVALID_ENTITY)
 	{
 		scene.Component_Attach(entity, parent, true);
+	}
+
+	if (node.mesh >= 0 && node.skin < 0 && instancing_count > 0)
+	{
+		Entity meshEntity = scene.meshes.GetEntity(node.mesh);
+
+		const uint8_t* translation_data = nullptr;
+		size_t translation_stride = 0;
+		size_t translation_count = 0;
+		if (instancing_translation_acc >= 0 && instancing_translation_acc < (int)state.gltfModel.accessors.size())
+		{
+			const tinygltf::Accessor& accessor = state.gltfModel.accessors[instancing_translation_acc];
+			if (accessor.bufferView >= 0 && accessor.type == TINYGLTF_TYPE_VEC3 && accessor.componentType == TINYGLTF_COMPONENT_TYPE_FLOAT)
+			{
+				const tinygltf::BufferView& bufferView = state.gltfModel.bufferViews[accessor.bufferView];
+				const tinygltf::Buffer& buffer = state.gltfModel.buffers[bufferView.buffer];
+				translation_stride = (size_t)accessor.ByteStride(bufferView);
+				translation_count = accessor.count;
+				translation_data = buffer.data.data() + accessor.byteOffset + bufferView.byteOffset;
+			}
+		}
+
+		const uint8_t* rotation_data = nullptr;
+		size_t rotation_stride = 0;
+		size_t rotation_count = 0;
+		int rotation_component_type = 0;
+		if (instancing_rotation_acc >= 0 && instancing_rotation_acc < (int)state.gltfModel.accessors.size())
+		{
+			const tinygltf::Accessor& accessor = state.gltfModel.accessors[instancing_rotation_acc];
+			if (accessor.bufferView >= 0 && accessor.type == TINYGLTF_TYPE_VEC4)
+			{
+				const tinygltf::BufferView& bufferView = state.gltfModel.bufferViews[accessor.bufferView];
+				const tinygltf::Buffer& buffer = state.gltfModel.buffers[bufferView.buffer];
+				rotation_stride = (size_t)accessor.ByteStride(bufferView);
+				rotation_count = accessor.count;
+				rotation_component_type = accessor.componentType;
+				rotation_data = buffer.data.data() + accessor.byteOffset + bufferView.byteOffset;
+			}
+		}
+
+		const uint8_t* scale_data = nullptr;
+		size_t scale_stride = 0;
+		size_t scale_count = 0;
+		if (instancing_scale_acc >= 0 && instancing_scale_acc < (int)state.gltfModel.accessors.size())
+		{
+			const tinygltf::Accessor& accessor = state.gltfModel.accessors[instancing_scale_acc];
+			if (accessor.bufferView >= 0 && accessor.type == TINYGLTF_TYPE_VEC3 && accessor.componentType == TINYGLTF_COMPONENT_TYPE_FLOAT)
+			{
+				const tinygltf::BufferView& bufferView = state.gltfModel.bufferViews[accessor.bufferView];
+				const tinygltf::Buffer& buffer = state.gltfModel.buffers[bufferView.buffer];
+				scale_stride = (size_t)accessor.ByteStride(bufferView);
+				scale_count = accessor.count;
+				scale_data = buffer.data.data() + accessor.byteOffset + bufferView.byteOffset;
+			}
+		}
+
+		for (size_t i = 0; i < instancing_count; ++i)
+		{
+			Entity instanceEntity = scene.Entity_CreateObject(node.name + "_" + std::to_string(i));
+			ObjectComponent& object = *scene.objects.GetComponent(instanceEntity);
+			object.meshID = meshEntity;
+
+			TransformComponent& instanceTransform = *scene.transforms.GetComponent(instanceEntity);
+			if (translation_data != nullptr && i < translation_count)
+			{
+				instanceTransform.translation_local = *(const XMFLOAT3*)(translation_data + i * translation_stride);
+			}
+			if (rotation_data != nullptr && i < rotation_count)
+			{
+				XMFLOAT4 rot(0, 0, 0, 1);
+				if (rotation_component_type == TINYGLTF_COMPONENT_TYPE_FLOAT)
+				{
+					rot = *(const XMFLOAT4*)(rotation_data + i * rotation_stride);
+				}
+				else if (rotation_component_type == TINYGLTF_COMPONENT_TYPE_BYTE)
+				{
+					const int8_t* r = (const int8_t*)(rotation_data + i * rotation_stride);
+					rot.x = std::max(r[0] / 127.0f, -1.0f);
+					rot.y = std::max(r[1] / 127.0f, -1.0f);
+					rot.z = std::max(r[2] / 127.0f, -1.0f);
+					rot.w = std::max(r[3] / 127.0f, -1.0f);
+				}
+				else if (rotation_component_type == TINYGLTF_COMPONENT_TYPE_SHORT)
+				{
+					const int16_t* r = (const int16_t*)(rotation_data + i * rotation_stride);
+					rot.x = std::max(r[0] / 32767.0f, -1.0f);
+					rot.y = std::max(r[1] / 32767.0f, -1.0f);
+					rot.z = std::max(r[2] / 32767.0f, -1.0f);
+					rot.w = std::max(r[3] / 32767.0f, -1.0f);
+				}
+				XMVECTOR q = XMLoadFloat4(&rot);
+				if (XMVectorGetX(XMVector4LengthSq(q)) > 0.0f)
+				{
+					XMStoreFloat4(&instanceTransform.rotation_local, XMQuaternionNormalize(q));
+				}
+			}
+			if (scale_data != nullptr && i < scale_count)
+			{
+				XMFLOAT3 scl = *(const XMFLOAT3*)(scale_data + i * scale_stride);
+				auto clamp_scale = [](float s) {
+					if (std::abs(s) <= 0.0001f)
+					{
+						const float sign = s < 0.0f ? -1.0f : 1.0f;
+						return 0.0001001f * sign;
+					}
+					return s;
+				};
+				instanceTransform.scale_local = XMFLOAT3(clamp_scale(scl.x), clamp_scale(scl.y), clamp_scale(scl.z));
+			}
+
+			instanceTransform.UpdateTransform();
+			scene.Component_Attach(instanceEntity, entity, true);
+		}
 	}
 
 	if (!node.children.empty())
@@ -520,6 +668,7 @@ void FlipZAxis(LoaderState& state)
 
 static const wi::unordered_set<std::string> SUPPORTED_EXTENSIONS = {
 	"EXT_lights_image_based",
+	"EXT_mesh_gpu_instancing",
 	"KHR_lights_punctual",
 	"KHR_materials_anisotropy",
 	"KHR_materials_clearcoat",

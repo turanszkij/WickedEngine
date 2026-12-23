@@ -95,7 +95,7 @@ Texture streaming
 Splines
 Gaussian Splat rendering
 
-GLTF 2.0 - KHR extensions supported:
+GLTF 2.0 - extensions supported:
 KHR_materials_unlit
 KHR_materials_transmission
 KHR_materials_pbrSpecularGlossiness
@@ -107,6 +107,7 @@ KHR_materials_ior
 KHR_materials_emissive_strength
 KHR_lights_punctual
 EXT_lights_image_based
+EXT_mesh_gpu_instancing
 
 GLTF 2.0 - VRM 0.0 extensions supported:
 VRM_secondaryAnimation
