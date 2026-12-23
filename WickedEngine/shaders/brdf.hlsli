@@ -134,33 +134,26 @@ struct SurfaceToLight
 		const half3 sss_color = surface.sss.rgb;
 
 		// View-dependent backlit translucency (Barre-Brisebois / Frostbite):
-		const half3 H_back = normalize(L + surface.N * (half)0.35);
+		const half3 H_back = normalize(L + surface.N * 0.35);
 		const half VdotH_back = saturate(dot(surface.V, -H_back));
 
 #ifdef CARTOON
 		NdotH = smoothstep(0.98, 0.99, NdotH);
-
-		// Soften the cel terminator smoothly with SSS amount (reduces to [0.005, 0.05] when wrap == 0):
-		const half edge_low = (half)0.005 - wrap * (half)0.35;
-		const half edge_high = lerp((half)0.05, (half)0.35, wrap);
+		const half edge_low = 0.005 - wrap * 0.35;
+		const half edge_high = lerp(0.05, 0.35, wrap);
 		NdotL = smoothstep(edge_low, edge_high, NdotL_raw);
-
-		// Smooth warm scatter glow centered along the softened terminator (0 when wrap == 0):
-		const half NdotL_wrap = smoothstep((half)0.005 - wrap, edge_high, NdotL_raw);
+		const half NdotL_wrap = smoothstep(0.005 - surface.sss.a, edge_high, NdotL_raw);
 		const half scatter_band = saturate(NdotL_wrap - NdotL);
-
-		const half backlit = smoothstep(0.05, 0.5, pow4(VdotH_back)) * wrap * (half)0.5;
+		const half backlit = smoothstep(0.05, 0.5, pow4(VdotH_back)) * wrap * 0.5;
 		NdotL_sss = saturate(NdotL + sss_color * (scatter_band + backlit));
 #else
 		NdotL = saturate(NdotL_raw);
 
-		// Color-neutral scalar wrap terminator scatter (peaks around NdotL == 0, 0 on lit front side & when wrap == 0):
-		const half NdotL_wrap = saturate((NdotL_raw + wrap) * rcp(sqr((half)1 + wrap)));
-		const half scatter_band = saturate(NdotL_wrap - NdotL);
-
-		// Forward scattering for backlit vegetation & thin skin, plus subtle backside fill:
-		const half backlit = (pow4(VdotH_back) + saturate(-NdotL_raw) * (half)0.2) * wrap;
-		NdotL_sss = NdotL + sss_color * (scatter_band + backlit);
+		const half3 w = sss_color * surface.sss.a;
+		const half3 u = saturate((NdotL_raw + w) / (1 + w));
+		const half3 wrap_diffuse = lerp(u, u * u, saturate(w));
+		const half backlit = pow4(VdotH_back) * wrap;
+		NdotL_sss = wrap_diffuse + sss_color * backlit;
 #endif // CARTOON
 	}
 };
