@@ -116,8 +116,6 @@ struct SurfaceToLight
 		NdotL += BRDF_NDOTL_BIAS;
 #endif // BRDF_NDOTL_BIAS
 
-		NdotL_sss = (NdotL + surface.sss.rgb) * surface.sss_inv.rgb;
-
 		NdotH = saturate(dot(surface.N, H));
 		LdotH = saturate(dot(L, H));
 		VdotH = saturate(dot(surface.V, H));
@@ -131,22 +129,39 @@ struct SurfaceToLight
 		BdotH = dot(surface.aniso.B, H);
 #endif // ANISOTROPIC
 
-#ifdef CARTOON
-		// SSS is handled differently in cartoon shader:
-		//	1) The diffuse wraparound is monochrome at first to avoid banding with smoothstep()
-		NdotL_sss = (NdotL + surface.sss.a) * surface.sss_inv.a;
+		const half NdotL_raw = NdotL;
+		const half wrap = saturate(surface.sss.a);
+		const half3 sss_color = surface.sss.rgb;
 
-		NdotL = smoothstep(0.005, 0.05, NdotL);
-		NdotL_sss = smoothstep(0.005, 0.05, NdotL_sss);
+		// View-dependent backlit translucency (Barre-Brisebois / Frostbite):
+		const half3 H_back = normalize(L + surface.N * (half)0.35);
+		const half VdotH_back = saturate(dot(surface.V, -H_back));
+
+#ifdef CARTOON
 		NdotH = smoothstep(0.98, 0.99, NdotH);
 
-		// SSS is handled differently in cartoon shader:
-		//	2) The diffuse wraparound is tinted after smoothstep
-		NdotL_sss = (NdotL_sss + surface.sss.rgb) * surface.sss_inv.rgb;
-#endif // CARTOON
+		// Soften the cel terminator smoothly with SSS amount (reduces to [0.005, 0.05] when wrap == 0):
+		const half edge_low = (half)0.005 - wrap * (half)0.35;
+		const half edge_high = lerp((half)0.05, (half)0.35, wrap);
+		NdotL = smoothstep(edge_low, edge_high, NdotL_raw);
 
-		NdotL = saturate(NdotL);
-		NdotL_sss = saturate(NdotL_sss);
+		// Smooth warm scatter glow centered along the softened terminator (0 when wrap == 0):
+		const half NdotL_wrap = smoothstep((half)0.005 - wrap, edge_high, NdotL_raw);
+		const half scatter_band = saturate(NdotL_wrap - NdotL);
+
+		const half backlit = smoothstep(0.05, 0.5, pow4(VdotH_back)) * wrap * (half)0.5;
+		NdotL_sss = saturate(NdotL + sss_color * (scatter_band + backlit));
+#else
+		NdotL = saturate(NdotL_raw);
+
+		// Color-neutral scalar wrap terminator scatter (peaks around NdotL == 0, 0 on lit front side & when wrap == 0):
+		const half NdotL_wrap = saturate((NdotL_raw + wrap) * rcp(sqr((half)1 + wrap)));
+		const half scatter_band = saturate(NdotL_wrap - NdotL);
+
+		// Forward scattering for backlit vegetation & thin skin, plus subtle backside fill:
+		const half backlit = (pow4(VdotH_back) + saturate(-NdotL_raw) * (half)0.2) * wrap;
+		NdotL_sss = NdotL + sss_color * (scatter_band + backlit);
+#endif // CARTOON
 	}
 };
 
@@ -188,9 +203,7 @@ half3 BRDF_GetSpecular(in Surface surface, in SurfaceToLight surface_to_light)
 }
 half3 BRDF_GetDiffuse(in Surface surface, in SurfaceToLight surface_to_light)
 {
-	// Note: subsurface scattering will remove Fresnel (F), because otherwise
-	//	there would be artifact on backside where diffuse wraps
-	half3 diffuse = (1 - lerp(surface_to_light.F, 0, saturate(surface.sss.a)));
+	half3 diffuse = max(0, surface_to_light.NdotL_sss - surface_to_light.F * surface_to_light.NdotL);
 
 #ifdef SHEEN
 	diffuse *= surface.sheen.albedoScaling;
@@ -200,7 +213,7 @@ half3 BRDF_GetDiffuse(in Surface surface, in SurfaceToLight surface_to_light)
 	diffuse *= 1 - surface.clearcoat.F;
 #endif // CLEARCOAT
 
-	return diffuse * surface_to_light.NdotL_sss;
+	return diffuse;
 }
 
 #endif // WI_BRDF_HF

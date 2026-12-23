@@ -83,7 +83,7 @@ void main(uint Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 	if (!surface.IsGIApplied())
 	{
 		half3 ambient = GetAmbient(surface.N);
-		surface.gi = lerp(ambient, ambient * surface.sss.rgb, saturate(surface.sss.a));
+		surface.gi = lerp(ambient, ambient * surface.sss.rgb, saturate(surface.sss.a) * 0.25);
 	}
 
 	Lighting lighting;

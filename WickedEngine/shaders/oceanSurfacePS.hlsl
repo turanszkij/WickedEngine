@@ -101,7 +101,6 @@ float4 main(PSIn input) : SV_TARGET
 	surface.roughness = 0.02;
 	surface.roughness = lerp(0.18, surface.roughness, saturate(dot(surface.N, surface.V)));
 	surface.sss = 1;
-	surface.sss_inv = 1.0f / ((1 + surface.sss) * (1 + surface.sss));
 	surface.extinction = xOceanExtinctionColor.rgb;
 	surface.update();
 

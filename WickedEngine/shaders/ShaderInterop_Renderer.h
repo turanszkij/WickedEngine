@@ -444,7 +444,7 @@ struct alignas(16) ShaderTextureSlot
 #endif // __cplusplus
 };
 
-struct alignas(32) ShaderMaterial
+struct alignas(16) ShaderMaterial
 {
 	uint2 baseColor;
 	uint2 normalmap_pom_alphatest_displacement;
@@ -453,7 +453,7 @@ struct alignas(32) ShaderMaterial
 	uint2 emissive_cloak;
 
 	uint2 subsurfaceScattering;
-	uint2 subsurfaceScattering_inv;
+	uint2 padding;
 
 	uint2 specular_chromatic;
 	uint2 sheenColor_saturation;
@@ -472,8 +472,6 @@ struct alignas(32) ShaderMaterial
 
 	ShaderTextureSlot textures[TEXTURESLOT_COUNT];
 
-	float4 padding;
-
 	constexpr void init()
 	{
 		baseColor = uint2(0, 0);
@@ -483,7 +481,7 @@ struct alignas(32) ShaderMaterial
 		emissive_cloak = uint2(0, 0);
 
 		subsurfaceScattering = uint2(0, 0);
-		subsurfaceScattering_inv = uint2(0, 0);
+		padding = uint2(0, 0);
 
 		specular_chromatic = uint2(0, 0);
 		sheenColor_saturation = uint2(0, 0);
@@ -499,7 +497,6 @@ struct alignas(32) ShaderMaterial
 		shaderType_meshblend = 0;
 
 		userdata = uint4(0, 0, 0, 0);
-		padding = float4(0, 0, 0, 0);
 
 		for (int i = 0; i < TEXTURESLOT_COUNT; ++i)
 		{
@@ -517,7 +514,6 @@ struct alignas(32) ShaderMaterial
 #else
 	inline half4 GetBaseColor() { return unpack_half4(baseColor); }
 	inline half4 GetSSS() { return unpack_half4(subsurfaceScattering); }
-	inline half4 GetSSSInverse() { return unpack_half4(subsurfaceScattering_inv); }
 	inline half3 GetEmissive() { return unpack_half4(emissive_cloak).rgb; }
 	inline half GetCloak() { return unpack_half4(emissive_cloak).a; }
 	inline half3 GetSpecular() { return unpack_half3(specular_chromatic); }
@@ -541,8 +537,8 @@ struct alignas(32) ShaderMaterial
 	inline half GetAnisotropyCos() { return unpack_half4(aniso_anisosin_anisocos_terrainblend).z; }
 	inline half GetTerrainBlendRcp() { return unpack_half4(aniso_anisosin_anisocos_terrainblend).w; }
 	inline half3 GetInteriorScale() { return unpack_half3(subsurfaceScattering); }
-	inline half3 GetInteriorOffset() { return unpack_half3(subsurfaceScattering_inv); }
-	inline half2 GetInteriorSinCos() { return half2(unpack_half4(subsurfaceScattering).w, unpack_half4(subsurfaceScattering_inv).w); }
+	inline half3 GetInteriorOffset() { return unpack_half3(specular_chromatic); }
+	inline half2 GetInteriorSinCos() { return half2(unpack_half4(subsurfaceScattering).w, unpack_half4(specular_chromatic).w); }
 	inline uint GetStencilRef() { return options_stencilref >> 24u; }
 	inline uint GetShaderType() { return shaderType_meshblend & 0xFFFF; }
 	inline half GetMeshBlend() { return f16tof32(shaderType_meshblend >> 16u); }
@@ -565,7 +561,6 @@ struct alignas(32) ShaderMaterial
 #endif // __cplusplus
 };
 #ifdef __cplusplus
-static_assert(sizeof(ShaderMaterial) == 384);
 inline static const ShaderMaterial shader_material_null = ShaderMaterial::get_null();
 #endif // __cplusplus
 

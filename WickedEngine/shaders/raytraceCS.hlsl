@@ -375,7 +375,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint groupIndex : SV_GroupIndex)
 					newRay.Origin = surface.P + surface.facenormal * 0.001; // NOTE: TMin was not enough on AMD to avoid self intersection!!!
 					newRay.TMin = 0.001;
 					newRay.TMax = dist;
-					newRay.Direction = normalize(L + max3(surface.sss));
+					newRay.Direction = normalize(L + max3(surface.sss.rgb) * saturate(surface.sss.a));
 
 #ifdef RTAPI
 

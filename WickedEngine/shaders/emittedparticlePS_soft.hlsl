@@ -119,7 +119,6 @@ float4 main(VertextoPixel input) : SV_TARGET
 		surface.V = V;
 		surface.pixel = pixel;
 		surface.sss = material.GetSSS();
-		surface.sss_inv = material.GetSSSInverse();
 		surface.extinction = 0;
 		surface.update();
 

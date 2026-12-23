@@ -293,17 +293,8 @@ namespace wi::scene
 		material.roughness_reflectance_metalness_refraction = pack_half4(roughness, reflectance, metalness, refraction);
 		material.normalmap_pom_alphatest_displacement = pack_half4(normalMapStrength, parallaxOcclusionMapping, 1 - alphaRef, displacementMapping);
 		XMFLOAT4 sss = subsurfaceScattering;
-		sss.x *= sss.w;
-		sss.y *= sss.w;
-		sss.z *= sss.w;
-		XMFLOAT4 sss_inv = XMFLOAT4(
-			sss_inv.x = 1.0f / ((1 + sss.x) * (1 + sss.x)),
-			sss_inv.y = 1.0f / ((1 + sss.y) * (1 + sss.y)),
-			sss_inv.z = 1.0f / ((1 + sss.z) * (1 + sss.z)),
-			sss_inv.w = 1.0f / ((1 + sss.w) * (1 + sss.w))
-		);
+		sss.w = std::max(0.0f, sss.w);
 		material.subsurfaceScattering = pack_half4(sss);
-		material.subsurfaceScattering_inv = pack_half4(sss_inv);
 
 		if (shaderType == SHADERTYPE_WATER)
 		{
@@ -337,7 +328,7 @@ namespace wi::scene
 		{
 			// Note: the sss params are repurposed for this shader type
 			material.subsurfaceScattering = pack_half4(interiorMappingScale.x, interiorMappingScale.y, interiorMappingScale.z, std::sin(interiorMappingRotation));
-			material.subsurfaceScattering_inv = pack_half4(interiorMappingOffset.x, interiorMappingOffset.y, interiorMappingOffset.z, std::cos(interiorMappingRotation));
+			material.specular_chromatic = pack_half4(interiorMappingOffset.x, interiorMappingOffset.y, interiorMappingOffset.z, std::cos(interiorMappingRotation));
 		}
 
 		material.options_stencilref = 0;

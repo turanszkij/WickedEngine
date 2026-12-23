@@ -145,7 +145,6 @@ void main(PSInput input)
 	surface.create(material, baseColor, 0, 0);
 	surface.roughness = material.GetRoughness();
 	surface.sss = material.GetSSS();
-	surface.sss_inv = material.GetSSSInverse();
 	surface.layerMask = material.layerMask;
 	surface.update();
 
