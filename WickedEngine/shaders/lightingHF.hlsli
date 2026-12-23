@@ -376,7 +376,7 @@ inline void light_spot(in ShaderEntity light, in Surface surface, inout Lighting
 inline void light_rect(in ShaderEntity light, in Surface surface, inout Lighting lighting, in half shadow_mask = 1)
 {
 #ifndef DISABLE_AREA_LIGHTS
-	if (shadow_mask <= 0.001)
+	if (shadow_mask <= 0.001 && surface.sss.a <= 1)
 		return; // shadow mask zero
 	if ((light.layerMask & surface.layerMask) == 0)
 		return; // layer mismatch
@@ -434,6 +434,7 @@ inline void light_rect(in ShaderEntity light, in Surface surface, inout Lighting
 	const float g3 = acosFast(dot(-n3, n0));
 	const float solid_angle = saturate(g0 + g1 + g2 + g3 - 2 * PI);
 	
+	const half3 sss_rect = max(0, surface_to_light.NdotL_sss - surface_to_light.NdotL) * solid_angle;
 	surface_to_light.NdotL = solid_angle * 0.2 * (
 		saturate(dot(v0, surface.N)) +
 		saturate(dot(v1, surface.N)) +
@@ -441,12 +442,13 @@ inline void light_rect(in ShaderEntity light, in Surface surface, inout Lighting
 		saturate(dot(v3, surface.N)) +
 		surface_to_light.NdotL
 	);
-	surface_to_light.NdotL_sss = surface_to_light.NdotL;
+	surface_to_light.NdotL_sss = surface_to_light.NdotL + sss_rect;
 		
 	if (!any(surface_to_light.NdotL_sss))
 		return; // facing away from light
 		
-	half3 light_color = light.GetColor().rgb * shadow_mask;
+	half3 light_color = light.GetColor().rgb;
+	half3 shadow = shadow_mask;
 	
 	[branch]
 	if (light.IsCastingShadow() && surface.IsReceiveShadow())
@@ -462,19 +464,20 @@ inline void light_rect(in ShaderEntity light, in Surface surface, inout Lighting
 			[branch]
 			if (is_saturated(shadow_uv))
 			{
-				light_color *= shadow_2D(light, shadow_pos.z, shadow_uv.xy, 0, surface.pixel);
+				shadow *= shadow_2D(light, shadow_pos.z, shadow_uv.xy, 0, surface.pixel);
 			}
 		}
-		
-		if (!any(light_color))
-			return; // light color lost after shadow
 	}
+
+	const half3 shadow_diffuse = shadow_sss(shadow, surface);
+	if (!any(light_color * shadow_diffuse))
+		return; // light color lost after shadow
 		
 	light_color *= attenuation_pointlight(dist2, range, light.GetRange2Rcp()); // dist2 is the closest point on rectangle, so it will not be a falloff from light center, but as if a point light is placed on the closest rectangle point
 	
-	half3 light_color_diffuse = light_color * light_area * PI; // I increase the light color by the surface area, because I want larger lights to illuminate more.
+	half3 light_color_diffuse = light_color * shadow_diffuse * light_area * PI; // I increase the light color by the surface area, because I want larger lights to illuminate more.
 	
-	half3 light_color_specular = light_color;
+	half3 light_color_specular = light_color * shadow;
 
 	// Intersects the plane of the rectangle with reflection ray, then computes closest point on rectangle, source: https://alextardif.com/arealights.html
 	const float3 intersectPoint = surface.P + surface.R * trace_plane(surface.P, surface.R, light.position, forward);
@@ -512,7 +515,7 @@ inline void light_rect(in ShaderEntity light, in Surface surface, inout Lighting
 				
 #ifdef LIGHTING_SCATTER
 	const half scattering = ComputeScattering(saturate(dot(L, -surface.V)));
-	lighting.indirect.specular += scattering * light_color * (1 - surface.extinction) * (1 - sqr(1 - saturate(1 - surface.N.y)));
+	lighting.indirect.specular += scattering * light_color * shadow * (1 - surface.extinction) * (1 - sqr(1 - saturate(1 - surface.N.y)));
 #endif // LIGHTING_SCATTER
 
 #endif // DISABLE_AREA_LIGHTS
