@@ -53,7 +53,7 @@ inline void ApplyLighting(in Surface surface, in Lighting lighting, inout half4 
 // Removing shadows in subsurface scattering, because shadows at wrapped backlight look bad:
 inline half3 shadow_sss(in half3 shadow, in Surface surface)
 {
-	return max(shadow, surface.sss.rgb * saturate(surface.sss.a));
+	return max(shadow, surface.sss.rgb * saturate(surface.sss.a - 1));
 }
 
 //#define CASCADE_DITHERING
