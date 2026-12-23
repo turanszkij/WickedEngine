@@ -31,14 +31,25 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 	float3 P = reconstruct_position(uv, depth);
 	float3 N = decode_normal(texture_normal_roughness[DTid.xy * DOWNSAMPLE].rg);
 
+	ShaderCamera camera = GetCamera();
+
 	Surface surface;
 	surface.init();
 	surface.P = P;
 	surface.N = N;
+	surface.V = normalize(camera.position - P);
+
+	const uint primitiveID = texture_primitiveID[DTid.xy * DOWNSAMPLE];
+	if (primitiveID != 0)
+	{
+		PrimitiveID prim;
+		prim.init();
+		prim.unpack(primitiveID);
+		surface.sss = load_material(prim.materialIndex).GetSSS();
+	}
 
 	const float4 bluenoise = blue_noise(DTid.xy);
 
-	ShaderCamera camera = GetCamera();
 	const uint2 tileIndex = uint2(floor(DTid.xy * DOWNSAMPLE / TILED_CULLING_BLOCKSIZE));
 	const uint flatTileIndex = flatten2D(tileIndex, camera.entity_culling_tilecount.xy) * SHADER_ENTITY_TILE_BUCKET_COUNT;
 
@@ -109,7 +120,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 					surfaceToLight.create(surface, L);
 
 					[branch]
-					if (any(surfaceToLight.NdotL))
+					if (any(surfaceToLight.NdotL_sss))
 					{
 						[branch]
 						if (light.IsCastingShadow())
@@ -141,7 +152,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 						surfaceToLight.create(surface, L);
 
 						[branch]
-						if (any(surfaceToLight.NdotL))
+						if (any(surfaceToLight.NdotL_sss))
 						{
 							ray.TMax = dist;
 						}
@@ -173,7 +184,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 						surfaceToLight.create(surface, L);
 
 						[branch]
-						if (any(surfaceToLight.NdotL))
+						if (any(surfaceToLight.NdotL_sss))
 						{
 							ray.TMax = dist;
 						}
@@ -217,7 +228,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 					uint seed = 0;
 					float shadow = 0;
 
-					ray.Direction = normalize(L + max3(surface.sss.rgb) * saturate(surface.sss.a));
+					ray.Direction = normalize(L + surface.N * saturate(surface.sss.a) * 0.99);
 
 #ifdef RTAPI
 					wiRayQuery q;

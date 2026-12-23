@@ -375,7 +375,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint groupIndex : SV_GroupIndex)
 					newRay.Origin = surface.P + surface.facenormal * 0.001; // NOTE: TMin was not enough on AMD to avoid self intersection!!!
 					newRay.TMin = 0.001;
 					newRay.TMax = dist;
-					newRay.Direction = normalize(L + max3(surface.sss.rgb) * saturate(surface.sss.a));
+					newRay.Direction = normalize(L + surface.N * saturate(surface.sss.a) * 0.99);
 
 #ifdef RTAPI
 
@@ -419,11 +419,11 @@ void main(uint3 DTid : SV_DispatchThreadID, uint groupIndex : SV_GroupIndex)
 #endif // RTAPI
 				}
 				
-				if (any(shadow))
+				const float3 shadow_diffuse = max(shadow, energy * surface.sss.rgb * saturate(surface.sss.a - 1));
+				if (any(shadow_diffuse))
 				{
-					lightColor *= shadow;
-					lighting.direct.diffuse = lightColor * BRDF_GetDiffuse(surface, surfaceToLight);
-					lighting.direct.specular = lightColor * BRDF_GetSpecular(surface, surfaceToLight);
+					lighting.direct.diffuse = lightColor * shadow_diffuse * BRDF_GetDiffuse(surface, surfaceToLight);
+					lighting.direct.specular = lightColor * shadow * BRDF_GetSpecular(surface, surfaceToLight);
 					result += light_count * mad(surface.albedo / PI * (1 - surface.transmission), lighting.direct.diffuse, lighting.direct.specular) * surface.opacity;
 				}
 			}
