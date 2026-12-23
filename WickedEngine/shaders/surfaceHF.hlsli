@@ -114,8 +114,7 @@ struct Surface
 	float2 screenUV;		// pixel coordinate in UV space [0 -> 1] (used for randomization effects)
 	half4 T;				// tangent
 	half3 B;				// bitangent
-	half4 sss;				// subsurface scattering color * amount
-	half4 sss_inv;			// 1 / (1 + sss)
+	half4 sss;				// subsurface scattering color (rgb) and amount (a)
 	uint layerMask;			// the engine-side layer mask
 	half3 facenormal;		// surface normal without normal map
 	uint uid_validate;
@@ -174,7 +173,6 @@ struct Surface
 		T = 0;
 		B = 0;
 		sss = 0;
-		sss_inv = 1;
 		layerMask = ~0;
 		facenormal = 0;
 		gi = 0;
@@ -217,7 +215,6 @@ struct Surface
 	inline void create(in ShaderMaterial material)
 	{
 		sss = material.GetSSS();
-		sss_inv = material.GetSSSInverse();
 		SetReceiveShadow(material.IsReceiveShadow());
 		SetCapsuleShadowDisabled(material.IsCapsuleShadowDisabled());
 	}

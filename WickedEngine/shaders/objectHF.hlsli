@@ -917,7 +917,6 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 #endif // CLEARCOAT
 
 	surface.sss = material.GetSSS();
-	surface.sss_inv = material.GetSSSInverse();
 
 #ifdef WATER
 	surface.extinction = material.GetSheenColor().rgb; // Note: sheen color is repurposed as extinction color for water
@@ -929,7 +928,7 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	surface.update();
 
 	half3 ambient = GetAmbient(surface.N);
-	ambient = lerp(ambient, ambient * surface.sss.rgb, saturate(surface.sss.a));
+	ambient = lerp(ambient, ambient * surface.sss.rgb, saturate(surface.sss.a) * 0.25);
 
 	Lighting lighting;
 	lighting.create(0, 0, ambient, 0);

@@ -297,7 +297,7 @@ float4 main(Input input) : SV_TARGET
 					newRay.Origin = surface.P + surface.N * 0.001;
 					newRay.TMin = 0.001;
 					newRay.TMax = dist;
-					newRay.Direction = normalize(L + max3(surface.sss));
+					newRay.Direction = normalize(L + surface.N * saturate(surface.sss.a) * 0.99);
 
 #ifdef RTAPI
 					uint flags = RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_CULL_FRONT_FACING_TRIANGLES;

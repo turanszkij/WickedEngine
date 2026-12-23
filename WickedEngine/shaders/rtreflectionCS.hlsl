@@ -163,7 +163,7 @@ void main(uint2 DTid : SV_DispatchThreadID)
 			if (!surface.IsGIApplied())
 			{
 				float3 ambient = GetAmbient(surface.N);
-				surface.gi = lerp(ambient, ambient * surface.sss.rgb, saturate(surface.sss.a));
+				surface.gi = lerp(ambient, ambient * surface.sss.rgb, saturate(surface.sss.a) * 0.25);
 			}
 
 			Lighting lighting;

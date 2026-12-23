@@ -71,7 +71,7 @@ float4 main(VertexToPixel input) : SV_Target
 	surface.update();
 
 	half3 ambient = GetAmbient(surface.N);
-	ambient = lerp(ambient, ambient * surface.sss.rgb, saturate(surface.sss.a));
+	ambient = lerp(ambient, ambient * surface.sss.rgb, saturate(surface.sss.a) * 0.25);
 
 	Lighting lighting;
 	lighting.create(0, 0, ambient, 0);

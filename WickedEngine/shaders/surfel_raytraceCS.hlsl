@@ -203,7 +203,7 @@ void main(uint3 DTid : SV_DispatchThreadID)
 				newRay.Origin = surface.P;
 				newRay.TMin = 0.001;
 				newRay.TMax = dist;
-				newRay.Direction = normalize(L + max3(surface.sss));
+				newRay.Direction = normalize(L + surface.N * saturate(surface.sss.a) * 0.99);
 
 	#ifdef RTAPI
 				wiRayQuery q;
@@ -489,7 +489,7 @@ void main(uint3 DTid : SV_DispatchThreadID)
 					newRay.Origin = surface.P;
 					newRay.TMin = 0.001;
 					newRay.TMax = dist;
-					newRay.Direction = normalize(L + max3(surface.sss));
+					newRay.Direction = normalize(L + surface.N * saturate(surface.sss.a) * 0.99);
 
 #ifdef RTAPI
 					q.TraceRayInline(

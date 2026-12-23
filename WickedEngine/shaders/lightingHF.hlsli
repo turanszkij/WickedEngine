@@ -50,10 +50,16 @@ inline void ApplyLighting(in Surface surface, in Lighting lighting, inout half4 
 	color.rgb = saturateMediump(color.rgb);
 }
 
+// High SSS can remove shadows (cheap shadow soften effect):
+inline half3 shadow_sss(in half3 shadow, in Surface surface)
+{
+	return max(shadow, surface.sss.rgb * saturate(surface.sss.a - 1));
+}
+
 //#define CASCADE_DITHERING
 inline void light_directional(in ShaderEntity light, in Surface surface, inout Lighting lighting, in half shadow_mask = 1)
 {
-	if (shadow_mask <= 0.001)
+	if (shadow_mask <= 0.001 && surface.sss.a <= 1)
 		return; // shadow mask zero
 	if ((light.layerMask & surface.layerMask) == 0)
 		return; // layer mismatch
@@ -65,7 +71,8 @@ inline void light_directional(in ShaderEntity light, in Surface surface, inout L
 	if (!any(surface_to_light.NdotL_sss))
 		return; // facing away from light
 		
-	half3 light_color = light.GetColor().rgb * shadow_mask;
+	half3 light_color = light.GetColor().rgb;
+	half3 shadow = shadow_mask;
 
 	[branch]
 	if (light.IsCastingShadow() && surface.IsReceiveShadow() && (GetFrame().options & OPTION_BIT_DISABLE_SHADOWMAPS) == 0)
@@ -102,7 +109,7 @@ inline void light_directional(in ShaderEntity light, in Surface surface, inout L
 
 			if (best_cascade < cascade_count)
 			{
-				half3 shadow = shadow_2D(light, shadow_pos.z, shadow_uv.xy, best_cascade, surface.pixel);
+				half3 cascade_shadow = shadow_2D(light, shadow_pos.z, shadow_uv.xy, best_cascade, surface.pixel);
 
 				if (best_cascade < cascade_count - 1)
 				{
@@ -115,17 +122,18 @@ inline void light_directional(in ShaderEntity light, in Surface surface, inout L
 						shadow_pos = mul((float3x4)load_entitymatrix(light.GetMatrixIndex() + fallback_cascade), float4(surface.P, 1)).xyz; // float3x4 because perspective is not used
 						shadow_uv = clipspace_to_uv(shadow_pos);
 						const half3 shadow_fallback = shadow_2D(light, shadow_pos.z, shadow_uv.xy, fallback_cascade, surface.pixel);
-						shadow = lerp(shadow, shadow_fallback, cascade_blend);
+						cascade_shadow = lerp(cascade_shadow, shadow_fallback, cascade_blend);
 					}
 				}
 
-				light_color *= shadow;
+				shadow *= cascade_shadow;
 			}
 		}
-		
-		if (!any(light_color))
-			return; // light color lost after shadow
 	}
+
+	const half3 shadow_diffuse = shadow_sss(shadow, surface);
+	if (!any(light_color * shadow_diffuse))
+		return; // light color lost after shadow
 
 	[branch]
 	if (GetFrame().options & OPTION_BIT_REALISTIC_SKY)
@@ -133,12 +141,12 @@ inline void light_directional(in ShaderEntity light, in Surface surface, inout L
 		light_color *= GetAtmosphericLightTransmittance(GetWeather().atmosphere, surface.P, L, texture_transmittancelut);
 	}
 
-	lighting.direct.diffuse = mad(light_color, BRDF_GetDiffuse(surface, surface_to_light), lighting.direct.diffuse);
-	lighting.direct.specular = mad(light_color, BRDF_GetSpecular(surface, surface_to_light), lighting.direct.specular);
+	lighting.direct.diffuse = mad(light_color * shadow_diffuse, BRDF_GetDiffuse(surface, surface_to_light), lighting.direct.diffuse);
+	lighting.direct.specular = mad(light_color * shadow, BRDF_GetSpecular(surface, surface_to_light), lighting.direct.specular);
 
 #ifdef LIGHTING_SCATTER
 	const half scattering = ComputeScattering(saturate(dot(L, -surface.V)));
-	lighting.indirect.specular += scattering * light_color * (1 - surface.extinction) * (1 - sqr(1 - saturate(1 - surface.N.y)));
+	lighting.indirect.specular += scattering * light_color * shadow * (1 - surface.extinction) * (1 - sqr(1 - saturate(1 - surface.N.y)));
 #endif // LIGHTING_SCATTER
 		
 }
@@ -155,7 +163,7 @@ inline half attenuation_pointlight(in half dist2, in half range, in half range2_
 }
 inline void light_point(in ShaderEntity light, in Surface surface, inout Lighting lighting, in half shadow_mask = 1)
 {
-	if (shadow_mask <= 0.001)
+	if (shadow_mask <= 0.001 && surface.sss.a <= 1)
 		return; // shadow mask zero
 	if ((light.layerMask & surface.layerMask) == 0)
 		return; // layer mismatch
@@ -192,7 +200,8 @@ inline void light_point(in ShaderEntity light, in Surface surface, inout Lightin
 	if (!any(surface_to_light.NdotL_sss))
 		return; // facing away from light
 		
-	half3 light_color = light.GetColor().rgb * shadow_mask;
+	half3 light_color = light.GetColor().rgb;
+	half3 shadow = shadow_mask;
 
 	[branch]
 	if (light.IsCastingShadow() && surface.IsReceiveShadow())
@@ -202,12 +211,13 @@ inline void light_point(in ShaderEntity light, in Surface surface, inout Lightin
 		if ((GetFrame().options & OPTION_BIT_RAYTRACED_SHADOWS) == 0 || GetCamera().texture_rtshadow_index < 0 || (GetCamera().options & SHADERCAMERA_OPTION_USE_SHADOW_MASK) == 0)
 #endif // SHADOW_MASK_ENABLED
 		{
-			light_color *= shadow_cube(light, LunnormalizedShadow, surface.pixel);
+			shadow *= shadow_cube(light, LunnormalizedShadow, surface.pixel);
 		}
-		
-		if (!any(light_color))
-			return; // light color lost after shadow
 	}
+
+	const half3 shadow_diffuse = shadow_sss(shadow, surface);
+	if (!any(light_color * shadow_diffuse))
+		return; // light color lost after shadow
 
 	const uint maskTex = light.GetTextureIndex();
 	[branch]
@@ -219,7 +229,7 @@ inline void light_point(in ShaderEntity light, in Surface surface, inout Lightin
 		
 	light_color *= attenuation_pointlight(dist2, range, light.GetRange2Rcp());
 
-	lighting.direct.diffuse = mad(light_color, BRDF_GetDiffuse(surface, surface_to_light), lighting.direct.diffuse);
+	lighting.direct.diffuse = mad(light_color * shadow_diffuse, BRDF_GetDiffuse(surface, surface_to_light), lighting.direct.diffuse);
 
 #ifndef DISABLE_AREA_LIGHTS
 	if (light.GetLength() > 0)
@@ -254,11 +264,11 @@ inline void light_point(in ShaderEntity light, in Surface surface, inout Lightin
 	}
 #endif // DISABLE_AREA_LIGHTS
 
-	lighting.direct.specular = mad(light_color, BRDF_GetSpecular(surface, surface_to_light), lighting.direct.specular);
+	lighting.direct.specular = mad(light_color * shadow, BRDF_GetSpecular(surface, surface_to_light), lighting.direct.specular);
 				
 #ifdef LIGHTING_SCATTER
 	const half scattering = ComputeScattering(saturate(dot(L, -surface.V)));
-	lighting.indirect.specular += scattering * light_color * (1 - surface.extinction) * (1 - sqr(1 - saturate(1 - surface.N.y)));
+	lighting.indirect.specular += scattering * light_color * shadow * (1 - surface.extinction) * (1 - sqr(1 - saturate(1 - surface.N.y)));
 #endif // LIGHTING_SCATTER
 }
 
@@ -272,7 +282,7 @@ inline half attenuation_spotlight(in half dist2, in half range, in half range2_r
 }
 inline void light_spot(in ShaderEntity light, in Surface surface, inout Lighting lighting, in half shadow_mask = 1)
 {
-	if (shadow_mask <= 0.001)
+	if (shadow_mask <= 0.001 && surface.sss.a <= 1)
 		return; // shadow mask zero
 	if ((light.layerMask & surface.layerMask) == 0)
 		return; // layer mismatch
@@ -300,7 +310,8 @@ inline void light_spot(in ShaderEntity light, in Surface surface, inout Lighting
 	if (spot_factor < spot_cutoff)
 		return; // outside spotlight cone
 
-	half3 light_color = light.GetColor().rgb * shadow_mask;
+	half3 light_color = light.GetColor().rgb;
+	half3 shadow = shadow_mask;
 	
 	[branch]
 	if (light.IsCastingShadow() && surface.IsReceiveShadow())
@@ -316,13 +327,14 @@ inline void light_spot(in ShaderEntity light, in Surface surface, inout Lighting
 			[branch]
 			if (is_saturated(shadow_uv))
 			{
-				light_color *= shadow_2D(light, shadow_pos.z, shadow_uv.xy, 0, surface.pixel);
+				shadow *= shadow_2D(light, shadow_pos.z, shadow_uv.xy, 0, surface.pixel);
 			}
 		}
-		
-		if (!any(light_color))
-			return; // light color lost after shadow
 	}
+
+	const half3 shadow_diffuse = shadow_sss(shadow, surface);
+	if (!any(light_color * shadow_diffuse))
+		return; // light color lost after shadow
 
 	const uint maskTex = light.GetTextureIndex();
 	[branch]
@@ -337,7 +349,7 @@ inline void light_spot(in ShaderEntity light, in Surface surface, inout Lighting
 	
 	light_color *= attenuation_spotlight(dist2, range, light.GetRange2Rcp(), spot_factor, light.GetAngleScale(), light.GetAngleOffset());
 		
-	lighting.direct.diffuse = mad(light_color, BRDF_GetDiffuse(surface, surface_to_light), lighting.direct.diffuse);
+	lighting.direct.diffuse = mad(light_color * shadow_diffuse, BRDF_GetDiffuse(surface, surface_to_light), lighting.direct.diffuse);
 
 #ifndef DISABLE_AREA_LIGHTS
 	if (light.GetRadius() > 0)
@@ -353,18 +365,18 @@ inline void light_spot(in ShaderEntity light, in Surface surface, inout Lighting
 	}
 #endif // DISABLE_AREA_LIGHTS
 
-	lighting.direct.specular = mad(light_color, BRDF_GetSpecular(surface, surface_to_light), lighting.direct.specular);
+	lighting.direct.specular = mad(light_color * shadow, BRDF_GetSpecular(surface, surface_to_light), lighting.direct.specular);
 					
 #ifdef LIGHTING_SCATTER
 	const half scattering = ComputeScattering(saturate(dot(L, -surface.V)));
-	lighting.indirect.specular += scattering * light_color * (1 - surface.extinction) * (1 - sqr(1 - saturate(1 - surface.N.y)));
+	lighting.indirect.specular += scattering * light_color * shadow * (1 - surface.extinction) * (1 - sqr(1 - saturate(1 - surface.N.y)));
 #endif // LIGHTING_SCATTER
 }
 
 inline void light_rect(in ShaderEntity light, in Surface surface, inout Lighting lighting, in half shadow_mask = 1)
 {
 #ifndef DISABLE_AREA_LIGHTS
-	if (shadow_mask <= 0.001)
+	if (shadow_mask <= 0.001 && surface.sss.a <= 1)
 		return; // shadow mask zero
 	if ((light.layerMask & surface.layerMask) == 0)
 		return; // layer mismatch
@@ -422,6 +434,7 @@ inline void light_rect(in ShaderEntity light, in Surface surface, inout Lighting
 	const float g3 = acosFast(dot(-n3, n0));
 	const float solid_angle = saturate(g0 + g1 + g2 + g3 - 2 * PI);
 	
+	const half3 sss_rect = max(0, surface_to_light.NdotL_sss - surface_to_light.NdotL) * solid_angle;
 	surface_to_light.NdotL = solid_angle * 0.2 * (
 		saturate(dot(v0, surface.N)) +
 		saturate(dot(v1, surface.N)) +
@@ -429,12 +442,13 @@ inline void light_rect(in ShaderEntity light, in Surface surface, inout Lighting
 		saturate(dot(v3, surface.N)) +
 		surface_to_light.NdotL
 	);
-	surface_to_light.NdotL_sss = surface_to_light.NdotL;
+	surface_to_light.NdotL_sss = surface_to_light.NdotL + sss_rect;
 		
 	if (!any(surface_to_light.NdotL_sss))
 		return; // facing away from light
 		
-	half3 light_color = light.GetColor().rgb * shadow_mask;
+	half3 light_color = light.GetColor().rgb;
+	half3 shadow = shadow_mask;
 	
 	[branch]
 	if (light.IsCastingShadow() && surface.IsReceiveShadow())
@@ -450,19 +464,20 @@ inline void light_rect(in ShaderEntity light, in Surface surface, inout Lighting
 			[branch]
 			if (is_saturated(shadow_uv))
 			{
-				light_color *= shadow_2D(light, shadow_pos.z, shadow_uv.xy, 0, surface.pixel);
+				shadow *= shadow_2D(light, shadow_pos.z, shadow_uv.xy, 0, surface.pixel);
 			}
 		}
-		
-		if (!any(light_color))
-			return; // light color lost after shadow
 	}
+
+	const half3 shadow_diffuse = shadow_sss(shadow, surface);
+	if (!any(light_color * shadow_diffuse))
+		return; // light color lost after shadow
 		
 	light_color *= attenuation_pointlight(dist2, range, light.GetRange2Rcp()); // dist2 is the closest point on rectangle, so it will not be a falloff from light center, but as if a point light is placed on the closest rectangle point
 	
-	half3 light_color_diffuse = light_color * light_area * PI; // I increase the light color by the surface area, because I want larger lights to illuminate more.
+	half3 light_color_diffuse = light_color * shadow_diffuse * light_area * PI; // I increase the light color by the surface area, because I want larger lights to illuminate more.
 	
-	half3 light_color_specular = light_color;
+	half3 light_color_specular = light_color * shadow;
 
 	// Intersects the plane of the rectangle with reflection ray, then computes closest point on rectangle, source: https://alextardif.com/arealights.html
 	const float3 intersectPoint = surface.P + surface.R * trace_plane(surface.P, surface.R, light.position, forward);
@@ -500,7 +515,7 @@ inline void light_rect(in ShaderEntity light, in Surface surface, inout Lighting
 				
 #ifdef LIGHTING_SCATTER
 	const half scattering = ComputeScattering(saturate(dot(L, -surface.V)));
-	lighting.indirect.specular += scattering * light_color * (1 - surface.extinction) * (1 - sqr(1 - saturate(1 - surface.N.y)));
+	lighting.indirect.specular += scattering * light_color * shadow * (1 - surface.extinction) * (1 - sqr(1 - saturate(1 - surface.N.y)));
 #endif // LIGHTING_SCATTER
 
 #endif // DISABLE_AREA_LIGHTS
