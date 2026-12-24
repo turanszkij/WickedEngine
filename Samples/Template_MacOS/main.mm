@@ -23,6 +23,7 @@ int main( int argc, char* argv[] )
 																  NSWindowStyleMaskResizable)
 														 backing:NSBackingStoreBuffered
 														   defer:NO];
+		[window setReleasedWhenClosed:NO];
 		[window setTitle:@"Wicked Engine Mac OS Template"];
 		[window center];
 		[window makeKeyAndOrderFront:nil];
@@ -79,18 +80,27 @@ int main( int argc, char* argv[] )
 					}
 				}
 				
+				if (!running)
+					break;
+				
 				application.Run();
 				
 			}
 		}
 		
 		wi::jobsystem::ShutDown();
+		[window setDelegate:nil];
+		[window close];
 	}
 	
 	return 0;
 }
 
 @implementation WindowDelegate
+- (BOOL)windowShouldClose:(NSWindow *)sender {
+	running = false;
+	return NO;
+}
 - (void)windowWillClose:(NSNotification *)notification {
 	running = false;
 }

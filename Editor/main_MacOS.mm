@@ -49,6 +49,7 @@ int main( int argc, char* argv[] )
 														 backing:NSBackingStoreBuffered
 														   defer:NO];
 		
+		[window setReleasedWhenClosed:NO];
 		[window setTitle:[NSString stringWithUTF8String:wi::helper::StringRemoveTrailingWhitespaces(exe_customization.name_padded).c_str()]];
 		[window center];
 		[window makeKeyAndOrderFront:nil];
@@ -68,7 +69,7 @@ int main( int argc, char* argv[] )
 		
 		editor.SetWindow((__bridge wi::platform::window_type)window);
 		
-		while (!editor.exit_requested)
+		while (editor.KeepRunning())
 		{
 			@autoreleasepool{
 				NSEvent* event;
@@ -122,12 +123,17 @@ int main( int argc, char* argv[] )
 					}
 				}
 				
+				if (!editor.KeepRunning())
+					break;
+				
 				editor.Run();
 				
 			}
 		}
 		
 		wi::jobsystem::ShutDown();
+		[window setDelegate:nil];
+		[window close];
 	}
 	
 	return 0;
@@ -135,6 +141,10 @@ int main( int argc, char* argv[] )
 
 // Window events handling:
 @implementation WindowDelegate
+- (BOOL)windowShouldClose:(NSWindow *)sender {
+	editor.Exit();
+	return NO;
+}
 - (void)windowWillClose:(NSNotification *)notification {
 	editor.exit_requested = true;
 }
