@@ -2875,7 +2875,7 @@ namespace wi::scene
 
 			// color texture:
 			archive >> data;
-			if (!data.empty() && archive.GetVersion() >= 93)
+			if (HasValidGrid() && !data.empty() && archive.GetVersion() >= 93)
 			{
 				const uint32_t probe_count = grid_dimensions.x * grid_dimensions.y * grid_dimensions.z;
 
@@ -2891,7 +2891,7 @@ namespace wi::scene
 
 			// depth texture:
 			archive >> data;
-			if(!data.empty())
+			if (HasValidGrid() && !data.empty())
 			{
 				TextureDesc desc;
 				desc.width = DDGI_DEPTH_TEXELS * grid_dimensions.x * grid_dimensions.y;
@@ -2918,6 +2918,11 @@ namespace wi::scene
 					depth_texture = {};
 					probe_buffer = {};
 				}
+			}
+			// Consume the archived data before discarding an unusable grid.
+			if (!HasValidGrid())
+			{
+				*this = {};
 			}
 		}
 		else

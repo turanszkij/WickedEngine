@@ -620,6 +620,10 @@ namespace wi::scene
 			surfelgi = {};
 		}
 
+		if (!ddgi.HasValidGrid())
+		{
+			ddgi = {};
+		}
 		if (wi::renderer::GetDDGIEnabled())
 		{
 			ddgi.frame_index++;
@@ -682,11 +686,12 @@ namespace wi::scene
 				device->CreateTexture(&tex, &initdata, &ddgi.depth_texture);
 				device->SetName(&ddgi.depth_texture, "ddgi.depth_texture");
 			}
-			float3 grid_min = bounds.getMin();
+			// An empty scene has inverted bounds. Use the unit padding around the origin.
+			float3 grid_min = bounds.IsValid() ? bounds.getMin() : float3(0, 0, 0);
 			grid_min.x -= 1;
 			grid_min.y -= 1;
 			grid_min.z -= 1;
-			float3 grid_max = bounds.getMax();
+			float3 grid_max = bounds.IsValid() ? bounds.getMax() : float3(0, 0, 0);
 			grid_max.x += 1;
 			grid_max.y += 1;
 			grid_max.z += 1;

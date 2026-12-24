@@ -295,43 +295,49 @@ void GraphicsWindow::Create(EditorComponent* _editor)
 	AddWidget(&ddgiSmoothBackfaceSlider);
 
 	ddgiX.Create("");
-	ddgiX.SetTooltip("Probe count in X dimension.");
+	ddgiX.SetTooltip("Probe count in X dimension (minimum 2).");
 	ddgiX.SetDescription("DDGI Probes: ");
 	ddgiX.SetPos(XMFLOAT2(x, y += step));
 	ddgiX.SetSize(XMFLOAT2(40, itemheight));
 	ddgiX.OnInputAccepted([this](wi::gui::EventArgs args) {
-		wi::scene::Scene& scene = editor->GetCurrentScene();
-		auto grid_dimensions = scene.ddgi.grid_dimensions;
+		auto& ddgi = editor->GetCurrentScene().ddgi;
+		if (args.iValue < 2 || (uint32_t)args.iValue == ddgi.grid_dimensions.x)
+			return;
+		auto grid_dimensions = ddgi.grid_dimensions;
 		grid_dimensions.x = (uint32_t)args.iValue;
-		scene.ddgi = {}; // reset ddgi
-		scene.ddgi.grid_dimensions = grid_dimensions;
+		ddgi = {};
+		ddgi.grid_dimensions = grid_dimensions;
 	});
 	AddWidget(&ddgiX);
 
 	ddgiY.Create("");
-	ddgiY.SetTooltip("Probe count in Y dimension.");
+	ddgiY.SetTooltip("Probe count in Y dimension (minimum 2).");
 	ddgiY.SetPos(XMFLOAT2(x + 45, y));
 	ddgiY.SetSize(XMFLOAT2(40, itemheight));
-	ddgiY.OnInputAccepted([=](wi::gui::EventArgs args) {
-		wi::scene::Scene& scene = editor->GetCurrentScene();
-		auto grid_dimensions = scene.ddgi.grid_dimensions;
+	ddgiY.OnInputAccepted([this](wi::gui::EventArgs args) {
+		auto& ddgi = editor->GetCurrentScene().ddgi;
+		if (args.iValue < 2 || (uint32_t)args.iValue == ddgi.grid_dimensions.y)
+			return;
+		auto grid_dimensions = ddgi.grid_dimensions;
 		grid_dimensions.y = (uint32_t)args.iValue;
-		scene.ddgi = {}; // reset ddgi
-		scene.ddgi.grid_dimensions = grid_dimensions;
-		});
+		ddgi = {};
+		ddgi.grid_dimensions = grid_dimensions;
+	});
 	AddWidget(&ddgiY);
 
 	ddgiZ.Create("");
-	ddgiZ.SetTooltip("Probe count in Z dimension.");
+	ddgiZ.SetTooltip("Probe count in Z dimension (minimum 2).");
 	ddgiZ.SetPos(XMFLOAT2(x + 45 * 2, y));
 	ddgiZ.SetSize(XMFLOAT2(40, itemheight));
-	ddgiZ.OnInputAccepted([=](wi::gui::EventArgs args) {
-		wi::scene::Scene& scene = editor->GetCurrentScene();
-		auto grid_dimensions = scene.ddgi.grid_dimensions;
+	ddgiZ.OnInputAccepted([this](wi::gui::EventArgs args) {
+		auto& ddgi = editor->GetCurrentScene().ddgi;
+		if (args.iValue < 2 || (uint32_t)args.iValue == ddgi.grid_dimensions.z)
+			return;
+		auto grid_dimensions = ddgi.grid_dimensions;
 		grid_dimensions.z = (uint32_t)args.iValue;
-		scene.ddgi = {}; // reset ddgi
-		scene.ddgi.grid_dimensions = grid_dimensions;
-		});
+		ddgi = {};
+		ddgi.grid_dimensions = grid_dimensions;
+	});
 	AddWidget(&ddgiZ);
 
 	vxgiCheckBox.Create("VXGI: ");
