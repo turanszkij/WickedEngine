@@ -1063,7 +1063,11 @@ namespace wi
 				desc.rs = &rasterizerState_shadow;
 				desc.dss = &depthStencilState_shadow;
 
-				device->CreatePipelineState(&desc, &PSO_shadow);
+				RenderPassInfo renderpass_info;
+				renderpass_info.rt_count = 1;
+				renderpass_info.rt_formats[0] = wi::renderer::format_rendertarget_shadowmap;
+				renderpass_info.ds_format = wi::renderer::format_depthbuffer_shadowmap;
+				device->CreatePipelineState(&desc, &PSO_shadow, &renderpass_info);
 			}
 
 		}

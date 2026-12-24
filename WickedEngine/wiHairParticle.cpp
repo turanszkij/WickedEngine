@@ -823,6 +823,8 @@ namespace wi
 						break;
 					case RENDERPASS_PREPASS_DEPTHONLY:
 						desc.ps = &ps_prepass_depthonly;
+						desc.bs = &bs_shadow;
+						desc.dss = &dss_shadow;
 						break;
 					case RENDERPASS_MAIN:
 						desc.ps = &ps;
@@ -836,7 +838,18 @@ namespace wi
 						break;
 					}
 
-					device->CreatePipelineState(&desc, &PSO[i]);
+					if (i == RENDERPASS_SHADOW)
+					{
+						RenderPassInfo renderpass_info;
+						renderpass_info.rt_count = 1;
+						renderpass_info.rt_formats[0] = wi::renderer::format_rendertarget_shadowmap;
+						renderpass_info.ds_format = wi::renderer::format_depthbuffer_shadowmap;
+						device->CreatePipelineState(&desc, &PSO[i], &renderpass_info);
+					}
+					else
+					{
+						device->CreatePipelineState(&desc, &PSO[i]);
+					}
 				}
 			}
 
@@ -846,7 +859,7 @@ namespace wi
 				desc.ps = &ps_simple;
 				desc.bs = &bs;
 				desc.rs = &wirers;
-				desc.dss = &dss_default;
+				desc.dss = &dss_shadow;
 				desc.pt = PrimitiveTopology::TRIANGLELIST;
 				device->CreatePipelineState(&desc, &PSO_wire);
 			}
@@ -901,7 +914,7 @@ namespace wi
 		}
 		else
 		{
-			rs.depth_bias = -10;
+			rs_shadow.depth_bias = -10;
 		}
 
 
@@ -914,7 +927,7 @@ namespace wi
 		dss_shadow = dsd;
 
 		dsd.stencil_enable = true;
-		dsd.stencil_read_mask = 0xFF;
+		dsd.stencil_read_mask = 0;
 		dsd.stencil_write_mask = 0xFF;
 		dsd.front_face.stencil_func = ComparisonFunc::ALWAYS;
 		dsd.front_face.stencil_pass_op = StencilOp::REPLACE;

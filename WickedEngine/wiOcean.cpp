@@ -68,7 +68,13 @@ namespace wi
 				desc.ps = &oceanSurfPS_shadowmap;
 				desc.bs = &blendState_shadowmap;
 				desc.dss = &depthStencilState_shadowmap;
-				device->CreatePipelineState(&desc, &PSO_shadowmap);
+				{
+					RenderPassInfo renderpass_info;
+					renderpass_info.rt_count = 1;
+					renderpass_info.rt_formats[0] = wi::renderer::format_rendertarget_shadowmap;
+					renderpass_info.ds_format = wi::renderer::format_depthbuffer_shadowmap;
+					device->CreatePipelineState(&desc, &PSO_shadowmap, &renderpass_info);
+				}
 
 				desc.bs = &blendState;
 				desc.ps = &wireframePS;
@@ -746,6 +752,7 @@ namespace wi
 		blendState = blend_desc;
 
 		blend_desc.render_target[0].blend_enable = false;
+		blend_desc.render_target[0].render_target_write_mask = ColorWrite::DISABLE;
 		blendState_occlusionTest = blend_desc;
 
 		blend_desc.render_target[0].src_blend = Blend::ZERO;

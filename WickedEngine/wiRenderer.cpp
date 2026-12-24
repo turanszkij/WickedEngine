@@ -1318,7 +1318,7 @@ void LoadShaders()
 			desc.ps = &shaders[PSTYPE_VERTEXCOLOR]; // this is created in a different thread, so wait for the ctx before getting here
 			desc.rs = &rasterizers[RSTYPE_WIRE];
 			desc.bs = &blendStates[BSTYPE_OPAQUE];
-			desc.dss = &depthStencils[DSSTYPE_DEFAULT];
+			desc.dss = &depthStencils[DSSTYPE_SHADOW];
 			desc.pt = PrimitiveTopology::TRIANGLELIST;
 			device->CreatePipelineState(&desc, &PSO_object_wire_mesh_shader);
 
@@ -1395,7 +1395,7 @@ void LoadShaders()
 		desc.ps = &shaders[PSTYPE_VERTEXCOLOR];
 		desc.rs = &rasterizers[RSTYPE_WIRE];
 		desc.bs = &blendStates[BSTYPE_OPAQUE];
-		desc.dss = &depthStencils[DSSTYPE_DEFAULT];
+		desc.dss = &depthStencils[DSSTYPE_SHADOW];
 
 		device->CreatePipelineState(&desc, &PSO_object_wire);
 
@@ -1451,10 +1451,19 @@ void LoadShaders()
 		case RENDERPASS_PREPASS_DEPTHONLY:
 			desc.vs = &shaders[VSTYPE_IMPOSTOR];
 			desc.ps = &shaders[PSTYPE_IMPOSTOR_PREPASS_DEPTHONLY];
+			desc.bs = &blendStates[BSTYPE_COLORWRITEDISABLE];
+			desc.dss = &depthStencils[DSSTYPE_SHADOW];
 			break;
 		case RENDERPASS_SHADOW:
 			desc.vs = &shaders[VSTYPE_IMPOSTOR];
 			desc.ps = &shaders[PSTYPE_IMPOSTOR_SHADOW];
+			desc.rs = &rasterizers[RSTYPE_SHADOW_DOUBLESIDED];
+			desc.bs = &blendStates[BSTYPE_COLORWRITEDISABLE];
+			desc.dss = &depthStencils[DSSTYPE_SHADOW];
+			break;
+		case RENDERPASS_RAINBLOCKER:
+			desc.vs = &shaders[VSTYPE_IMPOSTOR];
+			desc.ps = &shaders[PSTYPE_IMPOSTOR_PREPASS_DEPTHONLY];
 			desc.rs = &rasterizers[RSTYPE_SHADOW_DOUBLESIDED];
 			desc.bs = &blendStates[BSTYPE_COLORWRITEDISABLE];
 			desc.dss = &depthStencils[DSSTYPE_SHADOW];
@@ -1465,7 +1474,18 @@ void LoadShaders()
 			break;
 		}
 
-		device->CreatePipelineState(&desc, &PSO_impostor[args.jobIndex]);
+		if (args.jobIndex == RENDERPASS_SHADOW || args.jobIndex == RENDERPASS_RAINBLOCKER)
+		{
+			RenderPassInfo renderpass_info;
+			renderpass_info.rt_count = 1;
+			renderpass_info.rt_formats[0] = format_rendertarget_shadowmap;
+			renderpass_info.ds_format = format_depthbuffer_shadowmap;
+			device->CreatePipelineState(&desc, &PSO_impostor[args.jobIndex], &renderpass_info);
+		}
+		else
+		{
+			device->CreatePipelineState(&desc, &PSO_impostor[args.jobIndex]);
+		}
 		});
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) {
 		PipelineStateDesc desc;
@@ -1473,7 +1493,7 @@ void LoadShaders()
 		desc.ps = &shaders[PSTYPE_IMPOSTOR_SIMPLE];
 		desc.rs = &rasterizers[RSTYPE_WIRE_DOUBLESIDED];
 		desc.bs = &blendStates[BSTYPE_OPAQUE];
-		desc.dss = &depthStencils[DSSTYPE_DEFAULT];
+		desc.dss = &depthStencils[DSSTYPE_SHADOW];
 		desc.il = nullptr;
 
 		device->CreatePipelineState(&desc, &PSO_impostor_wire);
@@ -1525,7 +1545,7 @@ void LoadShaders()
 				desc.ps = &shaders[PSTYPE_LIGHTVISUALIZER_RECTLIGHT];
 				desc.rs = &rasterizers[RSTYPE_FRONT];
 				desc.pt = PrimitiveTopology::TRIANGLESTRIP;
-				desc.dss = &depthStencils[DSSTYPE_DEFAULT];
+				desc.dss = &depthStencils[DSSTYPE_DEPTHREAD];
 				break;
 			}
 
@@ -1583,7 +1603,7 @@ void LoadShaders()
 		desc.ps = &shaders[PSTYPE_RENDERLIGHTMAP];
 		desc.rs = &rasterizers[RSTYPE_LIGHTMAP];
 		desc.bs = &blendStates[BSTYPE_TRANSPARENT];
-		desc.dss = &depthStencils[DSSTYPE_DEFAULT]; // Note: depth is used to disallow overlapped pixel/primitive writes with conservative rasterization!
+		desc.dss = &depthStencils[DSSTYPE_SHADOW]; // Note: depth is used to disallow overlapped pixel/primitive writes with conservative rasterization!
 
 		device->CreatePipelineState(&desc, &PSO_renderlightmap);
 		});
@@ -1606,7 +1626,7 @@ void LoadShaders()
 		desc.vs = &shaders[VSTYPE_POSTPROCESS];
 		desc.ps = &shaders[PSTYPE_DOWNSAMPLEDEPTHBUFFER];
 		desc.rs = &rasterizers[RSTYPE_DOUBLESIDED];
-		desc.bs = &blendStates[BSTYPE_OPAQUE];
+		desc.bs = &blendStates[BSTYPE_COLORWRITEDISABLE];
 		desc.dss = &depthStencils[DSSTYPE_WRITEONLY];
 
 		device->CreatePipelineState(&desc, &PSO_downsampledepthbuffer);
@@ -1655,7 +1675,7 @@ void LoadShaders()
 
 		desc.vs = &shaders[VSTYPE_SCREEN];
 		desc.ps = &shaders[PSTYPE_COPY_DEPTH];
-		desc.bs = &blendStates[BSTYPE_OPAQUE];
+		desc.bs = &blendStates[BSTYPE_COLORWRITEDISABLE];
 		desc.rs = &rasterizers[RSTYPE_DOUBLESIDED];
 		desc.dss = &depthStencils[DSSTYPE_WRITEONLY];
 		device->CreatePipelineState(&desc, &PSO_copyDepth);
@@ -1674,6 +1694,7 @@ void LoadShaders()
 			device->CreatePipelineState(&desc, &PSO_copyStencilBit_MSAA[i]);
 		}
 
+		desc.bs = &blendStates[BSTYPE_OPAQUE];
 		desc.ps = &shaders[PSTYPE_EXTRACT_STENCIL_BIT];
 		for (int i = 0; i < 8; ++i)
 		{
@@ -1756,7 +1777,7 @@ void LoadShaders()
 		case DEBUGRENDERING_ENVPROBE:
 			desc.vs = &shaders[VSTYPE_SPHERE];
 			desc.ps = &shaders[PSTYPE_CUBEMAP];
-			desc.dss = &depthStencils[DSSTYPE_DEFAULT];
+			desc.dss = &depthStencils[DSSTYPE_SHADOW];
 			desc.rs = &rasterizers[RSTYPE_FRONT];
 			desc.bs = &blendStates[BSTYPE_OPAQUE];
 			desc.pt = PrimitiveTopology::TRIANGLELIST;
@@ -1764,7 +1785,7 @@ void LoadShaders()
 		case DEBUGRENDERING_DDGI:
 			desc.vs = &shaders[VSTYPE_DDGI_DEBUG];
 			desc.ps = &shaders[PSTYPE_VERTEXCOLOR];
-			desc.dss = &depthStencils[DSSTYPE_DEFAULT];
+			desc.dss = &depthStencils[DSSTYPE_SHADOW];
 			desc.rs = &rasterizers[RSTYPE_FRONT];
 			desc.bs = &blendStates[BSTYPE_OPAQUE];
 			desc.pt = PrimitiveTopology::TRIANGLELIST;
@@ -1870,7 +1891,7 @@ void LoadShaders()
 			desc.vs = &shaders[VSTYPE_VOXEL];
 			desc.ps = &shaders[PSTYPE_VERTEXCOLOR];
 			desc.gs = &shaders[GSTYPE_VOXEL];
-			desc.dss = &depthStencils[DSSTYPE_DEFAULT];
+			desc.dss = &depthStencils[DSSTYPE_SHADOW];
 			desc.rs = &rasterizers[RSTYPE_BACK];
 			desc.bs = &blendStates[BSTYPE_OPAQUE];
 			desc.pt = PrimitiveTopology::POINTLIST;
@@ -1987,7 +2008,9 @@ void LoadShaders()
 								for (uint32_t alphatest = 0; alphatest <= 1; ++alphatest)
 								{
 									const bool transparency = blendMode != BLENDMODE_OPAQUE;
-									if ((renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY) && transparency)
+									if ((renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY || renderPass == RENDERPASS_RAINBLOCKER || renderPass == RENDERPASS_VOXELIZE) && transparency)
+										continue;
+									if (cullMode == (uint32_t)CullMode::FRONT && !transparency)
 										continue;
 									if (alphatest && renderPass != RENDERPASS_PREPASS && renderPass != RENDERPASS_PREPASS_DEPTHONLY && renderPass != RENDERPASS_SHADOW)
 										continue;
@@ -2061,6 +2084,7 @@ void LoadShaders()
 									case RENDERPASS_SHADOW:
 										desc.bs = &blendStates[transparency ? BSTYPE_TRANSPARENTSHADOW : BSTYPE_COLORWRITEDISABLE];
 										break;
+									case RENDERPASS_PREPASS_DEPTHONLY:
 									case RENDERPASS_RAINBLOCKER:
 										desc.bs = &blendStates[BSTYPE_COLORWRITEDISABLE];
 										break;
@@ -2089,8 +2113,9 @@ void LoadShaders()
 									case RENDERPASS_VOXELIZE:
 										desc.dss = &depthStencils[DSSTYPE_DEPTHDISABLED];
 										break;
+									case RENDERPASS_PREPASS_DEPTHONLY:
 									case RENDERPASS_RAINBLOCKER:
-										desc.dss = &depthStencils[DSSTYPE_DEFAULT];
+										desc.dss = &depthStencils[DSSTYPE_SHADOW];
 										break;
 									default:
 										if (blendMode == BLENDMODE_ADDITIVE)
@@ -3364,7 +3389,7 @@ void RenderMeshes(
 					{
 						variant.bits.shadertype = material.shaderType;
 					}
-					variant.bits.blendmode = material.GetBlendMode();
+					variant.bits.blendmode = (renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY || renderPass == RENDERPASS_RAINBLOCKER || renderPass == RENDERPASS_VOXELIZE) ? BLENDMODE_OPAQUE : material.GetBlendMode();
 					variant.bits.cullmode = (mesh.IsDoubleSided() || material.IsDoubleSided() || (shadowRendering && mesh.IsDoubleSidedShadow())) ? (uint32_t)CullMode::NONE : (uint32_t)CullMode::BACK;
 					variant.bits.tessellation = tessellatorRequested;
 					variant.bits.alphatest = (renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY || renderPass == RENDERPASS_SHADOW) ? alphatestRequested : 0;
