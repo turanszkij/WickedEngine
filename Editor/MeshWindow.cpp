@@ -414,7 +414,8 @@ void MeshWindow::Create(EditorComponent* _editor)
 		bool valid_boneweights2 = false;
 		bool valid_colors = false;
 		bool valid_windweights = false;
-		wi::unordered_set<Entity> entities_to_remove;
+		wi::unordered_set<Entity> objects_to_remove;
+		wi::unordered_set<Entity> meshes_to_remove;
 		Entity prev_subset_material = INVALID_ENTITY;
 
 		// Search for first object with a mesh from selection, that will be the base:
@@ -465,7 +466,7 @@ void MeshWindow::Create(EditorComponent* _editor)
 			for (uint32_t subsetIndex = first_subset; subsetIndex < last_subset; ++subsetIndex)
 			{
 				const MeshComponent::MeshSubset& subset = mesh->subsets[subsetIndex];
-				if (subset.materialID != prev_subset_material)
+				if (merged_mesh.subsets.empty() || subset.materialID != prev_subset_material)
 				{
 					// new subset
 					prev_subset_material = subset.materialID;
@@ -603,25 +604,12 @@ void MeshWindow::Create(EditorComponent* _editor)
 
 			if (object != baseObject) // don't remove base object
 			{
-				entities_to_remove.insert(picked.entity);
+				objects_to_remove.insert(picked.entity);
 			}
 
 			if (mesh != baseMesh)
 			{
-				// Only remove mesh if it is no longer used by any other objects:
-				bool mesh_still_used = false;
-				for (size_t i = 0; i < scene.objects.GetCount(); ++i)
-				{
-					if (entities_to_remove.count(scene.objects.GetEntity(i)) == 0 && scene.objects[i].meshID == object->meshID)
-					{
-						mesh_still_used = true;
-						break;
-					}
-				}
-				if (!mesh_still_used)
-				{
-					entities_to_remove.insert(object->meshID);
-				}
+				meshes_to_remove.insert(object->meshID);
 			}
 		}
 
@@ -660,10 +648,68 @@ void MeshWindow::Create(EditorComponent* _editor)
 			}
 		}
 
-		for (auto& x : entities_to_remove)
+		wi::unordered_set<Entity> entities_to_cleanup;
+		for (Entity x : objects_to_remove)
 		{
-			scene.Entity_Remove(x);
+			scene.objects.Remove(x);
+			entities_to_cleanup.insert(x);
 		}
+		for (Entity x : meshes_to_remove)
+		{
+			// Only remove mesh if it is no longer used by any other objects:
+			bool mesh_still_used = false;
+			for (size_t i = 0; i < scene.objects.GetCount(); ++i)
+			{
+				if (scene.objects[i].meshID == x)
+				{
+					mesh_still_used = true;
+					break;
+				}
+			}
+			if (!mesh_still_used)
+			{
+				scene.meshes.Remove(x);
+				entities_to_cleanup.insert(x);
+			}
+		}
+		for (Entity x : entities_to_cleanup)
+		{
+			bool has_other_components = false;
+			for (auto& entry : scene.componentLibrary.entries)
+			{
+				const auto* manager = entry.second.component_manager.get();
+				if (manager == &scene.names ||
+					manager == &scene.layers ||
+					manager == &scene.transforms ||
+					manager == &scene.hierarchy ||
+					manager == &scene.materials)
+				{
+					continue;
+				}
+				if (manager->Contains(x))
+				{
+					has_other_components = true;
+					break;
+				}
+			}
+			if (!has_other_components)
+			{
+				if (scene.materials.Contains(x))
+				{
+					// Keep the entity as a material entity so subsets referencing it remain valid:
+					scene.Component_Detach(x);
+					scene.transforms.Remove(x);
+					scene.layers.Remove(x);
+				}
+				else
+				{
+					scene.Entity_Remove(x);
+				}
+			}
+		}
+
+		editor->ClearSelected();
+		editor->AddSelected(baseEntity);
 
 	});
 	AddWidget(&mergeButton);
