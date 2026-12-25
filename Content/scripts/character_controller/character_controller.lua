@@ -915,21 +915,28 @@ runProcess(function()
 				name = metadata.GetString("name")
 			end
 
+			-- Cache metadata properties before before pointer invalidation can happen:
+			local preset = metadata.GetPreset()
+			local animset = metadata.GetString("animset")
+			local dialog = nil
+			if metadata.HasString("dialog") then
+				dialog = metadata.GetString("dialog")
+			end
+
 			-- Load character model if doesn't exist yet:
 			if character_scenes[name] == nil then
 				character_scenes[name] = Scene()
 				LoadModel(character_scenes[name], script_dir() .. "assets/" .. name .. ".wiscene")
 			end
 
-			if player == nil and metadata.GetPreset() == MetadataPreset.Player then
-				player = Character(character_scenes[name], transform, true, anim_scene, metadata.GetString("animset"))
-			end
-			if metadata.GetPreset() == MetadataPreset.NPC then
-				local npc = Character(character_scenes[name], transform, false, anim_scene, metadata.GetString("animset"))
+			if player == nil and preset == MetadataPreset.Player then
+				player = Character(character_scenes[name], transform, true, anim_scene, animset)
+			elseif preset == MetadataPreset.NPC then
+				local npc = Character(character_scenes[name], transform, false, anim_scene, animset)
 
 				-- add dialog tree if found:
-				if metadata.HasString("dialog") then
-					npc.dialogs = dofile(script_dir() .. "assets/dialogs/" .. metadata.GetString("dialog") .. ".lua")
+				if dialog ~= nil then
+					npc.dialogs = dofile(script_dir() .. "assets/dialogs/" .. dialog .. ".lua")
 				end
 
 				-- Add patrol waypoints if found:
@@ -964,14 +971,12 @@ runProcess(function()
 				end
 				npc:SetPatrol(patrol_waypoints)
 				table.insert(npcs, npc) -- add NPC
-			end
-
-			-- Add points of interest:
-			if metadata.GetPreset() == MetadataPreset.PointOfInterest then
+			elseif preset == MetadataPreset.PointOfInterest then
+				-- Add points of interest:
 				local poi = PointOfInterest(entity)
 				-- add dialog tree if found:
-				if metadata.HasString("dialog") then
-					poi.dialogs = dofile(script_dir() .. "assets/dialogs/" .. metadata.GetString("dialog") .. ".lua")
+				if dialog ~= nil then
+					poi.dialogs = dofile(script_dir() .. "assets/dialogs/" .. dialog .. ".lua")
 				end
 				table.insert(points_of_interest, poi)
 			end
