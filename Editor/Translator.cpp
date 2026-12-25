@@ -131,12 +131,12 @@ void Translator::Update(const CameraComponent& camera, const XMFLOAT4& currentMo
 		selectedEntitiesLookup.insert(x.entity);
 	}
 	selectedEntitiesNonRecursive.clear();
-	for (auto& x : selected)
+	for (Entity entity : selectedEntitiesLookup)
 	{
-		const HierarchyComponent* hier = scene.hierarchy.GetComponent(x.entity);
+		const HierarchyComponent* hier = scene.hierarchy.GetComponent(entity);
 		if (hier == nullptr || selectedEntitiesLookup.count(hier->parentID) == 0)
 		{
-			selectedEntitiesNonRecursive.push_back(x.entity);
+			selectedEntitiesNonRecursive.push_back(entity);
 		}
 	}
 
@@ -1585,9 +1585,9 @@ void Translator::PreTranslate()
 	// Find the center of all the entities that are selected:
 	XMVECTOR centerV = XMVectorSet(0, 0, 0, 0);
 	float count = 0;
-	for (auto& x : selected)
+	for (Entity entity : selectedEntitiesLookup)
 	{
-		TransformComponent* transform = scene.transforms.GetComponent(x.entity);
+		TransformComponent* transform = scene.transforms.GetComponent(entity);
 		if (transform != nullptr)
 		{
 			transform->UpdateTransform();

@@ -441,8 +441,11 @@ void MeshWindow::Create(EditorComponent* _editor)
 		merged_object.meshID = baseObject->meshID;
 
 		// Merge all other meshes into the base object:
+		wi::unordered_set<Entity> visited_entities;
 		for (auto& picked : editor->translator.selected)
 		{
+			if (!visited_entities.insert(picked.entity).second)
+				continue;
 			ObjectComponent* object = scene.objects.GetComponent(picked.entity);
 			if (object == nullptr)
 				continue;

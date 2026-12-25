@@ -40,20 +40,24 @@ void AddTexturePropertiesString(const wi::graphics::TextureDesc& desc, std::stri
 
 MaterialComponent* get_material(Scene& scene, PickResult x)
 {
-	MaterialComponent* material = scene.materials.GetComponent(x.entity);
-	if (material == nullptr)
+	MaterialComponent* material = nullptr;
+	if (x.subsetIndex >= 0)
 	{
 		// Material could be selected indirectly as part of selected subset:
 		ObjectComponent* object = scene.objects.GetComponent(x.entity);
 		if (object != nullptr && object->meshID != INVALID_ENTITY)
 		{
 			MeshComponent* mesh = scene.meshes.GetComponent(object->meshID);
-			if (mesh != nullptr)
+			if (mesh != nullptr && x.subsetIndex < (int)mesh->subsets.size())
 			{
 				Entity materialID = mesh->subsets[x.subsetIndex].materialID;
 				material = scene.materials.GetComponent(materialID);
 			}
 		}
+	}
+	if (material == nullptr)
+	{
+		material = scene.materials.GetComponent(x.entity);
 	}
 	return material;
 };

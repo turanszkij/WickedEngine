@@ -533,7 +533,7 @@ namespace wi::scene
 
 			constexpr bool operator==(const RayIntersectionResult& other) const
 			{
-				return entity == other.entity;
+				return entity == other.entity && subsetIndex == other.subsetIndex;
 			}
 		};
 		// Given a ray, finds the closest intersection point against all mesh instances or collliders
