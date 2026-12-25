@@ -23,6 +23,7 @@ std::string GetApplicationSupportPath();
 void CursorInit(void** cursor_table);
 void CursorSet(void* cursor);
 void CursorHide(bool hide);
+void SetWindowTitle(void* handle, const char* title);
 void SetWindowFullScreen(void* handle, bool fullscreen);
 bool IsWindowFullScreen(void* handle);
 void OpenUrl(const char* url);

@@ -281,6 +281,12 @@ void CursorHide(bool hide)
 	}
 }
 
+void SetWindowTitle(void* handle, const char* title)
+{
+	NSWindow* window = (__bridge NSWindow*)handle;
+	window.title = [NSString stringWithUTF8String:title];
+}
+
 void SetWindowFullScreen(void* handle, bool fullscreen)
 {
 	NSWindow* window = (__bridge NSWindow*)handle;
