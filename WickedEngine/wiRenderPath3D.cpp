@@ -1114,7 +1114,7 @@ namespace wi
 
 			RenderSSGI(cmd);
 
-			if (wi::renderer::GetWireframeMode() == wi::renderer::WIREFRAME_DISABLED)
+			if (wi::renderer::GetWireframeMode() != wi::renderer::WIREFRAME_ONLY)
 			{
 				if (wi::renderer::GetRaytracedShadowsEnabled())
 				{

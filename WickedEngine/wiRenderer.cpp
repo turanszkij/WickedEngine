@@ -4485,12 +4485,12 @@ void UpdatePerFrameData(
 	{
 		frameCB.options |= OPTION_BIT_HEIGHT_FOG;
 	}
-	if (device->CheckCapability(GraphicsDeviceCapability::RAYTRACING) && GetRaytracedShadowsEnabled() && !IsWireRender())
+	if (device->CheckCapability(GraphicsDeviceCapability::RAYTRACING) && GetRaytracedShadowsEnabled() && GetWireframeMode() != WIREFRAME_ONLY)
 	{
 		frameCB.options |= OPTION_BIT_RAYTRACED_SHADOWS;
 		frameCB.options |= OPTION_BIT_SHADOW_MASK;
 	}
-	if (GetScreenSpaceShadowsEnabled() && !IsWireRender())
+	if (GetScreenSpaceShadowsEnabled() && GetWireframeMode() != WIREFRAME_ONLY)
 	{
 		frameCB.options |= OPTION_BIT_SHADOW_MASK;
 	}
@@ -4502,7 +4502,7 @@ void UpdatePerFrameData(
 	{
 		frameCB.options |= OPTION_BIT_DISABLE_ALBEDO_MAPS;
 	}
-	if (IsWireRender())
+	if (GetWireframeMode() == WIREFRAME_ONLY)
 	{
 		frameCB.options |= OPTION_BIT_DISABLE_SHADOWMAPS;
 	}
@@ -7069,7 +7069,7 @@ void DrawShadowmaps(
 	CommandList cmd
 )
 {
-	if (IsWireRender() || !IsShadowsEnabled())
+	if (GetWireframeMode() == WIREFRAME_ONLY || !IsShadowsEnabled())
 		return;
 	if (!shadowMapAtlas.IsValid())
 		return;
