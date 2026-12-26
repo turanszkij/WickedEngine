@@ -746,22 +746,19 @@ void MeshWindow::Create(EditorComponent* _editor)
 
 	optimizeButton.Create("Optimize");
 	optimizeButton.SetTooltip("Run the meshoptimizer library.");
-	optimizeButton.OnClick([=] (auto args) {
-		forEachSelected([] (auto mesh, auto args) {
-			// https://github.com/zeux/meshoptimizer#vertex-cache-optimization
+	optimizeButton.OnClick(changeSelectedMesh([] (auto mesh) {
+		// https://github.com/zeux/meshoptimizer#vertex-cache-optimization
 
-			size_t index_count = mesh->indices.size();
-			size_t vertex_count = mesh->vertex_positions.size();
+		size_t index_count = mesh->indices.size();
+		size_t vertex_count = mesh->vertex_positions.size();
 
-			wi::vector<uint32_t> indices(index_count);
-			meshopt_optimizeVertexCache(indices.data(), mesh->indices.data(), index_count, vertex_count);
+		wi::vector<uint32_t> indices(index_count);
+		meshopt_optimizeVertexCache(indices.data(), mesh->indices.data(), index_count, vertex_count);
 
-			mesh->indices = indices;
+		mesh->indices = indices;
 
-			mesh->CreateRenderData();
-		})(args);
-		SetEntity(entity, subset);
-	});
+		mesh->CreateRenderData();
+	}));
 	AddWidget(&optimizeButton);
 
 	exportHeaderButton.Create("Export to C++ header");
