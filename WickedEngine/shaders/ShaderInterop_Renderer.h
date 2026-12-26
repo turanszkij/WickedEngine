@@ -1850,6 +1850,35 @@ struct SkinningPushConstants
 	uint influence_div4;
 };
 
+struct DeformUpdatePushConstants
+{
+	int vb_pos_wind;
+	int so_pos;
+	int deform_uav;
+	uint vertexCount;
+
+	float3 aabb_min;
+	uint instanceID;
+
+	float3 aabb_max;
+	uint padding;
+};
+
+struct DeformNormalsPushConstants
+{
+	int ib;
+	int so_pos;
+	int so_nor;
+	int so_tan;
+
+	int deform_uav;
+	uint count; // triangleCount for accum, vertexCount for resolve
+	uint indexOffset;
+	uint vertexCount;
+
+	int vb_tan;
+};
+
 struct DebugObjectPushConstants
 {
 	int vb_pos_wind;

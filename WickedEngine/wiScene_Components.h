@@ -668,6 +668,7 @@ namespace wi::scene
 			BVH_ENABLED = 1 << 8,
 			QUANTIZED_POSITIONS_DISABLED = 1 << 9,
 			CLUSTER_LOD = 1 << 10,
+			DEFORMABLE = 1 << 11,
 		};
 		// *uint32_t _flags is moved down for better struct padding...
 
@@ -729,6 +730,7 @@ namespace wi::scene
 		wi::primitive::AABB aabb;
 		wi::graphics::GPUBuffer generalBuffer; // index buffer + all static vertex buffers
 		wi::graphics::GPUBuffer streamoutBuffer; // all dynamic vertex buffers
+		wi::graphics::GPUBuffer deformBuffer; // per-vertex deformation buffer: [0..vertexCount*4) float offset, [vertexCount*4..vertexCount*16) int3 normal accum
 		wi::allocator::PageAllocator::Allocation generalBufferOffsetAllocation;
 		wi::graphics::GPUBuffer generalBufferOffsetAllocationAlias;
 		struct BufferView
@@ -812,6 +814,7 @@ namespace wi::scene
 		//	The cluster detail is selected per frame based on screen space error, see wi::renderer::SetClusterLODErrorThreshold()
 		//	This increases cluster memory and CreateRenderData() time. CreateRenderData() must be called after changing this.
 		constexpr void SetClusterLODEnabled(bool value) { set_flag(_flags, CLUSTER_LOD, value); }
+		constexpr void SetDeformable(bool value) { set_flag(_flags, DEFORMABLE, value); }
 
 		constexpr bool IsRenderable() const { return _flags & RENDERABLE; }
 		constexpr bool IsDoubleSided() const { return _flags & DOUBLE_SIDED; }
@@ -820,6 +823,8 @@ namespace wi::scene
 		constexpr bool IsBVHEnabled() const { return _flags & BVH_ENABLED; }
 		constexpr bool IsQuantizedPositionsDisabled() const { return _flags & QUANTIZED_POSITIONS_DISABLED; }
 		constexpr bool IsClusterLODEnabled() const { return _flags & CLUSTER_LOD; }
+		constexpr bool IsDeformable() const { return _flags & DEFORMABLE; }
+		void ResetDeform();
 
 		constexpr float GetTessellationFactor() const { return tessellationFactor; }
 		constexpr bool IsSkinned() const { return armatureID != wi::ecs::INVALID_ENTITY; }
@@ -881,6 +886,7 @@ namespace wi::scene
 		void ComputeNormals(COMPUTE_NORMALS compute);
 		void FlipCulling();
 		void FlipNormals();
+		void Subdivide();
 		void Recenter();
 		void RecenterToTop();
 		void RecenterToBottom();
