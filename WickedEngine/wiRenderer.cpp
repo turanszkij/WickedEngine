@@ -1260,6 +1260,9 @@ void LoadShaders()
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_YUV_TO_RGB], "yuv_to_rgbCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_YUV_TO_RGB_ARRAY], "yuv_to_rgbCS.cso", ShaderModel::SM_6_0, {"ARRAY"}); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_WETMAP_UPDATE], "wetmap_updateCS.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_DEFORM_UPDATE], "deform_updateCS.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_DEFORM_NORMALS_ACCUM], "deform_normals_accumCS.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_DEFORM_NORMALS_RESOLVE], "deform_normals_resolveCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_DEPTH_REPROJECT], "depth_reprojectCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_DEPTH_PYRAMID], "depth_pyramidCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_LIGHTMAP_EXPAND], "lightmap_expandCS.cso"); });
@@ -5493,11 +5496,111 @@ void UpdateRenderData(
 			}
 		}
 
+		// Mesh deformation:
+		for (uint32_t objectIndex : vis.visibleObjects)
+		{
+			const ObjectComponent& object = vis.scene->objects[objectIndex];
+			const MeshComponent* mesh = vis.scene->meshes.GetComponent(object.meshID);
+			if (mesh == nullptr || !mesh->IsDeformable() || !mesh->deformBuffer.IsValid() || !mesh->streamoutBuffer.IsValid())
+				continue;
+
+			const uint32_t vertexCount = (uint32_t)mesh->vertex_positions.size();
+			const int deform_uav = device->GetDescriptorIndex(&mesh->deformBuffer, SubresourceType::UAV);
+
+			// 1. Update vertex deformation and positions:
+			{
+				device->BindComputeShader(&shaders[CSTYPE_DEFORM_UPDATE], cmd);
+				DeformUpdatePushConstants push = {};
+				push.vb_pos_wind = mesh->vb_pos_wind.descriptor_srv;
+				push.so_pos = mesh->so_pos.descriptor_uav;
+				push.deform_uav = deform_uav;
+				push.vertexCount = vertexCount;
+				push.instanceID = objectIndex;
+				if (IsFormatUnorm(mesh->position_format))
+				{
+					push.aabb_min = mesh->aabb._min;
+					push.aabb_max = mesh->aabb._max;
+				}
+				device->PushConstants(&push, sizeof(push), cmd);
+				device->Dispatch((vertexCount + 63u) / 64u, 1, 1, cmd);
+			}
+
+			if (mesh->so_nor.IsValid() && mesh->ib.IsValid())
+			{
+				device->Barrier(GPUBarrier::Buffer(&mesh->streamoutBuffer, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE), cmd);
+
+				// 2. Accumulate face normals:
+				{
+					device->BindComputeShader(&shaders[CSTYPE_DEFORM_NORMALS_ACCUM], cmd);
+					DeformNormalsPushConstants push = {};
+					push.ib = mesh->ib.descriptor_srv;
+					push.so_pos = mesh->so_pos.descriptor_srv;
+					push.so_nor = mesh->so_nor.descriptor_uav;
+					push.so_tan = mesh->so_tan.descriptor_uav;
+					push.deform_uav = deform_uav;
+					push.vertexCount = vertexCount;
+
+					uint32_t first_subset = 0;
+					uint32_t last_subset = 0;
+					mesh->GetLODSubsetRange(0, first_subset, last_subset);
+					if (first_subset < last_subset)
+					{
+						for (uint32_t s = first_subset; s < last_subset; ++s)
+						{
+							const MeshComponent::MeshSubset& subset = mesh->subsets[s];
+							uint32_t triCount = subset.indexCount / 3;
+							if (triCount == 0)
+								continue;
+							push.count = triCount;
+							push.indexOffset = subset.indexOffset;
+							device->PushConstants(&push, sizeof(push), cmd);
+							device->Dispatch((triCount + 63u) / 64u, 1, 1, cmd);
+						}
+					}
+					else
+					{
+						uint32_t triCount = (uint32_t)mesh->indices.size() / 3;
+						if (triCount > 0)
+						{
+							push.count = triCount;
+							push.indexOffset = 0;
+							device->PushConstants(&push, sizeof(push), cmd);
+							device->Dispatch((triCount + 63u) / 64u, 1, 1, cmd);
+						}
+					}
+				}
+
+				GPUBarrier barriers[] = {
+					GPUBarrier::Memory(&mesh->deformBuffer),
+					GPUBarrier::Buffer(&mesh->streamoutBuffer, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
+				};
+				device->Barrier(barriers, arraysize(barriers), cmd);
+
+				// 3. Resolve normalized normals and tangents:
+				{
+					device->BindComputeShader(&shaders[CSTYPE_DEFORM_NORMALS_RESOLVE], cmd);
+					DeformNormalsPushConstants push = {};
+					push.so_nor = mesh->so_nor.descriptor_uav;
+					push.so_tan = mesh->so_tan.descriptor_uav;
+					push.vb_tan = mesh->vb_tan.descriptor_srv;
+					push.deform_uav = deform_uav;
+					push.count = vertexCount;
+					push.vertexCount = vertexCount;
+					device->PushConstants(&push, sizeof(push), cmd);
+					device->Dispatch((vertexCount + 63u) / 64u, 1, 1, cmd);
+				}
+
+				PushBarrier(GPUBarrier::Memory(&mesh->deformBuffer));
+			}
+
+			PushBarrier(GPUBarrier::Buffer(&mesh->streamoutBuffer, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE));
+		}
+
+		FlushBarriers(cmd); // wind/skinning/deform flush
+
 		wi::profiler::EndRange(range); // Skinning and Morph
 		device->EventEnd(cmd); // Skinning and Morph
 	}
-
-	FlushBarriers(cmd); // wind/skinning flush
 
 	// Hair particle systems clearing (needs to be for everything, not just visible):
 	HairParticleSystem::InitializeGPUBuffersIfNeeded(vis.scene->hairs.GetData(), vis.scene->hairs.GetCount(), cmd);

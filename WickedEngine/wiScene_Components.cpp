@@ -528,6 +528,7 @@ namespace wi::scene
 		generalBufferOffsetAllocationAlias = {};
 		generalBuffer = {};
 		streamoutBuffer = {};
+		deformBuffer = {};
 		ib_provoke = {};
 		ib_reorder = {};
 		ib = {};
@@ -638,7 +639,7 @@ namespace wi::scene
 			};
 
 			// Cluster LOD is not used for deforming geometry, because the simplification is computed on the bind pose:
-			const bool cluster_lod = IsClusterLODEnabled() && !IsSkinned() && morph_targets.empty();
+			const bool cluster_lod = IsClusterLODEnabled() && !IsSkinned() && morph_targets.empty() && !IsDeformable();
 			if (!cluster_lod)
 			{
 				reordered_indices = indices;
@@ -1498,7 +1499,7 @@ namespace wi::scene
 			vb_lod.descriptor_srv = device->GetDescriptorIndex(&generalBuffer, SubresourceType::SRV, vb_lod.subresource_srv);
 		}
 
-		if (!vertex_boneindices.empty() || !morph_targets.empty())
+		if (!vertex_boneindices.empty() || !morph_targets.empty() || IsDeformable())
 		{
 			CreateStreamoutRenderData();
 		}
@@ -1567,6 +1568,8 @@ namespace wi::scene
 			so_tan.descriptor_srv = device->GetDescriptorIndex(&streamoutBuffer, SubresourceType::SRV, so_tan.subresource_srv);
 			so_tan.descriptor_uav = device->GetDescriptorIndex(&streamoutBuffer, SubresourceType::UAV, so_tan.subresource_uav);
 		}
+
+		ResetDeform();
 	}
 	void MeshComponent::CreateRaytracingRenderData()
 	{
@@ -1627,6 +1630,21 @@ namespace wi::scene
 			device->SetName(&BLASes[lod], std::string("MeshComponent::BLAS[LOD" + std::to_string(lod) + "]").c_str());
 		}
 	}
+	void MeshComponent::ResetDeform()
+	{
+		if (IsDeformable() && !vertex_positions.empty())
+		{
+			GPUBufferDesc deform_desc;
+			deform_desc.usage = Usage::DEFAULT;
+			deform_desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
+			deform_desc.misc_flags = ResourceMiscFlag::BUFFER_RAW;
+			deform_desc.size = vertex_positions.size() * 4 * sizeof(uint32_t);
+			GraphicsDevice* device = wi::graphics::GetDevice();
+			bool success = device->CreateBufferZeroed(&deform_desc, &deformBuffer);
+			assert(success);
+			device->SetName(&deformBuffer, "MeshComponent::deformBuffer");
+		}
+	}
 	void MeshComponent::BuildBVH()
 	{
 		bvh_leaf_aabbs.clear();
@@ -1660,11 +1678,9 @@ namespace wi::scene
 	{
 		// Start recalculating normals:
 
-		if (compute != COMPUTE_NORMALS_SMOOTH_FAST)
+		if (compute == COMPUTE_NORMALS_HARD)
 		{
 			// Compute hard surface normals:
-
-			// Right now they are always computed even before smooth setting
 
 			wi::vector<uint32_t> newIndexBuffer;
 			wi::vector<XMFLOAT3> newPositionsBuffer;
@@ -1675,6 +1691,18 @@ namespace wi::scene
 			wi::vector<XMUINT4> newBoneIndicesBuffer;
 			wi::vector<XMFLOAT4> newBoneWeightsBuffer;
 			wi::vector<uint32_t> newColorsBuffer;
+			wi::vector<uint8_t> newWindWeightsBuffer;
+
+			newIndexBuffer.reserve(indices.size());
+			newPositionsBuffer.reserve(indices.size());
+			newNormalsBuffer.reserve(indices.size());
+			if (!vertex_uvset_0.empty()) newUV0Buffer.reserve(indices.size());
+			if (!vertex_uvset_1.empty()) newUV1Buffer.reserve(indices.size());
+			if (!vertex_atlas.empty()) newAtlasBuffer.reserve(indices.size());
+			if (!vertex_boneindices.empty()) newBoneIndicesBuffer.reserve(indices.size());
+			if (!vertex_boneweights.empty()) newBoneWeightsBuffer.reserve(indices.size());
+			if (!vertex_colors.empty()) newColorsBuffer.reserve(indices.size());
+			if (!vertex_windweights.empty()) newWindWeightsBuffer.reserve(indices.size());
 
 			for (size_t face = 0; face < indices.size() / 3; face++)
 			{
@@ -1745,27 +1773,35 @@ namespace wi::scene
 					newColorsBuffer.push_back(vertex_colors[i2]);
 				}
 
+				if (!vertex_windweights.empty())
+				{
+					newWindWeightsBuffer.push_back(vertex_windweights[i0]);
+					newWindWeightsBuffer.push_back(vertex_windweights[i1]);
+					newWindWeightsBuffer.push_back(vertex_windweights[i2]);
+				}
+
 				newIndexBuffer.push_back(static_cast<uint32_t>(newIndexBuffer.size()));
 				newIndexBuffer.push_back(static_cast<uint32_t>(newIndexBuffer.size()));
 				newIndexBuffer.push_back(static_cast<uint32_t>(newIndexBuffer.size()));
 			}
 
 			// For hard surface normals, we created a new mesh in the previous loop through faces, so swap data:
-			vertex_positions = newPositionsBuffer;
-			vertex_normals = newNormalsBuffer;
-			vertex_uvset_0 = newUV0Buffer;
-			vertex_uvset_1 = newUV1Buffer;
-			vertex_atlas = newAtlasBuffer;
-			vertex_colors = newColorsBuffer;
+			vertex_positions = std::move(newPositionsBuffer);
+			vertex_normals = std::move(newNormalsBuffer);
+			vertex_uvset_0 = std::move(newUV0Buffer);
+			vertex_uvset_1 = std::move(newUV1Buffer);
+			vertex_atlas = std::move(newAtlasBuffer);
+			vertex_colors = std::move(newColorsBuffer);
+			vertex_windweights = std::move(newWindWeightsBuffer);
 			if (!vertex_boneindices.empty())
 			{
-				vertex_boneindices = newBoneIndicesBuffer;
+				vertex_boneindices = std::move(newBoneIndicesBuffer);
 			}
 			if (!vertex_boneweights.empty())
 			{
-				vertex_boneweights = newBoneWeightsBuffer;
+				vertex_boneweights = std::move(newBoneWeightsBuffer);
 			}
-			indices = newIndexBuffer;
+			indices = std::move(newIndexBuffer);
 		}
 
 		switch (compute)
@@ -1776,161 +1812,207 @@ namespace wi::scene
 		case MeshComponent::COMPUTE_NORMALS_SMOOTH:
 		{
 			// Compute smooth surface normals:
+			if (vertex_positions.empty() || indices.size() < 3)
+				break;
 
-			// 1.) Zero normals, they will be averaged later
-			for (size_t i = 0; i < vertex_normals.size(); i++)
+			const size_t old_vertex_count = vertex_positions.size();
+			auto quantize_f = [](float v) -> int64_t {
+				return (int64_t)std::llround(double(v) * 100000.0);
+			};
+
+			// 1.) Group vertices by POSITION and accumulate face normals:
+			struct PosKey
 			{
-				vertex_normals[i] = XMFLOAT3(0, 0, 0);
-			}
-
-			// 2.) Find identical vertices by POSITION, accumulate face normals
-			for (size_t i = 0; i < vertex_positions.size(); i++)
+				int64_t x, y, z;
+				bool operator==(const PosKey& o) const { return x == o.x && y == o.y && z == o.z; }
+			};
+			struct PosKeyHash
 			{
-				XMFLOAT3& v_search_pos = vertex_positions[i];
-
-				for (size_t ind = 0; ind < indices.size() / 3; ++ind)
+				size_t operator()(const PosKey& k) const
 				{
-					uint32_t i0 = indices[ind * 3 + 0];
-					uint32_t i1 = indices[ind * 3 + 1];
-					uint32_t i2 = indices[ind * 3 + 2];
+					size_t h = 0;
+					wi::helper::hash_combine(h, k.x);
+					wi::helper::hash_combine(h, k.y);
+					wi::helper::hash_combine(h, k.z);
+					return h;
+				}
+			};
 
-					XMFLOAT3& v0 = vertex_positions[i0];
-					XMFLOAT3& v1 = vertex_positions[i1];
-					XMFLOAT3& v2 = vertex_positions[i2];
+			wi::vector<uint32_t> pos_id(old_vertex_count);
+			wi::unordered_map<PosKey, uint32_t, PosKeyHash> pos_map;
+			pos_map.reserve(old_vertex_count);
+			uint32_t unique_pos_count = 0;
 
-
-					bool match_pos0 =
-						wi::math::float_equal(v_search_pos.x, v0.x) &&
-						wi::math::float_equal(v_search_pos.y, v0.y) &&
-						wi::math::float_equal(v_search_pos.z, v0.z);
-
-					bool match_pos1 =
-						wi::math::float_equal(v_search_pos.x, v1.x) &&
-						wi::math::float_equal(v_search_pos.y, v1.y) &&
-						wi::math::float_equal(v_search_pos.z, v1.z);
-
-					bool match_pos2 =
-						wi::math::float_equal(v_search_pos.x, v2.x) &&
-						wi::math::float_equal(v_search_pos.y, v2.y) &&
-						wi::math::float_equal(v_search_pos.z, v2.z);
-
-					if (match_pos0 || match_pos1 || match_pos2)
-					{
-						XMVECTOR U = XMLoadFloat3(&v2) - XMLoadFloat3(&v0);
-						XMVECTOR V = XMLoadFloat3(&v1) - XMLoadFloat3(&v0);
-
-						XMVECTOR N = XMVector3Cross(U, V);
-						N = XMVector3Normalize(N);
-
-						XMFLOAT3 normal;
-						XMStoreFloat3(&normal, N);
-
-						vertex_normals[i].x += normal.x;
-						vertex_normals[i].y += normal.y;
-						vertex_normals[i].z += normal.z;
-					}
-
+			for (size_t i = 0; i < old_vertex_count; ++i)
+			{
+				const XMFLOAT3& p = vertex_positions[i];
+				PosKey key = { quantize_f(p.x), quantize_f(p.y), quantize_f(p.z) };
+				auto it = pos_map.find(key);
+				if (it != pos_map.end())
+				{
+					pos_id[i] = it->second;
+				}
+				else
+				{
+					pos_map[key] = unique_pos_count;
+					pos_id[i] = unique_pos_count++;
 				}
 			}
 
-			// 3.) Find duplicated vertices by POSITION and UV0 and UV1 and ATLAS and SUBSET and remove them:
-			uint32_t first_subset = 0;
-			uint32_t last_subset = 0;
-			GetLODSubsetRange(0, first_subset, last_subset);
-			for (uint32_t subsetIndex = first_subset; subsetIndex < last_subset; ++subsetIndex)
+			wi::vector<XMFLOAT3> accum_normals(unique_pos_count, XMFLOAT3(0, 0, 0));
+			for (size_t face = 0; face < indices.size() / 3; ++face)
 			{
-				const MeshComponent::MeshSubset& subset = subsets[subsetIndex];
-				for (uint32_t i = 0; i < subset.indexCount - 1; i++)
-				{
-					uint32_t ind0 = indices[subset.indexOffset + (uint32_t)i];
-					const XMFLOAT3& p0 = vertex_positions[ind0];
-					const XMFLOAT2& u00 = vertex_uvset_0.empty() ? XMFLOAT2(0, 0) : vertex_uvset_0[ind0];
-					const XMFLOAT2& u10 = vertex_uvset_1.empty() ? XMFLOAT2(0, 0) : vertex_uvset_1[ind0];
-					const XMFLOAT2& at0 = vertex_atlas.empty() ? XMFLOAT2(0, 0) : vertex_atlas[ind0];
+				uint32_t i0 = indices[face * 3 + 0];
+				uint32_t i1 = indices[face * 3 + 1];
+				uint32_t i2 = indices[face * 3 + 2];
 
-					for (uint32_t j = i + 1; j < subset.indexCount; j++)
-					{
-						uint32_t ind1 = indices[subset.indexOffset + (uint32_t)j];
+				XMVECTOR U = XMLoadFloat3(&vertex_positions[i2]) - XMLoadFloat3(&vertex_positions[i0]);
+				XMVECTOR V = XMLoadFloat3(&vertex_positions[i1]) - XMLoadFloat3(&vertex_positions[i0]);
+				XMVECTOR N = XMVector3Normalize(XMVector3Cross(U, V));
 
-						if (ind1 == ind0)
-						{
-							continue;
-						}
+				XMFLOAT3 normal;
+				XMStoreFloat3(&normal, N);
 
-						const XMFLOAT3& p1 = vertex_positions[ind1];
-						const XMFLOAT2& u01 = vertex_uvset_0.empty() ? XMFLOAT2(0, 0) : vertex_uvset_0[ind1];
-						const XMFLOAT2& u11 = vertex_uvset_1.empty() ? XMFLOAT2(0, 0) : vertex_uvset_1[ind1];
-						const XMFLOAT2& at1 = vertex_atlas.empty() ? XMFLOAT2(0, 0) : vertex_atlas[ind1];
+				uint32_t p0 = pos_id[i0];
+				uint32_t p1 = pos_id[i1];
+				uint32_t p2 = pos_id[i2];
 
-						const bool duplicated_pos =
-							wi::math::float_equal(p0.x, p1.x) &&
-							wi::math::float_equal(p0.y, p1.y) &&
-							wi::math::float_equal(p0.z, p1.z);
-
-						const bool duplicated_uv0 =
-							wi::math::float_equal(u00.x, u01.x) &&
-							wi::math::float_equal(u00.y, u01.y);
-
-						const bool duplicated_uv1 =
-							wi::math::float_equal(u10.x, u11.x) &&
-							wi::math::float_equal(u10.y, u11.y);
-
-						const bool duplicated_atl =
-							wi::math::float_equal(at0.x, at1.x) &&
-							wi::math::float_equal(at0.y, at1.y);
-
-						if (duplicated_pos && duplicated_uv0 && duplicated_uv1 && duplicated_atl)
-						{
-							// Erase vertices[ind1] because it is a duplicate:
-							if (ind1 < vertex_positions.size())
-							{
-								vertex_positions.erase(vertex_positions.begin() + ind1);
-							}
-							if (ind1 < vertex_normals.size())
-							{
-								vertex_normals.erase(vertex_normals.begin() + ind1);
-							}
-							if (ind1 < vertex_uvset_0.size())
-							{
-								vertex_uvset_0.erase(vertex_uvset_0.begin() + ind1);
-							}
-							if (ind1 < vertex_uvset_1.size())
-							{
-								vertex_uvset_1.erase(vertex_uvset_1.begin() + ind1);
-							}
-							if (ind1 < vertex_atlas.size())
-							{
-								vertex_atlas.erase(vertex_atlas.begin() + ind1);
-							}
-							if (ind1 < vertex_boneindices.size())
-							{
-								vertex_boneindices.erase(vertex_boneindices.begin() + ind1);
-							}
-							if (ind1 < vertex_boneweights.size())
-							{
-								vertex_boneweights.erase(vertex_boneweights.begin() + ind1);
-							}
-
-							// The vertices[ind1] was removed, so each index after that needs to be updated:
-							for (auto& index : indices)
-							{
-								if (index > ind1 && index > 0)
-								{
-									index--;
-								}
-								else if (index == ind1)
-								{
-									index = ind0;
-								}
-							}
-
-						}
-
-					}
-				}
-
+				accum_normals[p0].x += normal.x; accum_normals[p0].y += normal.y; accum_normals[p0].z += normal.z;
+				accum_normals[p1].x += normal.x; accum_normals[p1].y += normal.y; accum_normals[p1].z += normal.z;
+				accum_normals[p2].x += normal.x; accum_normals[p2].y += normal.y; accum_normals[p2].z += normal.z;
 			}
 
+			vertex_normals.resize(old_vertex_count);
+			for (size_t i = 0; i < old_vertex_count; ++i)
+			{
+				vertex_normals[i] = accum_normals[pos_id[i]];
+			}
+
+			// 2.) Deduplicate vertices by (POSITION, UV0, UV1, ATLAS, COLOR, SUBSET):
+			const bool has_uv0 = vertex_uvset_0.size() == old_vertex_count;
+			const bool has_uv1 = vertex_uvset_1.size() == old_vertex_count;
+			const bool has_atlas = vertex_atlas.size() == old_vertex_count;
+			const bool has_colors = vertex_colors.size() == old_vertex_count;
+			const bool has_wind = vertex_windweights.size() == old_vertex_count;
+			const bool has_bones = vertex_boneindices.size() == old_vertex_count && vertex_boneweights.size() == old_vertex_count;
+			const bool has_bones2 = vertex_boneindices2.size() == old_vertex_count && vertex_boneweights2.size() == old_vertex_count;
+
+			struct VertKey
+			{
+				uint32_t subset;
+				uint32_t pid;
+				int64_t u0x, u0y;
+				int64_t u1x, u1y;
+				int64_t ax, ay;
+				uint32_t color;
+				bool operator==(const VertKey& o) const
+				{
+					return subset == o.subset && pid == o.pid &&
+						u0x == o.u0x && u0y == o.u0y &&
+						u1x == o.u1x && u1y == o.u1y &&
+						ax == o.ax && ay == o.ay &&
+						color == o.color;
+				}
+			};
+			struct VertKeyHash
+			{
+				size_t operator()(const VertKey& k) const
+				{
+					size_t h = 0;
+					wi::helper::hash_combine(h, k.subset);
+					wi::helper::hash_combine(h, k.pid);
+					wi::helper::hash_combine(h, k.u0x);
+					wi::helper::hash_combine(h, k.u0y);
+					wi::helper::hash_combine(h, k.u1x);
+					wi::helper::hash_combine(h, k.u1y);
+					wi::helper::hash_combine(h, k.ax);
+					wi::helper::hash_combine(h, k.ay);
+					wi::helper::hash_combine(h, k.color);
+					return h;
+				}
+			};
+
+			wi::vector<XMFLOAT3> new_positions;
+			wi::vector<XMFLOAT3> new_normals;
+			wi::vector<XMFLOAT2> new_uv0;
+			wi::vector<XMFLOAT2> new_uv1;
+			wi::vector<XMFLOAT2> new_atlas;
+			wi::vector<uint32_t> new_colors;
+			wi::vector<uint8_t> new_wind;
+			wi::vector<XMUINT4> new_boneindices;
+			wi::vector<XMFLOAT4> new_boneweights;
+			wi::vector<XMUINT4> new_boneindices2;
+			wi::vector<XMFLOAT4> new_boneweights2;
+
+			new_positions.reserve(old_vertex_count);
+			new_normals.reserve(old_vertex_count);
+			if (has_uv0) new_uv0.reserve(old_vertex_count);
+			if (has_uv1) new_uv1.reserve(old_vertex_count);
+			if (has_atlas) new_atlas.reserve(old_vertex_count);
+			if (has_colors) new_colors.reserve(old_vertex_count);
+			if (has_wind) new_wind.reserve(old_vertex_count);
+			if (has_bones) { new_boneindices.reserve(old_vertex_count); new_boneweights.reserve(old_vertex_count); }
+			if (has_bones2) { new_boneindices2.reserve(old_vertex_count); new_boneweights2.reserve(old_vertex_count); }
+
+			wi::unordered_map<VertKey, uint32_t, VertKeyHash> vert_map;
+			vert_map.reserve(old_vertex_count);
+
+			auto remap_index = [&](uint32_t subsetIndex, uint32_t oldIdx) -> uint32_t {
+				VertKey key = {};
+				key.subset = subsetIndex;
+				key.pid = pos_id[oldIdx];
+				if (has_uv0) { key.u0x = quantize_f(vertex_uvset_0[oldIdx].x); key.u0y = quantize_f(vertex_uvset_0[oldIdx].y); }
+				if (has_uv1) { key.u1x = quantize_f(vertex_uvset_1[oldIdx].x); key.u1y = quantize_f(vertex_uvset_1[oldIdx].y); }
+				if (has_atlas) { key.ax = quantize_f(vertex_atlas[oldIdx].x); key.ay = quantize_f(vertex_atlas[oldIdx].y); }
+				if (has_colors) { key.color = vertex_colors[oldIdx]; }
+
+				auto it = vert_map.find(key);
+				if (it != vert_map.end())
+					return it->second;
+
+				uint32_t newIdx = (uint32_t)new_positions.size();
+				vert_map[key] = newIdx;
+				new_positions.push_back(vertex_positions[oldIdx]);
+				new_normals.push_back(vertex_normals[oldIdx]);
+				if (has_uv0) new_uv0.push_back(vertex_uvset_0[oldIdx]);
+				if (has_uv1) new_uv1.push_back(vertex_uvset_1[oldIdx]);
+				if (has_atlas) new_atlas.push_back(vertex_atlas[oldIdx]);
+				if (has_colors) new_colors.push_back(vertex_colors[oldIdx]);
+				if (has_wind) new_wind.push_back(vertex_windweights[oldIdx]);
+				if (has_bones) { new_boneindices.push_back(vertex_boneindices[oldIdx]); new_boneweights.push_back(vertex_boneweights[oldIdx]); }
+				if (has_bones2) { new_boneindices2.push_back(vertex_boneindices2[oldIdx]); new_boneweights2.push_back(vertex_boneweights2[oldIdx]); }
+				return newIdx;
+			};
+
+			if (subsets.empty())
+			{
+				for (uint32_t& idx : indices)
+				{
+					idx = remap_index(0, idx);
+				}
+			}
+			else
+			{
+				for (uint32_t subsetIndex = 0; subsetIndex < (uint32_t)subsets.size(); ++subsetIndex)
+				{
+					const MeshComponent::MeshSubset& subset = subsets[subsetIndex];
+					uint32_t end = std::min((uint32_t)indices.size(), subset.indexOffset + subset.indexCount);
+					for (uint32_t i = subset.indexOffset; i < end; ++i)
+					{
+						indices[i] = remap_index(subsetIndex, indices[i]);
+					}
+				}
+			}
+
+			vertex_positions = std::move(new_positions);
+			vertex_normals = std::move(new_normals);
+			if (has_uv0) vertex_uvset_0 = std::move(new_uv0);
+			if (has_uv1) vertex_uvset_1 = std::move(new_uv1);
+			if (has_atlas) vertex_atlas = std::move(new_atlas);
+			if (has_colors) vertex_colors = std::move(new_colors);
+			if (has_wind) vertex_windweights = std::move(new_wind);
+			if (has_bones) { vertex_boneindices = std::move(new_boneindices); vertex_boneweights = std::move(new_boneweights); }
+			if (has_bones2) { vertex_boneindices2 = std::move(new_boneindices2); vertex_boneweights2 = std::move(new_boneweights2); }
 		}
 		break;
 
@@ -2007,6 +2089,180 @@ namespace wi::scene
 		}
 
 		CreateRenderData();
+	}
+	void MeshComponent::Subdivide()
+	{
+		if (indices.size() < 3 || vertex_positions.empty())
+			return;
+
+		const size_t old_vertex_count = vertex_positions.size();
+		const bool has_normals = vertex_normals.size() == old_vertex_count;
+		const bool has_tangents = vertex_tangents.size() == old_vertex_count;
+		const bool has_uv0 = vertex_uvset_0.size() == old_vertex_count;
+		const bool has_uv1 = vertex_uvset_1.size() == old_vertex_count;
+		const bool has_atlas = vertex_atlas.size() == old_vertex_count;
+		const bool has_colors = vertex_colors.size() == old_vertex_count;
+		const bool has_wind = vertex_windweights.size() == old_vertex_count;
+		const bool has_bones = vertex_boneindices.size() == old_vertex_count && vertex_boneweights.size() == old_vertex_count;
+		const bool has_bones2 = vertex_boneindices2.size() == old_vertex_count && vertex_boneweights2.size() == old_vertex_count;
+
+		wi::unordered_map<uint64_t, uint32_t> edge_midpoints;
+		edge_midpoints.reserve(indices.size());
+
+		auto get_midpoint = [&](uint32_t a, uint32_t b) -> uint32_t {
+			uint32_t lo = std::min(a, b);
+			uint32_t hi = std::max(a, b);
+			uint64_t key = (uint64_t(lo) << 32ull) | uint64_t(hi);
+			auto it = edge_midpoints.find(key);
+			if (it != edge_midpoints.end())
+				return it->second;
+
+			uint32_t mid = (uint32_t)vertex_positions.size();
+			edge_midpoints[key] = mid;
+
+			const XMFLOAT3& pa = vertex_positions[a];
+			const XMFLOAT3& pb = vertex_positions[b];
+			vertex_positions.push_back(XMFLOAT3(
+				(pa.x + pb.x) * 0.5f,
+				(pa.y + pb.y) * 0.5f,
+				(pa.z + pb.z) * 0.5f
+			));
+
+			if (has_normals)
+			{
+				XMVECTOR N = XMVector3Normalize(XMLoadFloat3(&vertex_normals[a]) + XMLoadFloat3(&vertex_normals[b]));
+				XMFLOAT3 n;
+				XMStoreFloat3(&n, N);
+				vertex_normals.push_back(n);
+			}
+			if (has_tangents)
+			{
+				XMVECTOR T = XMVector3Normalize(XMLoadFloat4(&vertex_tangents[a]) + XMLoadFloat4(&vertex_tangents[b]));
+				XMFLOAT4 t;
+				XMStoreFloat4(&t, T);
+				t.w = vertex_tangents[a].w;
+				vertex_tangents.push_back(t);
+			}
+			if (has_uv0)
+			{
+				const XMFLOAT2& uva = vertex_uvset_0[a];
+				const XMFLOAT2& uvb = vertex_uvset_0[b];
+				vertex_uvset_0.push_back(XMFLOAT2((uva.x + uvb.x) * 0.5f, (uva.y + uvb.y) * 0.5f));
+			}
+			if (has_uv1)
+			{
+				const XMFLOAT2& uva = vertex_uvset_1[a];
+				const XMFLOAT2& uvb = vertex_uvset_1[b];
+				vertex_uvset_1.push_back(XMFLOAT2((uva.x + uvb.x) * 0.5f, (uva.y + uvb.y) * 0.5f));
+			}
+			if (has_atlas)
+			{
+				const XMFLOAT2& uva = vertex_atlas[a];
+				const XMFLOAT2& uvb = vertex_atlas[b];
+				vertex_atlas.push_back(XMFLOAT2((uva.x + uvb.x) * 0.5f, (uva.y + uvb.y) * 0.5f));
+			}
+			if (has_colors)
+			{
+				wi::Color ca(vertex_colors[a]);
+				wi::Color cb(vertex_colors[b]);
+				wi::Color cm(
+					uint8_t((uint32_t(ca.getR()) + uint32_t(cb.getR())) / 2),
+					uint8_t((uint32_t(ca.getG()) + uint32_t(cb.getG())) / 2),
+					uint8_t((uint32_t(ca.getB()) + uint32_t(cb.getB())) / 2),
+					uint8_t((uint32_t(ca.getA()) + uint32_t(cb.getA())) / 2)
+				);
+				vertex_colors.push_back(cm.rgba);
+			}
+			if (has_wind)
+			{
+				vertex_windweights.push_back(uint8_t((uint32_t(vertex_windweights[a]) + uint32_t(vertex_windweights[b])) / 2));
+			}
+			if (has_bones)
+			{
+				vertex_boneindices.push_back(vertex_boneindices[a]);
+				vertex_boneweights.push_back(vertex_boneweights[a]);
+			}
+			if (has_bones2)
+			{
+				vertex_boneindices2.push_back(vertex_boneindices2[a]);
+				vertex_boneweights2.push_back(vertex_boneweights2[a]);
+			}
+			for (MorphTarget& morph : morph_targets)
+			{
+				if (morph.sparse_indices_positions.empty() && morph.vertex_positions.size() == mid)
+				{
+					const XMFLOAT3& ma = morph.vertex_positions[a];
+					const XMFLOAT3& mb = morph.vertex_positions[b];
+					morph.vertex_positions.push_back(XMFLOAT3((ma.x + mb.x) * 0.5f, (ma.y + mb.y) * 0.5f, (ma.z + mb.z) * 0.5f));
+				}
+				if (morph.sparse_indices_normals.empty() && morph.vertex_normals.size() == mid)
+				{
+					const XMFLOAT3& ma = morph.vertex_normals[a];
+					const XMFLOAT3& mb = morph.vertex_normals[b];
+					morph.vertex_normals.push_back(XMFLOAT3((ma.x + mb.x) * 0.5f, (ma.y + mb.y) * 0.5f, (ma.z + mb.z) * 0.5f));
+				}
+			}
+
+			return mid;
+		};
+
+		wi::vector<uint32_t> new_indices;
+		new_indices.reserve(indices.size() * 4);
+
+		if (subsets.empty())
+		{
+			for (size_t i = 0; i + 2 < indices.size(); i += 3)
+			{
+				uint32_t i0 = indices[i + 0];
+				uint32_t i1 = indices[i + 1];
+				uint32_t i2 = indices[i + 2];
+				uint32_t m01 = get_midpoint(i0, i1);
+				uint32_t m12 = get_midpoint(i1, i2);
+				uint32_t m20 = get_midpoint(i2, i0);
+
+				new_indices.push_back(i0);  new_indices.push_back(m01); new_indices.push_back(m20);
+				new_indices.push_back(m01); new_indices.push_back(i1);  new_indices.push_back(m12);
+				new_indices.push_back(m20); new_indices.push_back(m12); new_indices.push_back(i2);
+				new_indices.push_back(m01); new_indices.push_back(m12); new_indices.push_back(m20);
+			}
+		}
+		else
+		{
+			for (MeshSubset& subset : subsets)
+			{
+				uint32_t new_offset = (uint32_t)new_indices.size();
+				uint32_t end = std::min((uint32_t)indices.size(), subset.indexOffset + subset.indexCount);
+				for (uint32_t i = subset.indexOffset; i + 2 < end; i += 3)
+				{
+					uint32_t i0 = indices[i + 0];
+					uint32_t i1 = indices[i + 1];
+					uint32_t i2 = indices[i + 2];
+					uint32_t m01 = get_midpoint(i0, i1);
+					uint32_t m12 = get_midpoint(i1, i2);
+					uint32_t m20 = get_midpoint(i2, i0);
+
+					new_indices.push_back(i0);  new_indices.push_back(m01); new_indices.push_back(m20);
+					new_indices.push_back(m01); new_indices.push_back(i1);  new_indices.push_back(m12);
+					new_indices.push_back(m20); new_indices.push_back(m12); new_indices.push_back(i2);
+					new_indices.push_back(m01); new_indices.push_back(m12); new_indices.push_back(m20);
+				}
+				subset.indexOffset = new_offset;
+				subset.indexCount = (uint32_t)new_indices.size() - new_offset;
+			}
+		}
+
+		indices = std::move(new_indices);
+
+		const bool had_blas = !BLASes.empty();
+		CreateRenderData();
+		if (had_blas)
+		{
+			CreateRaytracingRenderData();
+		}
+		if (IsBVHEnabled())
+		{
+			BuildBVH();
+		}
 	}
 	void MeshComponent::Recenter()
 	{
@@ -2099,7 +2355,7 @@ namespace wi::scene
 	}
 	size_t MeshComponent::GetMemoryUsageGPU() const
 	{
-		return generalBuffer.desc.size + streamoutBuffer.desc.size;
+		return generalBuffer.desc.size + streamoutBuffer.desc.size + deformBuffer.desc.size;
 	}
 	size_t MeshComponent::GetMemoryUsageBVH() const
 	{

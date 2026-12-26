@@ -1366,7 +1366,7 @@ void EditorComponent::Load()
 		ss += "Look: Right mouse button / arrow keys / controller right stick\n";
 		ss += "Select: Left mouse button\n";
 		ss += "Select top-level parent: Alt + Left mouse button\n";
-		ss += "Interact with physics/water/grass/spring: Middle mouse button\n";
+		ss += "Interact with physics/water/grass/spring/mesh-deform: Middle mouse button\n";
 		ss += "Faster camera: Left Shift button or controller R2/RT\n";
 		ss += "Snap to grid transform: Ctrl (hold while transforming)\n";
 		ss += "Snap to surface transform: Shift (hold while transforming)\n";
@@ -1746,6 +1746,10 @@ void EditorComponent::Update(float dt)
 	if (grass_interaction_entity != INVALID_ENTITY && scene.forces.Contains(grass_interaction_entity))
 	{
 		scene.Entity_Remove(grass_interaction_entity);
+	}
+	if (deform_interaction_entity != INVALID_ENTITY && scene.colliders.Contains(deform_interaction_entity))
+	{
+		scene.Entity_Remove(deform_interaction_entity);
 	}
 	if (!wi::input::Down(wi::input::MOUSE_BUTTON_MIDDLE) || drive_mode || wi::backlog::isActive() || GetGUI().HasFocus())
 	{
@@ -2870,6 +2874,27 @@ void EditorComponent::Update(float dt)
 										transform.Translate(P);
 										break;
 									}
+								}
+
+								// Check for deformable mesh interaction:
+								const MeshComponent* mesh = scene.meshes.GetComponent(object->meshID);
+								if (mesh != nullptr && mesh->IsDeformable())
+								{
+									if (deform_interaction_entity == INVALID_ENTITY)
+									{
+										deform_interaction_entity = CreateEntity();
+									}
+									ColliderComponent& collider = scene.colliders.Create(deform_interaction_entity);
+									TransformComponent& transform = scene.transforms.Create(deform_interaction_entity);
+									transform.ClearTransform();
+									transform.Translate(XMFLOAT3(hovered.position.x, hovered.position.y + 0.1f, hovered.position.z));
+									transform.UpdateTransform();
+									collider.shape = ColliderComponent::Shape::Capsule;
+									collider.SetCPUEnabled(false);
+									collider.SetGPUEnabled(true);
+									collider.radius = 0.1f;
+									collider.offset = XMFLOAT3(0, -0.5f, 0);
+									collider.tail = XMFLOAT3(0, 0.5f, 0);
 								}
 							}
 						}
@@ -6815,6 +6840,10 @@ void EditorComponent::StopInteractions()
 		if (spring_interaction_entity != INVALID_ENTITY && scene.colliders.Contains(spring_interaction_entity))
 		{
 			scene.Entity_Remove(spring_interaction_entity);
+		}
+		if (deform_interaction_entity != INVALID_ENTITY && scene.colliders.Contains(deform_interaction_entity))
+		{
+			scene.Entity_Remove(deform_interaction_entity);
 		}
 	}
 }

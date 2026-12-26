@@ -22,6 +22,9 @@ public:
 	wi::gui::CheckBox bvhCheckBox;
 	wi::gui::CheckBox quantizeCheckBox;
 	wi::gui::CheckBox clusterLODCheckBox;
+	wi::gui::CheckBox deformableCheckBox;
+	wi::gui::Button resetDeformationButton;
+	wi::gui::Button subdivideButton;
 	wi::gui::Button impostorCreateButton;
 	wi::gui::Slider impostorDistanceSlider;
 	wi::gui::Slider tessellationFactorSlider;

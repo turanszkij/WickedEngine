@@ -208,6 +208,26 @@ void MeshWindow::Create(EditorComponent* _editor)
 	}));
 	AddWidget(&clusterLODCheckBox);
 
+	deformableCheckBox.Create("Deformable: ");
+	deformableCheckBox.SetTooltip("Enable per-vertex runtime deformation driven by GPU colliders.");
+	deformableCheckBox.OnClick(forEachSelected([this] (auto mesh, auto args) {
+		mesh->SetDeformable(args.bValue);
+		mesh->CreateRenderData();
+		if (!mesh->BLASes.empty())
+		{
+			mesh->CreateRaytracingRenderData();
+		}
+		resetDeformationButton.SetEnabled(args.bValue);
+	}));
+	AddWidget(&deformableCheckBox);
+
+	resetDeformationButton.Create("Reset Deformation");
+	resetDeformationButton.SetTooltip("Reset vertex deformation.");
+	resetDeformationButton.OnClick(forEachSelected([] (auto mesh, auto args) {
+		mesh->ResetDeform();
+	}));
+	AddWidget(&resetDeformationButton);
+
 	impostorCreateButton.Create("Create Impostor");
 	impostorCreateButton.SetTooltip("Create an impostor image of the mesh. The mesh will be replaced by this image when far away, to render faster.");
 	impostorCreateButton.OnClick([this](wi::gui::EventArgs args) {
@@ -330,6 +350,13 @@ void MeshWindow::Create(EditorComponent* _editor)
 
 	}));
 	AddWidget(&computeNormalsHardButton);
+
+	subdivideButton.Create("Subdivide");
+	subdivideButton.SetTooltip("Apply uniform triangle subdivision to the mesh (splits each triangle into 4).");
+	subdivideButton.OnClick(changeSelectedMesh([] (auto mesh) {
+		mesh->Subdivide();
+	}));
+	AddWidget(&subdivideButton);
 
 	recenterButton.Create("Recenter");
 	recenterButton.SetTooltip("Recenter mesh to AABB center.");
@@ -1188,6 +1215,7 @@ void MeshWindow::SetEntity(Entity entity, int subset)
 		bvhCheckBox.SetCheck(mesh->bvh.IsValid());
 		quantizeCheckBox.SetCheck(mesh->IsQuantizedPositionsDisabled());
 		clusterLODCheckBox.SetCheck(mesh->IsClusterLODEnabled());
+		deformableCheckBox.SetCheck(mesh->IsDeformable());
 
 		const ImpostorComponent* impostor = scene.impostors.GetComponent(entity);
 		if (impostor != nullptr)
@@ -1214,6 +1242,7 @@ void MeshWindow::SetEntity(Entity entity, int subset)
 			morphTargetCombo.SetSelected(selected);
 		}
 		SetEnabled(true);
+		resetDeformationButton.SetEnabled(mesh->IsDeformable());
 
 		if (mesh->morph_targets.empty())
 		{
@@ -1258,6 +1287,8 @@ void MeshWindow::ResizeLayout()
 	layout.add_right(bvhCheckBox);
 	layout.add_right(quantizeCheckBox);
 	layout.add_right(clusterLODCheckBox);
+	layout.add_right(deformableCheckBox);
+	layout.add_fullwidth(resetDeformationButton);
 	layout.add_fullwidth(impostorCreateButton);
 	layout.add(impostorDistanceSlider);
 	layout.add(tessellationFactorSlider);
@@ -1266,6 +1297,7 @@ void MeshWindow::ResizeLayout()
 	layout.add_fullwidth(flipNormalsButton);
 	layout.add_fullwidth(computeNormalsSmoothButton);
 	layout.add_fullwidth(computeNormalsHardButton);
+	layout.add_fullwidth(subdivideButton);
 	layout.add_fullwidth(recenterButton);
 	layout.add_fullwidth(recenterToTopButton);
 	layout.add_fullwidth(recenterToBottomButton);
