@@ -477,6 +477,30 @@ namespace wi::graphics
 			return GetCommandList(cmd).frame_allocators[GetBufferIndex()];
 		}
 
+		// Record external compute outside a render pass. The callback borrows the
+		// current list, must leave resource states as expected by the caller and
+		// must not submit or end it. Rebind the engine pipeline after returning.
+		template<typename F>
+		void RecordNativeCompute(CommandList cmd, F&& record)
+		{
+			auto& list = GetCommandList(cmd);
+			assert(list.queue == QUEUE_GRAPHICS || list.queue == QUEUE_COMPUTE);
+			auto native = list.GetGraphicsCommandList();
+			static_assert(noexcept(record(native)), "Native compute callbacks must not throw");
+			record(native);
+
+			// External compute can replace both shader-visible heaps and the compute root signature.
+			ID3D12DescriptorHeap* heaps[] = { descriptorheap_res.heap_GPU.Get(), descriptorheap_sam.heap_GPU.Get() };
+			native->SetDescriptorHeaps(arraysize(heaps), heaps);
+			list.active_rootsig_compute = nullptr;
+			list.active_rootsig_graphics = nullptr;
+			list.active_cs = nullptr;
+			list.active_rt = nullptr;
+			list.active_pso = nullptr;
+			list.prev_pipeline_hash = {};
+			list.dirty_pso = false;
+		}
+
 		ID3D12Resource* GetTextureInternalResource(const Texture* texture);
 		ID3D12CommandQueue* GetGraphicsCommandQueue();
 

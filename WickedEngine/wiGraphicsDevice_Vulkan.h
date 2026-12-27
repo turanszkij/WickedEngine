@@ -552,6 +552,10 @@ namespace wi::graphics
 
 	public:
 		GraphicsDevice_Vulkan(wi::platform::window_type window, ValidationMode validationMode = ValidationMode::Disabled, GPUPreference preference = GPUPreference::Discrete);
+		// Called once for the selected adapter, before device creation. Return
+		// optional extension names, or an empty list to keep the default device.
+		using DeviceExtensions = std::function<wi::vector<std::string>(VkInstance, VkPhysicalDevice, const wi::vector<VkExtensionProperties>&)>;
+		GraphicsDevice_Vulkan(wi::platform::window_type window, ValidationMode validationMode, GPUPreference preference, const DeviceExtensions& extensions);
 		~GraphicsDevice_Vulkan() override;
 
 		bool CreateSwapChain(const SwapChainDesc* desc, wi::platform::window_type window, SwapChain* swapchain) const override;
@@ -711,6 +715,27 @@ namespace wi::graphics
 		GPULinearAllocator& GetFrameAllocator(CommandList cmd) override
 		{
 			return GetCommandList(cmd).frame_allocators[GetBufferIndex()];
+		}
+
+		// Record external compute outside a render pass. The callback borrows the
+		// current list, must leave resource states as expected by the caller and
+		// must not submit or end it. Rebind the engine pipeline after returning.
+		template<typename F>
+		void RecordNativeCompute(CommandList cmd, F&& record)
+		{
+			auto& list = GetCommandList(cmd);
+			assert(list.queue == QUEUE_GRAPHICS || list.queue == QUEUE_COMPUTE);
+			auto native = list.GetCommandBuffer();
+			static_assert(noexcept(record(native)), "Native compute callbacks must not throw");
+			record(native);
+
+			list.layout = {};
+			list.binder.dirty = DescriptorBinder::DIRTY_ALL;
+			list.active_cs = nullptr;
+			list.active_rt = nullptr;
+			list.active_pso = nullptr;
+			list.prev_pipeline_hash = {};
+			list.dirty_pso = false;
 		}
 
 		VkDevice GetDevice();

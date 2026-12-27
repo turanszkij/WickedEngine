@@ -2427,6 +2427,21 @@ namespace wi
 
 		wi::renderer::Postprocess_Downsample4x(rtMain, rtSceneCopy, cmd);
 	}
+	void RenderPath3D::RenderTemporalUpscale(CommandList cmd) const
+	{
+		wi::renderer::Postprocess_FSR2(
+			fsr2Resources,
+			*camera,
+			rtFSR[1],
+			rtMain,
+			depthBuffer_Copy,
+			rtVelocity,
+			rtFSR[0],
+			cmd,
+			scene->dt,
+			getFSR2Sharpness()
+		);
+	}
 	void RenderPath3D::RenderPostprocessChain(CommandList cmd) const
 	{
 		GraphicsDevice* device = wi::graphics::GetDevice();
@@ -2445,18 +2460,7 @@ namespace wi
 		{
 			if (getFSR2Enabled() && fsr2Resources.IsValid())
 			{
-				wi::renderer::Postprocess_FSR2(
-					fsr2Resources,
-					*camera,
-					rtFSR[1],
-					*rt_read,
-					depthBuffer_Copy,
-					rtVelocity,
-					rtFSR[0],
-					cmd,
-					scene->dt,
-					getFSR2Sharpness()
-				);
+				RenderTemporalUpscale(cmd);
 
 				// rebind these, because FSR2 binds other things to those constant buffers:
 				wi::renderer::BindCameraCB(

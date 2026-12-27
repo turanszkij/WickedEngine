@@ -2219,6 +2219,10 @@ using namespace vulkan_internal;
 
 	// Engine functions
 	GraphicsDevice_Vulkan::GraphicsDevice_Vulkan(wi::platform::window_type window, ValidationMode validationMode_, GPUPreference preference)
+		: GraphicsDevice_Vulkan(window, validationMode_, preference, {})
+	{
+	}
+	GraphicsDevice_Vulkan::GraphicsDevice_Vulkan(wi::platform::window_type window, ValidationMode validationMode_, GPUPreference preference, const DeviceExtensions& extensions)
 	{
 		wi::Timer timer;
 		capabilities |= GraphicsDeviceCapability::ALIASING_GENERIC;
@@ -2415,7 +2419,9 @@ using namespace vulkan_internal;
 			bool suitable = false;
 			bool conservativeRasterization = false;
 
-			auto checkPhysicalDeviceAndFillPropertiesFeatures = [&](VkPhysicalDevice dev) {
+			// Keep the names alive through vkCreateDevice().
+			wi::vector<std::string> requested_extensions;
+			auto checkPhysicalDeviceAndFillPropertiesFeatures = [&](VkPhysicalDevice dev, bool selected = false) {
 				uint32_t extensionCount;
 				vulkan_check(vkEnumerateDeviceExtensionProperties(dev, nullptr, &extensionCount, nullptr));
 				wi::vector<VkExtensionProperties> available_deviceExtensions(extensionCount);
@@ -2603,6 +2609,19 @@ using namespace vulkan_internal;
 				}
 #endif
 
+				if (selected && extensions)
+				{
+					requested_extensions = extensions(instance, dev, available_deviceExtensions);
+					for (const auto& name : requested_extensions)
+					{
+						if (checkExtensionSupport(name.c_str(), available_deviceExtensions) &&
+							std::find(enabled_deviceExtensions.begin(), enabled_deviceExtensions.end(), name) == enabled_deviceExtensions.end())
+						{
+							enabled_deviceExtensions.push_back(name.c_str());
+						}
+					}
+				}
+
 				*properties_chain = nullptr;
 				*features_chain = nullptr;
 				vkGetPhysicalDeviceProperties2(dev, &properties2);
@@ -2648,7 +2667,7 @@ using namespace vulkan_internal;
 			}
 
 			// This fills the properties and features again of the finally selected graphics card:
-			checkPhysicalDeviceAndFillPropertiesFeatures(physicalDevice);
+			checkPhysicalDeviceAndFillPropertiesFeatures(physicalDevice, true);
 
 			assert(properties2.properties.limits.timestampComputeAndGraphics == VK_TRUE);
 

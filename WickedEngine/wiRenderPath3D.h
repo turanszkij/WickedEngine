@@ -192,6 +192,8 @@ namespace wi
 		virtual void RenderVolumetrics(wi::graphics::CommandList cmd) const;
 		virtual void RenderSceneMIPChain(wi::graphics::CommandList cmd) const;
 		virtual void RenderTransparents(wi::graphics::CommandList cmd) const;
+		// With temporal upscaling enabled, resolve rtMain into rtFSR[0] before HDR postprocessing.
+		virtual void RenderTemporalUpscale(wi::graphics::CommandList cmd) const;
 		virtual void RenderPostprocessChain(wi::graphics::CommandList cmd) const;
 
 		// Extension points for geometry drawn outside the scene (GPU-driven renderers). They do nothing by default.
