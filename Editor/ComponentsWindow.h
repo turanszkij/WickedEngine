@@ -46,6 +46,13 @@ public:
 	void ResizeLayout() override;
 
 	EditorComponent* editor = nullptr;
+	wi::ecs::Entity prefabRoot = wi::ecs::INVALID_ENTITY;
+	wi::gui::Label prefabInfo;
+	wi::gui::Button prefabOpen, prefabReload, prefabAuto, prefabApply, prefabRevert;
+	wi::gui::Button prefabVariant, prefabUnpack, prefabUnpackAll;
+	wi::gui::ComboBox prefabProperties;
+	std::vector<std::string> prefabPropertyIDs;
+
 	wi::gui::ComboBox newComponentCombo;
 	MaterialWindow materialWnd;
 	WeatherWindow weatherWnd;

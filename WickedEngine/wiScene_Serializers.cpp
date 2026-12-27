@@ -1,4 +1,5 @@
 #include "wiScene.h"
+#include <filesystem>
 #include "wiResourceManager.h"
 #include "wiArchive.h"
 #include "wiRandom.h"
@@ -28,6 +29,44 @@ namespace wi::scene
 			archive << name;
 		}
 	}
+	void PrefabComponent::Serialize(wi::Archive& archive, EntitySerializer& seri)
+	{
+		const auto& dir = archive.GetSourceDirectory();
+		if (archive.IsReadMode())
+		{
+			archive >> key;
+			archive >> source;
+			archive >> baseline;
+			archive >> automatic;
+			if (!source.empty() && !dir.empty())
+			{
+				std::error_code ec;
+				const auto joined = std::filesystem::u8path(dir) / std::filesystem::u8path(source);
+				const auto resolved = std::filesystem::weakly_canonical(joined, ec);
+				const auto path = (ec ? joined.lexically_normal() : resolved).generic_u8string();
+				source.assign(path.begin(), path.end());
+			}
+		}
+		else
+		{
+			std::string path = source;
+			if (!source.empty() && !dir.empty())
+			{
+				std::error_code ec;
+				const auto relative = std::filesystem::relative(std::filesystem::u8path(source), std::filesystem::u8path(dir), ec);
+				if (!ec && !relative.empty())
+				{
+					const auto bytes = relative.generic_u8string();
+					path.assign(bytes.begin(), bytes.end());
+				}
+			}
+			archive << key;
+			archive << path;
+			archive << baseline;
+			archive << automatic;
+		}
+	}
+
 	void LayerComponent::Serialize(wi::Archive& archive, EntitySerializer& seri)
 	{
 		if (archive.IsReadMode())

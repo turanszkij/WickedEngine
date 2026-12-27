@@ -1,6 +1,6 @@
 # Selection prefabs
 
-A prefab is a regular Wicked Engine scene with one placement root. The Content Browser recognizes the suffix `.prefab.wiscene`. Each placement creates an independent copy. Editing the file later leaves prior placements untouched.
+A prefab is a regular Wicked Engine scene with one placement root. The Content Browser recognizes the suffix `.prefab.wiscene`. Each placement has its own entities and an editor link to its source. The scene stores the expanded instance as ordinary components so a game can render it without loading the source on every frame.
 
 ## Save
 
@@ -14,6 +14,29 @@ The placement pivot is the mean of the selected top-level transform positions. F
 
 Open **Content Browser**. Find the file in **All** or its recent folder. Left-click the cube tile, then click a surface in the viewport. A ray that misses geometry can land on the Y=0 plane. Press **Esc** to cancel. Each placement selects its new root and is one undoable action. Right-click a tile to edit its source in a separate tab. Keep the single root when editing.
 
+## Working with an instance
+
+Select the cube icon in the entity tree or any of its children. The inspector displays the nearest linked root, the source path on hover, connection status and the number of instances of that source in the active scene.
+
+- **Open** edits the source in a separate scene tab or switches to its existing tab. Save the source, then return to the scene containing its instances.
+- **Reload** reads the source from disk. The root keeps its scene placement and parent. A matching source node keeps its runtime ID. A missing file, hierarchy conflict or removed override target leaves the existing instance in place.
+- **Auto** checks timestamps about once per second in the active scene outside text and gizmo edits. Nested links inherit the outer refresh. Turn Auto off to freeze a placement until manual reload. If a conflict remains after a local edit, use Reload to retry.
+- **Unpack** removes the chosen source link and keeps nested links. **Unpack all** detaches its whole subtree. Neither action deletes the source.
+- **Apply** writes tracked changes into the linked file after confirmation. Close the source tab first. Scene undo does not roll back file writes. Keep source files under version control.
+- **Revert** restores the selected override. With All selected it replaces the whole hierarchy, including added children. Scene undo can restore it.
+
+## Overrides
+
+Choose one property in the dropdown or leave **All overrides** selected. Values are compared with the last resolved source. A changed local value wins on reload. Returning to the baseline removes that override. Root translation, rotation and scale always belong to the placement.
+
+Tracked fields include names, local position and scale per axis, rotation as a quaternion, base and emission colors, common PBR scalars, object colors and drawing distances, light type and parameters, camera lens values, layer masks and volume. Structural edits to an instance are not property overrides. Make structural changes in the source tab. Local hierarchy and component conflicts block normal refresh. For untracked edits such as mesh data, scripts, texture bindings or animation, unpack first or disable auto and save an independent copy. Refresh can replace untracked values.
+
+## Nesting and variants
+
+Place several linked assets and save the selection as another prefab. The new wrapper keeps the child links. For a **Variant**, select an existing linked instance, change its properties and click **Variant...**. Use a new filename. The original placement retains its previous source. Place the variant from the Content Browser to use it. Applying edits on a variant instance writes to the variant. Opening the variant file exposes its base link, so applying there targets the base.
+
+Dependencies use relative paths where possible. Move the containing folder together. The editor resolves dependencies from the base upward and rejects cycles and chains beyond 24 files. V1 assets receive keys in hierarchy order on first read. Save them in this editor before reordering or restructuring them. Earlier independent placements do not automatically gain links.
+
 ## Scope
 
 This version copies object meshes and their subset materials, including shared assets outside the selected hierarchy. Shared assets stay shared inside one placement. Select the complete skeleton for skinned objects. Arbitrary cross-hierarchy links such as animation targets, script references and constraints are outside this version. External resource files follow normal scene serialization rules. Test with trusted local assets.
@@ -25,3 +48,8 @@ This version copies object meshes and their subset materials, including shared a
 - Undo the second placement. Check selection and asset counts, then redo and check the mesh references.
 - Cancel placement with Esc and switch tabs with a placement pending. Neither action should add anything.
 - Verify that ordinary .wiscene files still open normally.
+
+- Save and reopen a linked scene. Change a property on a source sibling and verify one local override and the instance position survive refresh.
+- Apply and revert single overrides, then repeat with all selected. Check Undo and Redo after unpack.
+- Save a variant and a nested pair. Change the base, move the folder as a unit, and check each variant keeps its own values.
+- Remove an overridden source node. Check that refresh stops and a rejected partial Apply leaves the file unchanged.

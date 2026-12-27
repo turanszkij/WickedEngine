@@ -29,6 +29,18 @@ namespace wi::scene
 		void Serialize(wi::Archive& archive, wi::ecs::EntitySerializer& seri);
 	};
 
+	// Local keys survive entity remapping. Only instance roots carry a source
+	// and an editor snapshot. Runtime rendering uses the regular scene data.
+	struct PrefabComponent
+	{
+		uint64_t key = 0;
+		std::string source;
+		std::string baseline;
+		bool automatic = true;
+
+		void Serialize(wi::Archive& archive, wi::ecs::EntitySerializer& seri);
+	};
+
 	struct LayerComponent
 	{
 		uint32_t layerMask = ~0u;

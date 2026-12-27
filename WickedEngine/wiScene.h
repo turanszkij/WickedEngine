@@ -67,6 +67,8 @@ namespace wi::scene
 		wi::ecs::ComponentManager<SplineComponent>& splines = componentLibrary.Register<SplineComponent>("wi::scene::Scene::splines", 4); // version = 4
 		wi::ecs::ComponentManager<wi::GaussianSplatModel>& gaussian_splats = componentLibrary.Register<wi::GaussianSplatModel>("wi::scene::Scene::gaussian_splats");
 
+		wi::ecs::ComponentManager<PrefabComponent>& prefabs = componentLibrary.Register<PrefabComponent>("wi::scene::Scene::prefabs", 1);
+
 		// Non-serialized attributes:
 		float dt = 0;
 		enum FLAGS

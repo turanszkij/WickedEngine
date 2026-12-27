@@ -1665,6 +1665,7 @@ static bool GetPlacementPosition(const Scene& scene, const Ray& ray, const PickR
 void EditorComponent::Update(float dt)
 {
 	wi::profiler::range_id profrange = wi::profiler::BeginRangeCPU("Editor Update");
+	UpdatePrefabs(dt);
 
 	main->canvas.scaling = float(guiScalingCombo.GetSelectedUserdata()) / 100.0f;
 
@@ -5958,6 +5959,8 @@ void EditorComponent::Open(std::string filename)
 				target_editorscene.path = filename;
 			}
 
+			if (IsPrefabFile(filename))
+				PreparePrefab(*scene, filename);
 			target_scene.Merge(*scene);
 
 			// Place the imported model in front of the camera:
@@ -6030,6 +6033,8 @@ void EditorComponent::Save(const std::string& filename)
 		SetAndClearFlagOnExit(bool& flag) : flag(flag) { flag = true; }
 		~SetAndClearFlagOnExit() { flag = false; }
 	} scoped(save_in_progress);
+	if (IsPrefabFile(filename) && !PreparePrefab(GetCurrentScene(), filename))
+		return;
 
 	const std::string extension = wi::helper::toUpper(wi::helper::GetExtensionFromFileName(filename));
 
@@ -6248,6 +6253,9 @@ bool EditorComponent::SavePrefab(const std::string& filename, const wi::vector<E
 		}
 	}
 
+	if (!PreparePrefab(prefab, filename))
+		return false;
+
 	wi::Archive output(filename, false);
 	prefab.Serialize(output);
 	const bool saved = output.SaveFile(filename);
@@ -6301,60 +6309,6 @@ bool EditorComponent::IsPrefabFile(const std::string& path)
 {
 	const std::string suffix = ".PREFAB.WISCENE";
 	return path.size() > suffix.size() && wi::helper::toUpper(path.substr(path.size() - suffix.size())) == suffix;
-}
-
-Entity EditorComponent::PlacePrefab(const std::string& filename, const XMFLOAT3& position)
-{
-	wi::Archive input(filename, true, false);
-	if (!input.IsOpen())
-	{
-		PostSaveText("Could not read prefab: ", filename);
-		return INVALID_ENTITY;
-	}
-	Scene instance;
-	instance.Serialize(input);
-	wi::unordered_set<Entity> entities;
-	instance.FindAllEntities(entities);
-	Entity root = INVALID_ENTITY;
-	for (Entity id : entities)
-	{
-		if (const auto* parent = instance.hierarchy.GetComponent(id))
-		{
-			if (!entities.count(parent->parentID))
-			{
-				PostSaveText("Prefab contains an external parent.");
-				return INVALID_ENTITY;
-			}
-			continue;
-		}
-		if (root != INVALID_ENTITY || !instance.transforms.Contains(id))
-		{
-			PostSaveText("Prefab must have one transform root.");
-			return INVALID_ENTITY;
-		}
-		root = id;
-	}
-	if (root == INVALID_ENTITY)
-	{
-		PostSaveText("Empty prefab.");
-		return INVALID_ENTITY;
-	}
-	auto* transform = instance.transforms.GetComponent(root);
-	transform->translation_local = position;
-	transform->SetDirty();
-	transform->UpdateTransform();
-	GetCurrentScene().Merge(instance);
-
-	auto& history = AdvanceHistory();
-	history << HISTORYOP_ADD;
-	RecordSelection(history);
-	ClearSelected();
-	AddSelected(root);
-	RecordSelection(history);
-	RecordEntity(history, root);
-	componentsWnd.RefreshEntityTree();
-	PostSaveText("Placed: ", wi::helper::GetFileNameFromPath(filename), 1);
-	return root;
 }
 
 void EditorComponent::SaveAs()
@@ -7451,9 +7405,14 @@ bool EditorComponent::CheckUnsavedChanges(int scene_index)
 		}
 		else
 		{
-			// Save to existing path
+			// A failed prefab validation must leave the unsaved tab open.
+			const int previous = current_scene;
+			if (scene_index != previous)
+				SetCurrentScene(scene_index);
 			Save(editorscene.path);
-			return true;
+			if (scene_index != previous)
+				SetCurrentScene(previous);
+			return !editorscene.has_unsaved_changes;
 		}
 	}
 	else if (result == wi::helper::MessageBoxResult::No)

@@ -14,6 +14,65 @@ void ComponentsWindow::Create(EditorComponent* _editor)
 	font.params.h_align = wi::font::WIFALIGN_RIGHT;
 	SetShadowRadius(2);
 
+	using Action = EditorComponent::PrefabAction;
+	prefabInfo.Create("");
+	prefabInfo.margin_left = 6;
+	prefabInfo.margin_top = 4;
+	prefabInfo.SetVisible(false);
+	AddWidget(&prefabInfo);
+	prefabProperties.Create("");
+	prefabProperties.SetFixedDropWidth(320);
+	prefabProperties.SetTooltip("Select an override to apply or revert. Root placement is always local.");
+	prefabProperties.SetVisible(false);
+	AddWidget(&prefabProperties);
+
+	auto actionButton = [this](wi::gui::Button& button, const char* text, const char* tip, Action action) {
+		button.Create(text);
+		button.SetTooltip(tip);
+		button.SetVisible(false);
+		button.OnClick([this, action](wi::gui::EventArgs) {
+			const Entity root = prefabRoot;
+			const uint64_t tab = editor->GetCurrentEditorScene().id;
+			const int selected = prefabProperties.GetSelected();
+			const std::string field = selected > 0 && selected <= (int)prefabPropertyIDs.size() ?
+				prefabPropertyIDs[selected - 1] : "";
+			wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, action, root, tab, field](uint64_t) {
+				if (editor->GetCurrentEditorScene().id != tab)
+					return;
+				const auto* link = editor->GetCurrentScene().prefabs.GetComponent(root);
+				if (!link || link->source.empty())
+					return;
+				if (action == Action::Variant)
+				{
+					editor->SaveVariantAs(root);
+					return;
+				}
+				if (action == Action::Revert && field.empty() &&
+					wi::helper::messageBoxCustom("Restore the entire instance from disk? Local changes and added children will be discarded.",
+						"Revert prefab", "YesNo") != wi::helper::MessageBoxResult::Yes)
+					return;
+				if (action == Action::Apply)
+				{
+					const std::string question = "Write " + (field.empty() ? std::string("all tracked overrides") : field.substr(field.find(':') + 1)) +
+						" to the source file? Scene undo cannot undo a disk write.\n" + link->source;
+					if (wi::helper::messageBoxCustom(question, "Apply prefab", "YesNo") != wi::helper::MessageBoxResult::Yes)
+						return;
+				}
+				editor->EditPrefab(root, action, field);
+				editor->prefabTimer = 0;
+			});
+		});
+		AddWidget(&button);
+	};
+	actionButton(prefabOpen, "Open", "Edit the source in a separate scene tab", Action::Open);
+	actionButton(prefabReload, "Reload", "Refresh from disk and preserve tracked overrides", Action::Reload);
+	actionButton(prefabAuto, "Auto", "Follow changes to source files in this active scene", Action::ToggleAuto);
+	actionButton(prefabApply, "Apply", "Write overrides to the linked file", Action::Apply);
+	actionButton(prefabRevert, "Revert", "Restore the selected property or the entire instance", Action::Revert);
+	actionButton(prefabVariant, "Variant...", "Save a new asset inheriting this source", Action::Variant);
+	actionButton(prefabUnpack, "Unpack", "Break this link and keep nested links", Action::Unpack);
+	actionButton(prefabUnpackAll, "Unpack all", "Break all links under this root", Action::UnpackAll);
+
 	filterCombo.Create("");
 	filterCombo.SetShadowRadius(0);
 	filterCombo.SetMaxVisibleItemCount(16);
@@ -916,6 +975,29 @@ void ComponentsWindow::ResizeLayout()
 
 	padding = 1;
 
+	const bool linked = prefabRoot != INVALID_ENTITY && scene.prefabs.Contains(prefabRoot);
+	auto row = [&](std::initializer_list<wi::gui::Widget*> widgets, float rowHeight) {
+		const float step = (width - 4) / float(widgets.size());
+		float x = 2;
+		for (auto* widget : widgets)
+		{
+			widget->SetVisible(linked);
+			if (linked)
+			{
+				widget->SetPos(XMFLOAT2(x, pos.y));
+				widget->SetSize(XMFLOAT2(step - 3, rowHeight));
+				x += step;
+			}
+		}
+		if (linked)
+			pos.y += rowHeight + 4;
+	};
+	row({ &prefabInfo }, 45);
+	row({ &prefabOpen, &prefabReload, &prefabAuto }, 22);
+	row({ &prefabProperties }, 22);
+	row({ &prefabApply, &prefabRevert }, 22);
+	row({ &prefabVariant, &prefabUnpack, &prefabUnpackAll }, 22);
+
 	if (scene.names.Contains(nameWnd.entity))
 	{
 		nameWnd.SetVisible(true);
@@ -1443,6 +1525,9 @@ void ComponentsWindow::PushToEntityTree(wi::ecs::Entity entity, int level)
 		if (filter_valid)
 		{
 			// Icons:
+			const auto* prefab = scene.prefabs.GetComponent(entity);
+			if (prefab && !prefab->source.empty())
+				item.name += ICON_FA_CUBE " ";
 			if (scene.layers.Contains(entity))
 			{
 				item.name += ICON_LAYER " ";

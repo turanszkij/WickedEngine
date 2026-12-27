@@ -1,5 +1,6 @@
 #pragma once
 #include "Translator.h"
+#include <map>
 #include "wiScene_BindLua.h"
 #include "ComponentsWindow.h"
 #include "ProfilerWindow.h"
@@ -213,6 +214,20 @@ public:
 	void SavePrefabAs();
 	wi::ecs::Entity PlacePrefab(const std::string& filename, const XMFLOAT3& position);
 	std::string pendingPrefab;
+	enum class PrefabAction { Refresh, Reload, Revert, Apply, Unpack, UnpackAll, ToggleAuto, Open, Variant };
+	wi::ecs::Entity PrefabRoot(wi::ecs::Entity entity) const;
+	bool EditPrefab(wi::ecs::Entity root, PrefabAction action, const std::string& property = "", const std::string& variant = "");
+	void UpdatePrefabs(float dt);
+	void SaveVariantAs(wi::ecs::Entity root);
+	bool PreparePrefab(wi::scene::Scene& scene, const std::string& filename);
+	float prefabTimer = 0;
+	struct PrefabWatch
+	{
+		std::string source;
+		std::map<std::string, int64_t> files;
+		std::string error;
+	};
+
 	bool deleting = false;
 	bool save_in_progress = false;
 
@@ -237,6 +252,7 @@ public:
 	{
 		uint64_t id = 0; // unique ID for scene tabs
 		std::string path;
+		std::map<wi::ecs::Entity, PrefabWatch> prefabWatches;
 		wi::scene::Scene scene;
 		XMFLOAT3 cam_move = {};
 		wi::scene::CameraComponent camera;
