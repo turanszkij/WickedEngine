@@ -74,21 +74,7 @@ void PaintToolWindow::Create(EditorComponent* _editor)
 			break;
 		}
 
-		if (args.userdata == MODE_TEXTURE)
-		{
-			radiusSlider.SetRange(1, 200);
-			radiusSlider.SetValue(texture_paint_radius);
-		}
-		else if (args.userdata == MODE_TERRAIN_MATERIAL)
-		{
-			radiusSlider.SetRange(1, 100);
-			radiusSlider.SetValue(terrain_paint_radius);
-		}
-		else
-		{
-			radiusSlider.SetRange(0, 10);
-			radiusSlider.SetValue(vertex_paint_radius);
-		}
+		RefreshRadiusSlider();
 
 	});
 	AddWidget(&modeComboBox);
@@ -98,8 +84,8 @@ void PaintToolWindow::Create(EditorComponent* _editor)
 	infoLabel.SetFitTextEnabled(true);
 	AddWidget(&infoLabel);
 
-	radiusSlider.Create(0.1f, 20.0f, 1, 10000, "Brush Radius: ");
-	radiusSlider.SetTooltip("Set the brush radius in pixel units");
+	radiusSlider.Create(0.01f, 20.0f, 1, 10000, "Brush Radius: ");
+	radiusSlider.SetTooltip("Set the brush radius (in world units for world space, or pixels for screen/texture space)");
 	radiusSlider.OnSlide([this](wi::gui::EventArgs args) {
 		if (GetMode() == MODE_TEXTURE)
 		{
@@ -108,6 +94,10 @@ void PaintToolWindow::Create(EditorComponent* _editor)
 		else if (GetMode() == MODE_TERRAIN_MATERIAL)
 		{
 			terrain_paint_radius = args.fValue;
+		}
+		else if (IsScreenSpace())
+		{
+			screen_paint_radius = args.fValue;
 		}
 		else
 		{
@@ -198,6 +188,22 @@ void PaintToolWindow::Create(EditorComponent* _editor)
 	axisCombo.AddItem("Y " ICON_UP_DOWN, (uint64_t)AxisLock::Y);
 	axisCombo.AddItem("Z " ICON_UPRIGHT_DOWNLEFT, (uint64_t)AxisLock::Z);
 	AddWidget(&axisCombo);
+
+	spaceComboBox.Create("Paint Space: ");
+	spaceComboBox.SetTooltip("Choose whether vertex painting operates in 3D world space or 2D screen space.");
+	spaceComboBox.AddItem("World space", (uint64_t)PaintSpace::World);
+	spaceComboBox.AddItem("Screen space", (uint64_t)PaintSpace::Screen);
+	spaceComboBox.SetSelected(0);
+	if (editor->main->config.GetSection("paint_tool").Has("space"))
+	{
+		spaceComboBox.SetSelectedByUserdata((uint64_t)editor->main->config.GetSection("paint_tool").GetInt("space"));
+	}
+	spaceComboBox.OnSelect([this](wi::gui::EventArgs args) {
+		editor->main->config.GetSection("paint_tool").Set("space", (int)args.userdata);
+		editor->main->config.Commit();
+		RefreshRadiusSlider();
+	});
+	AddWidget(&spaceComboBox);
 
 	AddWidget(&colorPicker);
 
@@ -386,11 +392,13 @@ void PaintToolWindow::UpdateData(float dt)
 		terrainCheckBox.SetVisible(false);
 	}
 
+	spaceComboBox.SetVisible(IsVertexPaintMode(GetMode()));
+
 	rot -= dt;
 	// by default, paint tool is on center of screen, this makes it easy to tweak radius with GUI:
 	XMFLOAT2 posNew;
-	posNew.x = editor->GetLogicalWidth() * 0.5f;
-	posNew.y = editor->GetLogicalHeight() * 0.5f;
+	posNew.x = (editor->renderPath != nullptr ? editor->renderPath->GetLogicalWidth() : editor->GetLogicalWidth()) * 0.5f;
+	posNew.y = (editor->renderPath != nullptr ? editor->renderPath->GetLogicalHeight() : editor->GetLogicalHeight()) * 0.5f;
 	if (editor->GetGUI().HasFocus() || wi::backlog::isActive())
 	{
 		pos = posNew;
@@ -412,11 +420,34 @@ void PaintToolWindow::UpdateData(float dt)
 	posNew = XMFLOAT2(editor->currentMouse.x, editor->currentMouse.y);
 	float pressureNew = pressureCheckBox.GetCheck() ? editor->currentMouse.w : 1.0f;
 
-	// Mouse wheel scroll adjusts brush radius:
-	radiusSlider.SetValue(std::max(0.1f, radiusSlider.GetValue() + editor->currentMouse.z));
-
 	const MODE mode = GetMode();
-	const float radius = radiusSlider.GetValue();
+	const bool screen_space = IsScreenSpace();
+
+	// Mouse wheel scroll adjusts brush radius:
+	if (editor->currentMouse.z != 0)
+	{
+		const float min_radius = (mode == MODE_TEXTURE || screen_space) ? 1.0f : 0.01f;
+		const float wheel_scale = (mode == MODE_TEXTURE || screen_space) ? 5.0f : 0.1f;
+		radiusSlider.SetValue(std::max(min_radius, radiusSlider.GetValue() + editor->currentMouse.z * wheel_scale));
+		if (mode == MODE_TEXTURE)
+		{
+			texture_paint_radius = radiusSlider.GetValue();
+		}
+		else if (mode == MODE_TERRAIN_MATERIAL)
+		{
+			terrain_paint_radius = radiusSlider.GetValue();
+		}
+		else if (screen_space)
+		{
+			screen_paint_radius = radiusSlider.GetValue();
+		}
+		else
+		{
+			vertex_paint_radius = radiusSlider.GetValue();
+		}
+	}
+
+	const float radius = std::max(0.001f, radiusSlider.GetValue());
 	const float amount = amountSlider.GetValue();
 	const float smoothness = smoothnessSlider.GetValue();
 	const wi::Color color = colorPicker.GetPickColor();
@@ -449,15 +480,124 @@ void PaintToolWindow::UpdateData(float dt)
 	const CameraComponent& camera = editor->GetCurrentEditorScene().camera;
 	const XMMATRIX VP = camera.GetViewProjection();
 	const XMVECTOR F = camera.GetAt();
+	const float logicalWidth = editor->renderPath != nullptr ? editor->renderPath->GetLogicalWidth() : editor->GetLogicalWidth();
+	const float logicalHeight = editor->renderPath != nullptr ? editor->renderPath->GetLogicalHeight() : editor->GetLogicalHeight();
 	const float brush_rotation = wi::random::GetRandom(0.0f, rotationSlider.GetValue() * XM_2PI);
+
+	// Build selection filters: if any object/hair is selected, painting only affects those selected entities.
+	selected_objects.clear();
+	selected_hairs.clear();
+	if (!editor->translator.selected.empty())
+	{
+		for (size_t objectIndex = 0; objectIndex < scene.objects.GetCount(); ++objectIndex)
+		{
+			const Entity entity = scene.objects.GetEntity(objectIndex);
+			const ObjectComponent& object = scene.objects[objectIndex];
+			for (const auto& sel : editor->translator.selected)
+			{
+				if (sel.entity == entity || sel.entity == object.meshID || scene.Entity_IsDescendant(entity, sel.entity))
+				{
+					selected_objects.insert(entity);
+					break;
+				}
+			}
+		}
+		for (size_t i = 0; i < scene.hairs.GetCount(); ++i)
+		{
+			const Entity hairEntity = scene.hairs.GetEntity(i);
+			const wi::HairParticleSystem& hair = scene.hairs[i];
+			for (const auto& sel : editor->translator.selected)
+			{
+				if (sel.entity == hairEntity || sel.entity == hair.meshID || scene.Entity_IsDescendant(hairEntity, sel.entity))
+				{
+					selected_hairs.insert(hairEntity);
+					break;
+				}
+			}
+		}
+	}
+	const bool filter_objects = !selected_objects.empty();
+	const bool filter_hairs = !selected_hairs.empty();
+
+	auto pick_target = [&](const Ray& pickRay, uint32_t filterMask, bool floor_fallback) -> wi::scene::PickResult
+	{
+		wi::scene::PickResult result;
+		if (filter_objects)
+		{
+			pick_results.clear();
+			scene.IntersectsAll(pick_results, pickRay, filterMask, ~0u);
+			for (const auto& hit : pick_results)
+			{
+				if (selected_objects.count(hit.entity) > 0 && hit.distance < result.distance)
+				{
+					result = hit;
+				}
+			}
+		}
+		else
+		{
+			result = wi::scene::Pick(pickRay, filterMask, ~0u, scene);
+		}
+
+		if (result.entity == INVALID_ENTITY && floor_fallback)
+		{
+			// Fallback to floor plane at origin (0, 0, 0) with Y-up normal (0, 1, 0):
+			const XMVECTOR rayOrigin = XMLoadFloat3(&pickRay.origin);
+			const XMVECTOR rayDir = XMVector3Normalize(XMLoadFloat3(&pickRay.direction));
+			const float oy = XMVectorGetY(rayOrigin);
+			const float dy = XMVectorGetY(rayDir);
+			if (std::abs(dy) > FLT_EPSILON)
+			{
+				const float t = -oy / dy;
+				if (t > 0.0f)
+				{
+					const XMVECTOR hitPos = rayOrigin + rayDir * t;
+					XMStoreFloat3(&result.position, hitPos);
+					result.position.y = 0.0f;
+					result.normal = XMFLOAT3(0, 1, 0);
+					result.distance = t;
+					XMStoreFloat4x4(&result.orientation, XMMatrixTranslation(result.position.x, result.position.y, result.position.z));
+				}
+			}
+		}
+		return result;
+	};
+
+	auto compute_vertex_dist = [&](const XMVECTOR& P, const XMVECTOR& worldCenter) -> float
+	{
+		if (screen_space)
+		{
+			const XMVECTOR clip = XMVector4Transform(XMVectorSetW(P, 1.0f), VP);
+			const float w = XMVectorGetW(clip);
+			if (w <= 0.0f)
+				return FLT_MAX;
+			const float ndc_z = XMVectorGetZ(clip) / w;
+			if (ndc_z < 0.0f || ndc_z > 1.0f)
+				return FLT_MAX;
+			const float sx = (XMVectorGetX(clip) / w * 0.5f + 0.5f) * logicalWidth;
+			const float sy = (-XMVectorGetY(clip) / w * 0.5f + 0.5f) * logicalHeight;
+			return wi::math::Distance(XMFLOAT2(sx, sy), pos);
+		}
+		return wi::math::Distance(P, worldCenter);
+	};
 
 	const XMVECTOR spline_p0 = strokes.empty() ? XMVectorSet(posNew.x, posNew.y, pressureNew, 0) : XMVectorSet(strokes[0].position.x, strokes[0].position.y, strokes[0].pressure, 0);
 	const XMVECTOR spline_p1 = strokes.size() < 2 ? spline_p0 : XMVectorSet(strokes[1].position.x, strokes[1].position.y, strokes[1].pressure, 0);
 	const XMVECTOR spline_p2 = strokes.size() < 3 ? spline_p1 : XMVectorSet(strokes[2].position.x, strokes[2].position.y, strokes[2].pressure, 0);
 	const XMVECTOR spline_p3 = strokes.size() < 4 ? spline_p2 : XMVectorSet(strokes[3].position.x, strokes[3].position.y, strokes[3].pressure, 0);
 
-	int substep_count = (int)std::ceil(wi::math::Distance(pos, posNew) / (radius * pressureNew));
-	substep_count = std::max(1, std::min(100, substep_count));
+	int substep_count = 1;
+	if (mode == MODE_TEXTURE || screen_space)
+	{
+		substep_count = (int)std::ceil(wi::math::Distance(pos, posNew) / std::max(1.0f, radius * pressureNew));
+		substep_count = std::max(1, std::min(100, substep_count));
+	}
+	else
+	{
+		const float pixel_step = std::max(4.0f, spacing);
+		substep_count = (int)std::ceil(wi::math::Distance(pos, posNew) / pixel_step);
+		substep_count = std::max(1, std::min(20, substep_count));
+	}
 
 	for (int substep = 0; substep < substep_count; ++substep)
 	{
@@ -476,7 +616,7 @@ void PaintToolWindow::UpdateData(float dt)
 		stroke_dist += wi::math::Distance(pos, pos_eval);
 		pos = pos_eval;
 		pressure = XMVectorGetZ(spline_p);
-		const float pressure_radius = radius * pressure;
+		const float pressure_radius = std::max(0.001f, radius * pressure);
 		bool pointer_moved = false;
 		if (stroke_dist >= spacing)
 		{
@@ -484,6 +624,7 @@ void PaintToolWindow::UpdateData(float dt)
 			stroke_dist = 0;
 		}
 		const bool painting = pointer_moved && strokes.size() >= stabilizer;
+		const Ray pickRay = (editor->renderPath != nullptr) ? wi::renderer::GetPickRay((long)pos.x, (long)pos.y, *editor->renderPath, camera) : editor->pickRay;
 
 		switch (mode)
 		{
@@ -491,8 +632,7 @@ void PaintToolWindow::UpdateData(float dt)
 			break;
 		case MODE_TEXTURE:
 		{
-			Ray pickRay = editor->pickRay;
-			brushIntersect = wi::scene::Pick(pickRay, ~0u, ~0u, scene);
+			brushIntersect = pick_target(pickRay, ~0u, false);
 
 			ObjectComponent* object = scene.objects.GetComponent(brushIntersect.entity);
 			if (object == nullptr || object->meshID == INVALID_ENTITY)
@@ -611,9 +751,8 @@ void PaintToolWindow::UpdateData(float dt)
 
 		case MODE_TERRAIN_MATERIAL:
 		{
-			Ray pickRay = editor->pickRay;
-			brushIntersect = wi::scene::Pick(pickRay, wi::enums::FILTER_TERRAIN, ~0u, scene);
-			if (brushIntersect.entity == INVALID_ENTITY)
+			brushIntersect = pick_target(pickRay, wi::enums::FILTER_TERRAIN, true);
+			if (brushIntersect.distance == FLT_MAX)
 				break;
 
 			const Sphere sphere = Sphere(brushIntersect.position, radius);
@@ -631,12 +770,18 @@ void PaintToolWindow::UpdateData(float dt)
 					}
 				}
 			}
+			if (terrain == nullptr && scene.terrains.GetCount() > 0)
+			{
+				terrain = &scene.terrains[0];
+			}
 			if (terrain == nullptr)
 				break;
 
 			for (auto& chunk : terrain->chunks)
 			{
 				auto& chunk_data = chunk.second;
+				if (filter_objects && selected_objects.count(chunk_data.entity) == 0)
+					continue;
 
 				const ObjectComponent* object = scene.objects.GetComponent(chunk_data.entity);
 				if (object == nullptr || object->meshID == INVALID_ENTITY)
@@ -710,9 +855,8 @@ void PaintToolWindow::UpdateData(float dt)
 		case MODE_VERTEXCOLOR:
 		case MODE_WIND:
 		{
-			Ray pickRay = editor->pickRay;
-			brushIntersect = wi::scene::Pick(pickRay, wi::enums::FILTER_OBJECT_ALL, ~0u, scene);
-			if (brushIntersect.entity == INVALID_ENTITY)
+			brushIntersect = pick_target(pickRay, wi::enums::FILTER_OBJECT_ALL, true);
+			if (!screen_space && brushIntersect.distance == FLT_MAX)
 				break;
 
 			const Sphere sphere = Sphere(brushIntersect.position, radius);
@@ -720,10 +864,21 @@ void PaintToolWindow::UpdateData(float dt)
 
 			for (size_t objectIndex = 0; objectIndex < scene.objects.GetCount(); ++objectIndex)
 			{
-				if (!sphere.intersects(scene.aabb_objects[objectIndex]))
+				Entity entity = scene.objects.GetEntity(objectIndex);
+				if (filter_objects && selected_objects.count(entity) == 0)
 					continue;
 
-				Entity entity = scene.objects.GetEntity(objectIndex);
+				if (screen_space)
+				{
+					if (!camera.frustum.CheckBoxFast(scene.aabb_objects[objectIndex]))
+						continue;
+				}
+				else
+				{
+					if (!sphere.intersects(scene.aabb_objects[objectIndex]))
+						continue;
+				}
+
 				ObjectComponent& object = scene.objects[objectIndex];
 				if (object.meshID == INVALID_ENTITY)
 					continue;
@@ -789,7 +944,7 @@ void PaintToolWindow::UpdateData(float dt)
 						if (armature == nullptr)
 						{
 							P = XMLoadFloat3(&mesh->vertex_positions[j]);
-							N = XMLoadFloat3(&mesh->vertex_normals[j]);
+							N = j < mesh->vertex_normals.size() ? XMLoadFloat3(&mesh->vertex_normals[j]) : XMVectorSet(0, 1, 0, 0);
 						}
 						else
 						{
@@ -801,7 +956,7 @@ void PaintToolWindow::UpdateData(float dt)
 						if (!backfaces && XMVectorGetX(XMVector3Dot(F, N)) > 0)
 							continue;
 
-						const float dist = wi::math::Distance(P, CENTER);
+						const float dist = compute_vertex_dist(P, CENTER);
 						if (dist <= pressure_radius)
 						{
 							RecordHistory(object.meshID);
@@ -831,7 +986,7 @@ void PaintToolWindow::UpdateData(float dt)
 					}
 				}
 
-				if (wireframe)
+				if (wireframe && substep == substep_count - 1)
 				{
 					uint32_t first_subset = 0;
 					uint32_t last_subset = 0;
@@ -842,9 +997,9 @@ void PaintToolWindow::UpdateData(float dt)
 						for (size_t j = 0; j < subset.indexCount; j += 3)
 						{
 							const uint32_t triangle[] = {
-								mesh->indices[j + 0],
-								mesh->indices[j + 1],
-								mesh->indices[j + 2],
+								mesh->indices[subset.indexOffset + j + 0],
+								mesh->indices[subset.indexOffset + j + 1],
+								mesh->indices[subset.indexOffset + j + 2],
 							};
 
 							const XMVECTOR P[arraysize(triangle)] = {
@@ -891,9 +1046,8 @@ void PaintToolWindow::UpdateData(float dt)
 		case MODE_SCULPTING_ADD:
 		case MODE_SCULPTING_SUBTRACT:
 		{
-			Ray pickRay = editor->pickRay;
-			brushIntersect = wi::scene::Pick(pickRay, terrain_only ? wi::enums::FILTER_TERRAIN : wi::enums::FILTER_OBJECT_ALL, ~0u, scene);
-			if (brushIntersect.entity == INVALID_ENTITY)
+			brushIntersect = pick_target(pickRay, terrain_only ? wi::enums::FILTER_TERRAIN : wi::enums::FILTER_OBJECT_ALL, true);
+			if (!screen_space && brushIntersect.distance == FLT_MAX)
 				break;
 
 			const Sphere sphere = Sphere(brushIntersect.position, radius);
@@ -901,10 +1055,21 @@ void PaintToolWindow::UpdateData(float dt)
 
 			for (size_t objectIndex = 0; objectIndex < scene.objects.GetCount(); ++objectIndex)
 			{
-				if (!sphere.intersects(scene.aabb_objects[objectIndex]))
+				Entity entity = scene.objects.GetEntity(objectIndex);
+				if (filter_objects && selected_objects.count(entity) == 0)
 					continue;
 
-				Entity entity = scene.objects.GetEntity(objectIndex);
+				if (screen_space)
+				{
+					if (!camera.frustum.CheckBoxFast(scene.aabb_objects[objectIndex]))
+						continue;
+				}
+				else
+				{
+					if (!sphere.intersects(scene.aabb_objects[objectIndex]))
+						continue;
+				}
+
 				ObjectComponent& object = scene.objects[objectIndex];
 				if (object.meshID == INVALID_ENTITY)
 					continue;
@@ -922,34 +1087,11 @@ void PaintToolWindow::UpdateData(float dt)
 					continue;
 
 				const XMMATRIX W = XMLoadFloat4x4(&transform->world);
-
-				XMVECTOR sculptDir;
-				AxisLock axis_lock = (AxisLock)axisCombo.GetItemUserData(axisCombo.GetSelected());
-				switch (axis_lock)
-				{
-				default:
-				case PaintToolWindow::AxisLock::Disabled:
-					if (sculpting_normal.x < FLT_EPSILON && sculpting_normal.y < FLT_EPSILON && sculpting_normal.z < FLT_EPSILON)
-					{
-						sculpting_normal = brushIntersect.normal;
-					}
-					sculptDir = XMVector3TransformNormal(XMVector3Normalize(XMLoadFloat3(&sculpting_normal)), XMMatrixInverse(nullptr, W));
-					break;
-				case PaintToolWindow::AxisLock::X:
-					sculpting_normal = XMFLOAT3(1, 0, 0);
-					sculptDir = XMLoadFloat3(&sculpting_normal);
-					break;
-				case PaintToolWindow::AxisLock::Y:
-					sculpting_normal = XMFLOAT3(0, 1, 0);
-					sculptDir = XMLoadFloat3(&sculpting_normal);
-					break;
-				case PaintToolWindow::AxisLock::Z:
-					sculpting_normal = XMFLOAT3(0, 0, 1);
-					sculptDir = XMLoadFloat3(&sculpting_normal);
-					break;
-				}
+				const XMMATRIX W_inv = XMMatrixInverse(nullptr, W);
+				const AxisLock axis_lock = (AxisLock)axisCombo.GetItemUserData(axisCombo.GetSelected());
 
 				bool rebuild = false;
+				XMVECTOR avgNormal = XMVectorZero();
 				if (painting)
 				{
 					sculpting_indices.clear();
@@ -961,7 +1103,7 @@ void PaintToolWindow::UpdateData(float dt)
 						if (armature == nullptr)
 						{
 							P = XMLoadFloat3(&mesh->vertex_positions[j]);
-							N = XMLoadFloat3(&mesh->vertex_normals[j]);
+							N = j < mesh->vertex_normals.size() ? XMLoadFloat3(&mesh->vertex_normals[j]) : XMVectorSet(0, 1, 0, 0);
 						}
 						else
 						{
@@ -974,11 +1116,12 @@ void PaintToolWindow::UpdateData(float dt)
 						if (!backfaces && dotN > 0)
 							continue;
 
-						const float dist = wi::math::Distance(P, CENTER);
+						const float dist = compute_vertex_dist(P, CENTER);
 						if (dist <= pressure_radius)
 						{
 							const float affection = amount * wi::math::SmoothStep(0, smoothness, 1 - dist / pressure_radius);
 							sculpting_indices.push_back({ j, affection });
+							avgNormal = XMVectorAdd(avgNormal, N);
 						}
 					}
 
@@ -1002,6 +1145,42 @@ void PaintToolWindow::UpdateData(float dt)
 
 					if (!sculpting_indices.empty())
 					{
+						XMVECTOR sculptDir;
+						switch (axis_lock)
+						{
+						default:
+						case PaintToolWindow::AxisLock::Disabled:
+							if (XMVectorGetX(XMVector3LengthSq(XMLoadFloat3(&sculpting_normal))) < FLT_EPSILON)
+							{
+								if (brushIntersect.entity != INVALID_ENTITY)
+								{
+									sculpting_normal = brushIntersect.normal;
+								}
+								else if (XMVectorGetX(XMVector3LengthSq(avgNormal)) >= FLT_EPSILON)
+								{
+									XMStoreFloat3(&sculpting_normal, XMVector3Normalize(avgNormal));
+								}
+								else
+								{
+									sculpting_normal = brushIntersect.normal;
+								}
+							}
+							sculptDir = XMVector3TransformNormal(XMVector3Normalize(XMLoadFloat3(&sculpting_normal)), W_inv);
+							break;
+						case PaintToolWindow::AxisLock::X:
+							sculpting_normal = XMFLOAT3(1, 0, 0);
+							sculptDir = XMLoadFloat3(&sculpting_normal);
+							break;
+						case PaintToolWindow::AxisLock::Y:
+							sculpting_normal = XMFLOAT3(0, 1, 0);
+							sculptDir = XMLoadFloat3(&sculpting_normal);
+							break;
+						case PaintToolWindow::AxisLock::Z:
+							sculpting_normal = XMFLOAT3(0, 0, 1);
+							sculptDir = XMLoadFloat3(&sculpting_normal);
+							break;
+						}
+
 						RecordHistory(object.meshID);
 						rebuild = true;
 
@@ -1041,7 +1220,7 @@ void PaintToolWindow::UpdateData(float dt)
 					}
 				}
 
-				if (wireframe)
+				if (wireframe && substep == substep_count - 1)
 				{
 					uint32_t first_subset = 0;
 					uint32_t last_subset = 0;
@@ -1052,9 +1231,9 @@ void PaintToolWindow::UpdateData(float dt)
 						for (size_t j = 0; j < subset.indexCount; j += 3)
 						{
 							const uint32_t triangle[] = {
-								mesh->indices[j + 0],
-								mesh->indices[j + 1],
-								mesh->indices[j + 2],
+								mesh->indices[subset.indexOffset + j + 0],
+								mesh->indices[subset.indexOffset + j + 1],
+								mesh->indices[subset.indexOffset + j + 2],
 							};
 							const XMVECTOR P[arraysize(triangle)] = {
 								XMVector3Transform(armature == nullptr ? XMLoadFloat3(&mesh->vertex_positions[triangle[0]]) : wi::scene::SkinVertex(*mesh, *armature, triangle[0]), W),
@@ -1071,7 +1250,13 @@ void PaintToolWindow::UpdateData(float dt)
 							tri.colorC.w = 0.8f;
 							wi::renderer::DrawTriangle(tri, true);
 						}
+					}
 
+					if (brushIntersect.distance < FLT_MAX)
+					{
+						XMVECTOR dirVis = XMVectorGetX(XMVector3LengthSq(XMLoadFloat3(&sculpting_normal))) >= FLT_EPSILON
+							? XMLoadFloat3(&sculpting_normal)
+							: XMLoadFloat3(&brushIntersect.normal);
 						wi::renderer::RenderableLine sculpt_dir_line;
 						sculpt_dir_line.color_start = XMFLOAT4(0, 1, 0, 1);
 						sculpt_dir_line.color_end = XMFLOAT4(0, 1, 0, 1);
@@ -1079,7 +1264,7 @@ void PaintToolWindow::UpdateData(float dt)
 						XMStoreFloat3(
 							&sculpt_dir_line.end,
 							XMLoadFloat3(&sculpt_dir_line.start) +
-							XMVector3Normalize(XMLoadFloat3(&sculpting_normal))
+							XMVector3Normalize(dirVis)
 						);
 						wi::renderer::DrawLine(sculpt_dir_line);
 					}
@@ -1096,9 +1281,8 @@ void PaintToolWindow::UpdateData(float dt)
 		case MODE_SOFTBODY_PINNING:
 		case MODE_SOFTBODY_PHYSICS:
 		{
-			Ray pickRay = editor->pickRay;
-			brushIntersect = wi::scene::Pick(pickRay, wi::enums::FILTER_OBJECT_ALL, ~0u, scene);
-			if (brushIntersect.entity == INVALID_ENTITY)
+			brushIntersect = pick_target(pickRay, wi::enums::FILTER_OBJECT_ALL, true);
+			if (!screen_space && brushIntersect.distance == FLT_MAX)
 				break;
 
 			const Sphere sphere = Sphere(brushIntersect.position, radius);
@@ -1106,10 +1290,21 @@ void PaintToolWindow::UpdateData(float dt)
 
 			for (size_t objectIndex = 0; objectIndex < scene.objects.GetCount(); ++objectIndex)
 			{
-				if (!sphere.intersects(scene.aabb_objects[objectIndex]))
+				Entity entity = scene.objects.GetEntity(objectIndex);
+				if (filter_objects && selected_objects.count(entity) == 0)
 					continue;
 
-				Entity entity = scene.objects.GetEntity(objectIndex);
+				if (screen_space)
+				{
+					if (!camera.frustum.CheckBoxFast(scene.aabb_objects[objectIndex]))
+						continue;
+				}
+				else
+				{
+					if (!sphere.intersects(scene.aabb_objects[objectIndex]))
+						continue;
+				}
+
 				ObjectComponent& object = scene.objects[objectIndex];
 				if (object.meshID == INVALID_ENTITY)
 					continue;
@@ -1129,7 +1324,7 @@ void PaintToolWindow::UpdateData(float dt)
 					{
 						XMVECTOR P = SkinVertex(*mesh, *softbody, (uint32_t)j);
 
-						const float dist = wi::math::Distance(P, CENTER);
+						const float dist = compute_vertex_dist(P, CENTER);
 						if (dist <= pressure_radius)
 						{
 							RecordHistory(object.meshID);
@@ -1140,49 +1335,51 @@ void PaintToolWindow::UpdateData(float dt)
 				}
 
 				// Visualizing:
-				const XMMATRIX W = XMLoadFloat4x4(&softbody->worldMatrix);
-				uint32_t first_subset = 0;
-				uint32_t last_subset = 0;
-				mesh->GetLODSubsetRange(0, first_subset, last_subset);
-				for (uint32_t subsetIndex = first_subset; subsetIndex < last_subset; ++subsetIndex)
+				if (substep == substep_count - 1)
 				{
-					const MeshComponent::MeshSubset& subset = mesh->subsets[subsetIndex];
-					for (size_t j = 0; j < subset.indexCount; j += 3)
+					uint32_t first_subset = 0;
+					uint32_t last_subset = 0;
+					mesh->GetLODSubsetRange(0, first_subset, last_subset);
+					for (uint32_t subsetIndex = first_subset; subsetIndex < last_subset; ++subsetIndex)
 					{
-						const uint32_t i0 = mesh->indices[j + 0];
-						const uint32_t i1 = mesh->indices[j + 1];
-						const uint32_t i2 = mesh->indices[j + 2];
-						const float weight0 = softbody->weights[i0];
-						const float weight1 = softbody->weights[i1];
-						const float weight2 = softbody->weights[i2];
-						XMVECTOR N0 = XMVectorZero(), N1 = XMVectorZero(), N2 = XMVectorZero();
-						wi::renderer::RenderableTriangle tri;
-						XMVECTOR P0 = SkinVertex(*mesh, *softbody, i0, &N0);
-						XMVECTOR P1 = SkinVertex(*mesh, *softbody, i1, &N1);
-						XMVECTOR P2 = SkinVertex(*mesh, *softbody, i2, &N2);
-						XMStoreFloat3(&tri.positionA, P0 + N0 * 0.01f);
-						XMStoreFloat3(&tri.positionB, P1 + N1 * 0.01f);
-						XMStoreFloat3(&tri.positionC, P2 + N2 * 0.01f);
-						if (weight0 == 0)
-							tri.colorA = XMFLOAT4(1, 1, 0, 1);
-						else
-							tri.colorA = XMFLOAT4(1, 1, 1, 1);
-						if (weight1 == 0)
-							tri.colorB = XMFLOAT4(1, 1, 0, 1);
-						else
-							tri.colorB = XMFLOAT4(1, 1, 1, 1);
-						if (weight2 == 0)
-							tri.colorC = XMFLOAT4(1, 1, 0, 1);
-						else
-							tri.colorC = XMFLOAT4(1, 1, 1, 1);
-						if (wireframe)
+						const MeshComponent::MeshSubset& subset = mesh->subsets[subsetIndex];
+						for (size_t j = 0; j < subset.indexCount; j += 3)
 						{
-							wi::renderer::DrawTriangle(tri, true);
-						}
-						if (weight0 == 0 && weight1 == 0 && weight2 == 0)
-						{
-							tri.colorA = tri.colorB = tri.colorC = XMFLOAT4(1, 0, 0, 0.8f);
-							wi::renderer::DrawTriangle(tri);
+							const uint32_t i0 = mesh->indices[subset.indexOffset + j + 0];
+							const uint32_t i1 = mesh->indices[subset.indexOffset + j + 1];
+							const uint32_t i2 = mesh->indices[subset.indexOffset + j + 2];
+							const float weight0 = softbody->weights[i0];
+							const float weight1 = softbody->weights[i1];
+							const float weight2 = softbody->weights[i2];
+							XMVECTOR N0 = XMVectorZero(), N1 = XMVectorZero(), N2 = XMVectorZero();
+							wi::renderer::RenderableTriangle tri;
+							XMVECTOR P0 = SkinVertex(*mesh, *softbody, i0, &N0);
+							XMVECTOR P1 = SkinVertex(*mesh, *softbody, i1, &N1);
+							XMVECTOR P2 = SkinVertex(*mesh, *softbody, i2, &N2);
+							XMStoreFloat3(&tri.positionA, P0 + N0 * 0.01f);
+							XMStoreFloat3(&tri.positionB, P1 + N1 * 0.01f);
+							XMStoreFloat3(&tri.positionC, P2 + N2 * 0.01f);
+							if (weight0 == 0)
+								tri.colorA = XMFLOAT4(1, 1, 0, 1);
+							else
+								tri.colorA = XMFLOAT4(1, 1, 1, 1);
+							if (weight1 == 0)
+								tri.colorB = XMFLOAT4(1, 1, 0, 1);
+							else
+								tri.colorB = XMFLOAT4(1, 1, 1, 1);
+							if (weight2 == 0)
+								tri.colorC = XMFLOAT4(1, 1, 0, 1);
+							else
+								tri.colorC = XMFLOAT4(1, 1, 1, 1);
+							if (wireframe)
+							{
+								wi::renderer::DrawTriangle(tri, true);
+							}
+							if (weight0 == 0 && weight1 == 0 && weight2 == 0)
+							{
+								tri.colorA = tri.colorB = tri.colorC = XMFLOAT4(1, 0, 0, 0.8f);
+								wi::renderer::DrawTriangle(tri);
+							}
 						}
 					}
 				}
@@ -1194,9 +1391,8 @@ void PaintToolWindow::UpdateData(float dt)
 		case MODE_HAIRPARTICLE_REMOVE_TRIANGLE:
 		case MODE_HAIRPARTICLE_LENGTH:
 		{
-			Ray pickRay = editor->pickRay;
-			brushIntersect = wi::scene::Pick(pickRay, wi::enums::FILTER_OBJECT_ALL, ~0u, scene);
-			if (brushIntersect.entity == INVALID_ENTITY)
+			brushIntersect = pick_target(pickRay, wi::enums::FILTER_OBJECT_ALL, true);
+			if (!screen_space && brushIntersect.distance == FLT_MAX)
 				break;
 
 			const Sphere sphere = Sphere(brushIntersect.position, radius);
@@ -1205,10 +1401,22 @@ void PaintToolWindow::UpdateData(float dt)
 			for (size_t i = 0; i < scene.hairs.GetCount(); ++i)
 			{
 				wi::HairParticleSystem& hair = scene.hairs[i];
-				if (hair.meshID == INVALID_ENTITY || !sphere.intersects(hair.aabb))
-					continue;
-
 				const Entity hairEntity = scene.hairs.GetEntity(i);
+				if (filter_hairs && selected_hairs.count(hairEntity) == 0)
+					continue;
+				if (hair.meshID == INVALID_ENTITY)
+					continue;
+				if (screen_space)
+				{
+					if (!camera.frustum.CheckBoxFast(hair.aabb))
+						continue;
+				}
+				else
+				{
+					if (!sphere.intersects(hair.aabb))
+						continue;
+				}
+
 				MeshComponent* mesh = scene.meshes.GetComponent(hair.meshID);
 				if (mesh == nullptr)
 					continue;
@@ -1229,7 +1437,7 @@ void PaintToolWindow::UpdateData(float dt)
 						if (armature == nullptr)
 						{
 							P = XMLoadFloat3(&mesh->vertex_positions[j]);
-							N = XMLoadFloat3(&mesh->vertex_normals[j]);
+							N = j < mesh->vertex_normals.size() ? XMLoadFloat3(&mesh->vertex_normals[j]) : XMVectorSet(0, 1, 0, 0);
 						}
 						else
 						{
@@ -1241,7 +1449,7 @@ void PaintToolWindow::UpdateData(float dt)
 						if (!backfaces && XMVectorGetX(XMVector3Dot(F, N)) > 0)
 							continue;
 
-						const float dist = wi::math::Distance(P, CENTER);
+						const float dist = compute_vertex_dist(P, CENTER);
 						if (dist <= pressure_radius)
 						{
 							RecordHistory(hairEntity);
@@ -1273,9 +1481,9 @@ void PaintToolWindow::UpdateData(float dt)
 
 				if (hair._flags & wi::HairParticleSystem::REBUILD_BUFFERS)
 				{
-					for (size_t i = 0; i < scene.terrains.GetCount(); ++i)
+					for (size_t ti = 0; ti < scene.terrains.GetCount(); ++ti)
 					{
-						for (auto& it : scene.terrains[i].chunks)
+						for (auto& it : scene.terrains[ti].chunks)
 						{
 							if (scene.Entity_IsDescendant(hairEntity, it.second.entity))
 							{
@@ -1299,7 +1507,7 @@ void PaintToolWindow::UpdateData(float dt)
 					}
 				}
 
-				if (wireframe)
+				if (wireframe && substep == substep_count - 1)
 				{
 					uint32_t first_subset = 0;
 					uint32_t last_subset = 0;
@@ -1310,9 +1518,9 @@ void PaintToolWindow::UpdateData(float dt)
 						for (size_t j = 0; j < subset.indexCount; j += 3)
 						{
 							const uint32_t triangle[] = {
-								mesh->indices[j + 0],
-								mesh->indices[j + 1],
-								mesh->indices[j + 2],
+								mesh->indices[subset.indexOffset + j + 0],
+								mesh->indices[subset.indexOffset + j + 1],
+								mesh->indices[subset.indexOffset + j + 2],
 							};
 							const XMVECTOR P[arraysize(triangle)] = {
 								XMVector3Transform(armature == nullptr ? XMLoadFloat3(&mesh->vertex_positions[triangle[0]]) : wi::scene::SkinVertex(*mesh, *armature, triangle[0]), W),
@@ -1400,6 +1608,10 @@ void PaintToolWindow::DrawBrush(const wi::Canvas& canvas, CommandList cmd) const
 	if (mode == MODE_DISABLED || mode == MODE_TEXTURE || wi::backlog::isActive())
 		return;
 
+	const bool screen_space = IsScreenSpace();
+	if (!screen_space && brushIntersect.distance == FLT_MAX)
+		return;
+
 	static bool shaders_loaded = false;
 	if (!shaders_loaded)
 	{
@@ -1416,9 +1628,9 @@ void PaintToolWindow::DrawBrush(const wi::Canvas& canvas, CommandList cmd) const
 	device->BindPipelineState(&pso, cmd);
 
 	const float brushRadius = radiusSlider.GetValue();
-	XMFLOAT4X4 brushMatrix = brushIntersect.orientation;
-
-	const XMMATRIX W = XMMatrixRotationY(rot) * XMMatrixScaling(brushRadius, brushRadius, brushRadius) * XMLoadFloat4x4(&brushMatrix);
+	const XMMATRIX W = screen_space
+		? (XMMatrixRotationZ(rot) * XMMatrixScaling(brushRadius, brushRadius, 1.0f) * XMMatrixTranslation(pos.x, pos.y, 0.0f))
+		: (XMMatrixRotationY(rot) * XMMatrixScaling(brushRadius, brushRadius, brushRadius) * XMLoadFloat4x4(&brushIntersect.orientation));
 
 	const uint32_t segmentCount = 36;
 	const uint32_t circle_triangleCount = segmentCount * 2;
@@ -1436,14 +1648,25 @@ void PaintToolWindow::DrawBrush(const wi::Canvas& canvas, CommandList cmd) const
 		float brightness = i % 2 == 0 ? 1.0f : 0.0f;
 		XMFLOAT4 color_inner = XMFLOAT4(brightness, brightness, brightness, 1);
 		XMFLOAT4 color_outer = XMFLOAT4(brightness, brightness, brightness, 0);
-		Vertex verts[] = {
-			{XMFLOAT4(std::sin(angle0) * radius, 0, std::cos(angle0) * radius, 1), color_inner},
-			{XMFLOAT4(std::sin(angle1) * radius, 0, std::cos(angle1) * radius, 1), color_inner},
-			{XMFLOAT4(std::sin(angle0) * radius_outer, 0, std::cos(angle0) * radius_outer, 1), color_outer},
-			{XMFLOAT4(std::sin(angle0) * radius_outer, 0, std::cos(angle0) * radius_outer, 1), color_outer},
-			{XMFLOAT4(std::sin(angle1) * radius_outer, 0, std::cos(angle1) * radius_outer, 1), color_outer},
-			{XMFLOAT4(std::sin(angle1) * radius, 0, std::cos(angle1) * radius, 1), color_inner},
-		};
+		Vertex verts[6];
+		if (screen_space)
+		{
+			verts[0] = { XMFLOAT4(std::sin(angle0) * radius, std::cos(angle0) * radius, 0, 1), color_inner };
+			verts[1] = { XMFLOAT4(std::sin(angle1) * radius, std::cos(angle1) * radius, 0, 1), color_inner };
+			verts[2] = { XMFLOAT4(std::sin(angle0) * radius_outer, std::cos(angle0) * radius_outer, 0, 1), color_outer };
+			verts[3] = { XMFLOAT4(std::sin(angle0) * radius_outer, std::cos(angle0) * radius_outer, 0, 1), color_outer };
+			verts[4] = { XMFLOAT4(std::sin(angle1) * radius_outer, std::cos(angle1) * radius_outer, 0, 1), color_outer };
+			verts[5] = { XMFLOAT4(std::sin(angle1) * radius, std::cos(angle1) * radius, 0, 1), color_inner };
+		}
+		else
+		{
+			verts[0] = { XMFLOAT4(std::sin(angle0) * radius, 0, std::cos(angle0) * radius, 1), color_inner };
+			verts[1] = { XMFLOAT4(std::sin(angle1) * radius, 0, std::cos(angle1) * radius, 1), color_inner };
+			verts[2] = { XMFLOAT4(std::sin(angle0) * radius_outer, 0, std::cos(angle0) * radius_outer, 1), color_outer };
+			verts[3] = { XMFLOAT4(std::sin(angle0) * radius_outer, 0, std::cos(angle0) * radius_outer, 1), color_outer };
+			verts[4] = { XMFLOAT4(std::sin(angle1) * radius_outer, 0, std::cos(angle1) * radius_outer, 1), color_outer };
+			verts[5] = { XMFLOAT4(std::sin(angle1) * radius, 0, std::cos(angle1) * radius, 1), color_inner };
+		}
 		for (auto& x : verts)
 		{
 			XMStoreFloat4(&x.position, XMVector3Transform(XMLoadFloat4(&x.position), W));
@@ -1465,7 +1688,15 @@ void PaintToolWindow::DrawBrush(const wi::Canvas& canvas, CommandList cmd) const
 	device->BindVertexBuffers(vbs, 0, arraysize(vbs), strides, offsets, cmd);
 
 	MiscCB sb;
-	XMStoreFloat4x4(&sb.g_xTransform, camera.GetViewProjection());
+	if (screen_space)
+	{
+		const XMMATRIX proj = editor->renderPath != nullptr ? editor->renderPath->GetProjection() : canvas.GetProjection();
+		XMStoreFloat4x4(&sb.g_xTransform, proj);
+	}
+	else
+	{
+		XMStoreFloat4x4(&sb.g_xTransform, camera.GetViewProjection());
+	}
 	sb.g_xColor = XMFLOAT4(1, 1, 1, 1);
 	device->BindDynamicConstantBuffer(sb, CBSLOT_RENDERER_MISC, cmd);
 	device->Draw(vertexCount, 0, cmd);
@@ -1479,6 +1710,60 @@ PaintToolWindow::MODE PaintToolWindow::GetMode() const
 	if (!IsVisible())
 		return MODE_DISABLED;
 	return (MODE)modeComboBox.GetSelectedUserdata();
+}
+
+PaintToolWindow::PaintSpace PaintToolWindow::GetPaintSpace() const
+{
+	return (PaintSpace)spaceComboBox.GetSelectedUserdata();
+}
+
+bool PaintToolWindow::IsVertexPaintMode(MODE mode) const
+{
+	switch (mode)
+	{
+	case MODE_VERTEXCOLOR:
+	case MODE_SCULPTING_ADD:
+	case MODE_SCULPTING_SUBTRACT:
+	case MODE_SOFTBODY_PINNING:
+	case MODE_SOFTBODY_PHYSICS:
+	case MODE_HAIRPARTICLE_ADD_TRIANGLE:
+	case MODE_HAIRPARTICLE_REMOVE_TRIANGLE:
+	case MODE_HAIRPARTICLE_LENGTH:
+	case MODE_WIND:
+		return true;
+	default:
+		return false;
+	}
+}
+
+bool PaintToolWindow::IsScreenSpace() const
+{
+	return IsVertexPaintMode(GetMode()) && GetPaintSpace() == PaintSpace::Screen;
+}
+
+void PaintToolWindow::RefreshRadiusSlider()
+{
+	const MODE mode = (MODE)modeComboBox.GetSelectedUserdata();
+	if (mode == MODE_TEXTURE)
+	{
+		radiusSlider.SetRange(1, 200);
+		radiusSlider.SetValue(texture_paint_radius);
+	}
+	else if (mode == MODE_TERRAIN_MATERIAL)
+	{
+		radiusSlider.SetRange(1, 100);
+		radiusSlider.SetValue(terrain_paint_radius);
+	}
+	else if (IsVertexPaintMode(mode) && GetPaintSpace() == PaintSpace::Screen)
+	{
+		radiusSlider.SetRange(1, 200);
+		radiusSlider.SetValue(screen_paint_radius);
+	}
+	else
+	{
+		radiusSlider.SetRange(0.01f, 10);
+		radiusSlider.SetValue(vertex_paint_radius);
+	}
 }
 
 void PaintToolWindow::WriteHistoryData(Entity entity, wi::Archive& archive, CommandList cmd)
@@ -1862,6 +2147,7 @@ void PaintToolWindow::ResizeLayout()
 	layout.margin_left = 110;
 
 	layout.add(modeComboBox);
+	layout.add(spaceComboBox);
 	layout.add_fullwidth(infoLabel);
 	layout.add_fullwidth(colorPicker);
 	layout.add(radiusSlider);

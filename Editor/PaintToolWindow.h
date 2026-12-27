@@ -24,6 +24,9 @@ class PaintToolWindow : public wi::gui::Window
 	};
 	wi::vector<SculptingIndex> sculpting_indices;
 	XMFLOAT3 sculpting_normal = XMFLOAT3(0, 0, 0);
+	wi::vector<wi::scene::PickResult> pick_results;
+	wi::unordered_set<wi::ecs::Entity> selected_objects;
+	wi::unordered_set<wi::ecs::Entity> selected_hairs;
 
 	wi::Resource brushTex;
 	wi::Resource revealTex;
@@ -60,6 +63,7 @@ public:
 	wi::gui::Button brushTextureButton;
 	wi::gui::Button revealTextureButton;
 	wi::gui::ComboBox axisCombo;
+	wi::gui::ComboBox spaceComboBox;
 
 	void UpdateData(float dt);
 	void DrawBrush(const wi::Canvas& canvas, wi::graphics::CommandList cmd) const;
@@ -92,11 +96,22 @@ public:
 		Z
 	};
 
+	enum class PaintSpace
+	{
+		World,
+		Screen
+	};
+	PaintSpace GetPaintSpace() const;
+	bool IsVertexPaintMode(MODE mode) const;
+	bool IsScreenSpace() const;
+	void RefreshRadiusSlider();
+
 	std::deque<wi::gui::Button> terrain_material_buttons;
 	size_t terrain_material_layer = 0;
 
 	float texture_paint_radius = 50;
 	float vertex_paint_radius = 0.1f;
+	float screen_paint_radius = 50;
 	float terrain_paint_radius = 5;
 
 	wi::Archive* currentHistory = nullptr;

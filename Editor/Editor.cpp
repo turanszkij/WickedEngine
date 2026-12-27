@@ -1414,7 +1414,7 @@ void EditorComponent::Load()
 		ss += "Color grading reference: " + GetInputString(EditorActions::COLOR_GRADING_REFERENCE) + " (color grading palette reference will be displayed in top left corner)\n";
 		ss += "Focus on selected: " + GetInputString(EditorActions::FOCUS_ON_SELECTION) + " button, this will make the camera jump to selection.\n";
 		ss += "Inspector mode: " + GetInputString(EditorActions::INSPECTOR_MODE) + " button (hold), hovered entity information will be displayed near mouse position.\n";
-		ss += "Place Instances: " + GetInputString(EditorActions::PLACE_INSTANCES) + " (place clipboard onto clicked surface)\n";
+		ss += "Place Instances: " + GetInputString(EditorActions::PLACE_INSTANCES) + " (place clipboard onto clicked surface; hold Alt for full non-instanced copies)\n";
 		ss += "Ragdoll and physics impulse tester: Hold " + GetInputString(EditorActions::RAGDOLL_AND_PHYSICS_IMPULSE_TESTER) + " and click on ragdoll or rigid body physics entity with middle mouse.\n";
 		ss += "Add new node to spline: " + GetInputString(EditorActions::ADD_TO_SPLINE) + " while a spline is selected.\n";
 		ss += "Script Console / backlog: HOME button\n";
@@ -2010,13 +2010,17 @@ void EditorComponent::Update(float dt)
 
 		const bool mouse_in_viewport = viewport3D_hitbox.intersects(XMFLOAT2(currentMouse.x, currentMouse.y));
 
+		const bool is_ctrl_down = wi::input::Down(wi::input::KEYBOARD_BUTTON_LCONTROL) || wi::input::Down(wi::input::KEYBOARD_BUTTON_RCONTROL);
+		const bool is_shift_down = wi::input::Down(wi::input::KEYBOARD_BUTTON_LSHIFT) || wi::input::Down(wi::input::KEYBOARD_BUTTON_RSHIFT);
+		const bool is_alt_down = wi::input::Down(wi::input::KEYBOARD_BUTTON_ALT) || wi::input::Down(wi::input::KEYBOARD_BUTTON_ALTGR);
+
 		// This check whether pressing left mouse can modify selection:
 		const bool leftmouse_select =
 			!translator.IsInteracting() && // translator shouldn't be active
 			paintToolWnd.GetMode() == PaintToolWindow::MODE::MODE_DISABLED && // paint tool shouldn't be active
 			(!componentsWnd.decalWnd.IsEnabled() || !componentsWnd.decalWnd.placementCheckBox.GetCheck()) && // decal placement shouldn't be active
-			!(wi::input::Down(wi::input::KEYBOARD_BUTTON_LCONTROL) && wi::input::Down(wi::input::KEYBOARD_BUTTON_LSHIFT)) && // instance placement shouldn't be active
-			!wi::input::Down(wi::input::KEYBOARD_BUTTON_ALT) &&
+			!(is_ctrl_down && is_shift_down) && // instance placement shouldn't be active
+			!is_alt_down &&
 			mouse_in_viewport &&
 			wi::input::Press(wi::input::MOUSE_BUTTON_LEFT);
 
@@ -2025,7 +2029,8 @@ void EditorComponent::Update(float dt)
 			!translator.IsInteracting() &&
 			paintToolWnd.GetMode() == PaintToolWindow::MODE::MODE_DISABLED &&
 			(!componentsWnd.decalWnd.IsEnabled() || !componentsWnd.decalWnd.placementCheckBox.GetCheck()) &&
-			wi::input::Down(wi::input::KEYBOARD_BUTTON_ALT) &&
+			!(is_ctrl_down && is_shift_down) && // Ctrl+Shift+Alt is full-copy object placement
+			is_alt_down &&
 			mouse_in_viewport &&
 			wi::input::Press(wi::input::MOUSE_BUTTON_LEFT);
 
@@ -3108,78 +3113,179 @@ void EditorComponent::Update(float dt)
 		}
 
 		// Paste
-		if (CheckInput(EditorActions::PASTE_ACTION))
+		if (CheckInput(EditorActions::PASTE_ACTION) && clipboard.IsOpen() && clipboard.GetSize() > 0)
 		{
-			wi::Archive& archive = AdvanceHistory();
-			archive << HISTORYOP_ADD;
-			RecordSelection(archive);
-
-			ClearSelected();
-
 			EntitySerializer seri;
 			clipboard.SetReadModeAndResetPos(true);
-			size_t count;
+			size_t count = 0;
 			clipboard >> count;
-			wi::vector<Entity> addedEntities;
-			for (size_t i = 0; i < count; ++i)
+			if (count > 0)
 			{
-				wi::scene::PickResult picked;
-				picked.entity = scene.Entity_Serialize(clipboard, seri, INVALID_ENTITY, Scene::EntitySerializeFlags::RECURSIVE);
-				AddSelected(picked);
-				addedEntities.push_back(picked.entity);
+				wi::Archive& archive = AdvanceHistory();
+				archive << HISTORYOP_ADD;
+				RecordSelection(archive);
+
+				ClearSelected();
+
+				wi::vector<Entity> addedEntities;
+				for (size_t i = 0; i < count; ++i)
+				{
+					wi::scene::PickResult picked;
+					picked.entity = scene.Entity_Serialize(clipboard, seri, INVALID_ENTITY, Scene::EntitySerializeFlags::RECURSIVE);
+					AddSelected(picked);
+					addedEntities.push_back(picked.entity);
+				}
+
+				RecordSelection(archive);
+				RecordEntity(archive, addedEntities);
+
+				componentsWnd.RefreshEntityTree();
 			}
-
-			RecordSelection(archive);
-			RecordEntity(archive, addedEntities);
-
-			componentsWnd.RefreshEntityTree();
 		}
 
-		// Duplicate/Put Instances
-		if (CheckInput(EditorActions::PLACE_INSTANCES))
+		// Duplicate/Put Instances (Ctrl+Shift = instanced, Ctrl+Shift+Alt = full copy)
+		if (CheckInput(EditorActions::PLACE_INSTANCES) &&
+			paintToolWnd.GetMode() == PaintToolWindow::MODE::MODE_DISABLED &&
+			viewport3D_hitbox.intersects(XMFLOAT2(wi::input::GetPointer().x, wi::input::GetPointer().y)) &&
+			clipboard.IsOpen() && clipboard.GetSize() > 0)
 		{
-			wi::vector<Entity> addedEntities;
-			EntitySerializer seri;
-			clipboard.SetReadModeAndResetPos(true);
-			size_t count;
-			clipboard >> count;
-			for (size_t i = 0; i < count; ++i)
+			XMFLOAT3 place_position = hovered.position;
+			bool has_place_position = (hovered.entity != INVALID_ENTITY && scene.objects.Contains(hovered.entity));
+			if (!has_place_position)
 			{
-				Entity entity = scene.Entity_Serialize(clipboard, seri, INVALID_ENTITY, Scene::EntitySerializeFlags::RECURSIVE | Scene::EntitySerializeFlags::KEEP_INTERNAL_ENTITY_REFERENCES);
-				const HierarchyComponent* hier = scene.hierarchy.GetComponent(entity);
-				if (hier != nullptr)
+				// Try picking scene objects directly (in case a non-object icon was hovered):
+				wi::scene::PickResult surface_pick = wi::scene::Pick(pickRay, wi::enums::FILTER_OBJECT_ALL, ~0u, scene);
+				if (surface_pick.entity != INVALID_ENTITY)
 				{
-					scene.Component_Detach(entity);
+					place_position = surface_pick.position;
+					has_place_position = true;
 				}
-				TransformComponent* transform = scene.transforms.GetComponent(entity);
-				if (transform != nullptr)
+				else
 				{
-					transform->translation_local = {};
+					// Fallback to floor plane at origin (0, 0, 0), Y-up:
+					const XMVECTOR rayOrigin = XMLoadFloat3(&pickRay.origin);
+					const XMVECTOR rayDir = XMVector3Normalize(XMLoadFloat3(&pickRay.direction));
+					const float oy = XMVectorGetY(rayOrigin);
+					const float dy = XMVectorGetY(rayDir);
+					if (std::abs(dy) > FLT_EPSILON)
+					{
+						const float t = -oy / dy;
+						if (t > 0.0f)
+						{
+							XMStoreFloat3(&place_position, rayOrigin + rayDir * t);
+							place_position.y = 0.0f;
+							has_place_position = true;
+						}
+					}
+				}
+			}
+
+			if (has_place_position)
+			{
+				const bool full_copy = wi::input::Down(wi::input::KEYBOARD_BUTTON_ALT) || wi::input::Down(wi::input::KEYBOARD_BUTTON_ALTGR);
+				wi::vector<Entity> addedEntities;
+				wi::unordered_map<Entity, Entity> duplicated_meshes;
+				EntitySerializer seri;
+				clipboard.SetReadModeAndResetPos(true);
+				size_t count = 0;
+				clipboard >> count;
+				for (size_t i = 0; i < count; ++i)
+				{
+					Entity entity = scene.Entity_Serialize(clipboard, seri, INVALID_ENTITY, Scene::EntitySerializeFlags::RECURSIVE | Scene::EntitySerializeFlags::KEEP_INTERNAL_ENTITY_REFERENCES);
+
+					// Collect placed root + descendants to resolve instanced vs full-copy meshes:
+					wi::vector<Entity> placed_entities;
+					placed_entities.push_back(entity);
+					for (size_t hi = 0; hi < scene.hierarchy.GetCount(); ++hi)
+					{
+						const Entity child = scene.hierarchy.GetEntity(hi);
+						if (scene.Entity_IsDescendant(child, entity))
+						{
+							placed_entities.push_back(child);
+						}
+					}
+
+					for (Entity e : placed_entities)
+					{
+						ObjectComponent* object = scene.objects.GetComponent(e);
+						if (object == nullptr || object->meshID == INVALID_ENTITY)
+							continue;
+
+						if (full_copy)
+						{
+							auto remap_it = seri.remap.find(object->meshID);
+							if (remap_it != seri.remap.end() && scene.meshes.Contains(remap_it->second))
+							{
+								object->meshID = remap_it->second;
+							}
+							else if (auto dup_it = duplicated_meshes.find(object->meshID); dup_it != duplicated_meshes.end())
+							{
+								object->meshID = dup_it->second;
+							}
+							else if (const MeshComponent* orig_mesh = scene.meshes.GetComponent(object->meshID))
+							{
+								Entity new_mesh_entity = CreateEntity();
+								MeshComponent& new_mesh = scene.meshes.Create(new_mesh_entity);
+								new_mesh = *orig_mesh;
+								new_mesh.CreateRenderData();
+								if (const NameComponent* orig_name = scene.names.GetComponent(object->meshID))
+								{
+									scene.names.Create(new_mesh_entity) = orig_name->name;
+								}
+								scene.Component_Attach(new_mesh_entity, e);
+								duplicated_meshes[object->meshID] = new_mesh_entity;
+								object->meshID = new_mesh_entity;
+							}
+						}
+						else
+						{
+							// Instanced placement: drop any unused duplicate mesh component on the object entity itself:
+							if (object->meshID != e && scene.meshes.Contains(e))
+							{
+								scene.meshes.Remove(e);
+							}
+						}
+					}
+
+					const HierarchyComponent* hier = scene.hierarchy.GetComponent(entity);
+					const Entity parentID = hier != nullptr ? hier->parentID : INVALID_ENTITY;
+					if (parentID != INVALID_ENTITY)
+					{
+						scene.Component_Detach(entity);
+					}
+					TransformComponent* transform = scene.transforms.GetComponent(entity);
+					if (transform != nullptr)
+					{
+						transform->translation_local = {};
 #if 0
-					// orient around surface normal:
-					transform->MatrixTransform(hovered.orientation);
+						// orient around surface normal:
+						transform->MatrixTransform(hovered.orientation);
 #else
-					// orient in random vertical rotation only:
-					transform->RotateRollPitchYaw(XMFLOAT3(0, wi::random::GetRandom(XM_PI), 0));
-					transform->Translate(hovered.position);
+						// orient in random vertical rotation only:
+						transform->RotateRollPitchYaw(XMFLOAT3(0, wi::random::GetRandom(XM_2PI), 0));
+						transform->Translate(place_position);
 #endif
-					transform->UpdateTransform();
+						transform->UpdateTransform();
+					}
+					if (parentID != INVALID_ENTITY)
+					{
+						scene.Component_Attach(entity, parentID);
+					}
+					addedEntities.push_back(entity);
 				}
-				if (hier != nullptr)
+
+				if (!addedEntities.empty())
 				{
-					scene.Component_Attach(entity, hier->parentID);
-				}
-				addedEntities.push_back(entity);
-				}
+					wi::Archive& archive = AdvanceHistory();
+					archive << HISTORYOP_ADD;
+					// because selection didn't change here, we record same selection state twice, it's not a bug:
+					RecordSelection(archive);
+					RecordSelection(archive);
+					RecordEntity(archive, addedEntities);
 
-			wi::Archive& archive = AdvanceHistory();
-			archive << HISTORYOP_ADD;
-			// because selection didn't change here, we record same selection state twice, it's not a bug:
-			RecordSelection(archive);
-			RecordSelection(archive);
-			RecordEntity(archive, addedEntities);
-
-			componentsWnd.RefreshEntityTree();
+					componentsWnd.RefreshEntityTree();
+				}
+			}
 		}
 
 		// Undo
