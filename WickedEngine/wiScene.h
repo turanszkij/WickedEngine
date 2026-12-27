@@ -199,6 +199,11 @@ namespace wi::scene
 			wi::graphics::GPUBuffer probe_buffer;
 			wi::graphics::Texture depth_texture;
 
+			// Each axis needs at least one interval between adjacent probes.
+			bool HasValidGrid() const
+			{
+				return grid_dimensions.x >= 2 && grid_dimensions.y >= 2 && grid_dimensions.z >= 2;
+			}
 			void Serialize(wi::Archive& archive);
 		} ddgi;
 
