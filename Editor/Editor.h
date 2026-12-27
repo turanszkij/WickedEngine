@@ -20,6 +20,8 @@ public:
 	Editor* main = nullptr;
 
 	wi::gui::Button newSceneButton;
+	wi::gui::ComboBox sceneListCombo;
+	int firstVisibleScene = 0;
 
 	wi::gui::ComboBox newEntityCombo;
 

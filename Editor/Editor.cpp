@@ -676,6 +676,19 @@ void EditorComponent::Load()
 		});
 	topmenuWnd.AddWidget(&newSceneButton);
 
+	sceneListCombo.Create("");
+	sceneListCombo.SetLocalizationEnabled(wi::gui::LocalizationEnabled::Tooltip);
+	sceneListCombo.SetTooltip("Search open scenes");
+	sceneListCombo.SetDropArrowEnabled(false);
+	sceneListCombo.SetFixedDropWidth(260);
+	sceneListCombo.SetInvalidSelectionText(ICON_FA_LIST);
+	sceneListCombo.SetShadowRadius(0);
+	sceneListCombo.SetVisible(false);
+	sceneListCombo.OnSelect([this](wi::gui::EventArgs args) {
+		SetCurrentScene(args.iValue);
+	});
+	topmenuWnd.AddWidget(&sceneListCombo);
+
 	enum NEW_THING
 	{
 		NEW_TRANSFORM,
@@ -6566,27 +6579,57 @@ void EditorComponent::UpdateDynamicWidgets()
 	playButton.SetSize(XMFLOAT2(wid_idle * 0.75f, hei));
 	playButton.SetPos(XMFLOAT2(stopButton.GetPos().x - playButton.GetSize().x - padding, y));
 
+	// Keep the scene strip to the left of the playback controls.
+	const float closeWidth = hei + 2 * topmenuWnd.GetShadowRadius() + padding;
+	const float fullStride = 105 + closeWidth;
+	const float buttonSize = 22;
+	const float available = std::max(0.0f, playButton.GetPos().x - padding);
+	const int sceneCount = (int)scenes.size();
+	const bool overflow = sceneCount * fullStride + buttonSize > available;
+	const float reserved = buttonSize + (overflow ? buttonSize + padding : 0);
+	const float tabSpace = std::max(0.0f, available - reserved);
+	// On narrow windows, shrink the active tab before losing its close button.
+	const float tabStride = std::clamp(tabSpace, closeWidth, fullStride);
+	const float tabWidth = tabStride - closeWidth;
+	const int visibleCount = std::min(sceneCount, int(tabSpace / tabStride));
+
+	// Move the visible range only when the active tab would fall outside it.
+	if (visibleCount > 0)
+	{
+		firstVisibleScene = std::clamp(firstVisibleScene, std::max(0, current_scene - visibleCount + 1),
+			std::min(current_scene, sceneCount - visibleCount));
+	}
+
 	float ofs = 0;
-	wid_idle = 105;
-	float mid = 0;
-	for (int i = 0; i < int(scenes.size()); ++i)
+	for (int i = 0; i < sceneCount; ++i)
 	{
 		auto& editorscene = scenes[i];
+		const bool visible = i >= firstVisibleScene && i < firstVisibleScene + visibleCount;
+		editorscene->tabSelectButton.SetVisible(visible && tabWidth >= buttonSize);
+		editorscene->tabCloseButton.SetVisible(visible);
+		if (!visible)
+			continue;
+
 		editorscene->tabSelectButton.SetShadowRadius(topmenuWnd.GetShadowRadius());
 		editorscene->tabCloseButton.SetShadowRadius(topmenuWnd.GetShadowRadius());
-		editorscene->tabSelectButton.SetSize(XMFLOAT2(wid_idle, hei));
+		editorscene->tabSelectButton.SetSize(XMFLOAT2(tabWidth, hei));
 		editorscene->tabCloseButton.SetSize(XMFLOAT2(hei, hei));
 		editorscene->tabSelectButton.SetPos(XMFLOAT2(ofs, y));
-		ofs += editorscene->tabSelectButton.GetSize().x + editorscene->tabSelectButton.GetShadowRadius();
-		editorscene->tabCloseButton.SetPos(XMFLOAT2(ofs, y));
-		ofs += editorscene->tabCloseButton.GetSize().x + editorscene->tabCloseButton.GetShadowRadius();
-		ofs += padding;
-		mid = editorscene->tabSelectButton.GetPos().y + editorscene->tabSelectButton.GetSize().y * 0.5f;
+		editorscene->tabCloseButton.SetPos(XMFLOAT2(ofs + tabWidth + topmenuWnd.GetShadowRadius(), y));
+		ofs += tabStride;
 	}
-	hei = 22;
+	const float buttonY = y + (hei - buttonSize) * 0.5f;
+	sceneListCombo.SetVisible(overflow && available >= buttonSize);
+	if (sceneListCombo.IsVisible())
+	{
+		sceneListCombo.SetSize(XMFLOAT2(buttonSize, buttonSize));
+		sceneListCombo.SetPos(XMFLOAT2(ofs, buttonY));
+		ofs += buttonSize + padding;
+	}
+	newSceneButton.SetVisible(ofs + buttonSize <= available);
 	newSceneButton.SetShadowRadius(0);
-	newSceneButton.SetSize(XMFLOAT2(hei, hei));
-	newSceneButton.SetPos(XMFLOAT2(ofs, mid - hei * 0.5f));
+	newSceneButton.SetSize(XMFLOAT2(buttonSize, buttonSize));
+	newSceneButton.SetPos(XMFLOAT2(ofs, buttonY));
 
 	hei = 24;
 	padding = 8;
@@ -6868,6 +6911,7 @@ void EditorComponent::SetCurrentScene(int index)
 }
 void EditorComponent::RefreshSceneList()
 {
+	sceneListCombo.ClearItems();
 	generalWnd.RefreshTheme();
 	for (int i = 0; i < int(scenes.size()); ++i)
 	{
@@ -6911,6 +6955,7 @@ void EditorComponent::RefreshSceneList()
 		}
 
 		editorscene->tabSelectButton.SetText(tabText);
+		sceneListCombo.AddItem(std::to_string(i + 1) + ". " + tabText);
 
 		editorscene->tabSelectButton.OnClick([this, i](wi::gui::EventArgs args) {
 			SetCurrentScene(i);
