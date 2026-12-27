@@ -1655,6 +1655,80 @@ void ImportModel_GLTF(const std::string& fileName, Scene& scene)
 			}
 
 
+			// All primitives of the mesh are appended to the same morph targets, so the data of previous primitives must be kept:
+			auto append_morph = [&](const tinygltf::Accessor& accessor, wi::vector<XMFLOAT3>& values, wi::vector<uint32_t>& sparse_indices) {
+				const auto& sparse = accessor.sparse;
+				if (sparse.isSparse && sparse_indices.empty())
+				{
+					// Previous primitives were not sparse, their values need indices from now on:
+					for (size_t j = 0; j < values.size(); ++j)
+					{
+						sparse_indices.push_back((uint32_t)j);
+					}
+				}
+
+				const bool indexed = sparse.isSparse || !sparse_indices.empty();
+				const size_t valueOffset = indexed ? values.size() : vertexOffset;
+
+				if (accessor.bufferView >= 0)
+				{
+					// Values for every vertex of the primitive (these are the base values if the accessor is also sparse):
+					const tinygltf::BufferView& bufferView = state.gltfModel.bufferViews[accessor.bufferView];
+					const tinygltf::Buffer& buffer = state.gltfModel.buffers[bufferView.buffer];
+					const uint8_t* data = buffer.data.data() + accessor.byteOffset + bufferView.byteOffset;
+					const int stride = accessor.ByteStride(bufferView);
+
+					values.resize(valueOffset + accessor.count);
+					for (size_t j = 0; j < accessor.count; ++j)
+					{
+						values[valueOffset + j] = *(const XMFLOAT3*)(data + j * stride);
+						if (indexed)
+						{
+							sparse_indices.push_back(uint32_t(vertexOffset + j));
+						}
+					}
+				}
+
+				if (sparse.isSparse)
+				{
+					const tinygltf::BufferView& sparse_indices_view = state.gltfModel.bufferViews[sparse.indices.bufferView];
+					const tinygltf::BufferView& sparse_values_view = state.gltfModel.bufferViews[sparse.values.bufferView];
+					const tinygltf::Buffer& sparse_indices_buffer = state.gltfModel.buffers[sparse_indices_view.buffer];
+					const tinygltf::Buffer& sparse_values_buffer = state.gltfModel.buffers[sparse_values_view.buffer];
+					const uint8_t* sparse_indices_data = sparse_indices_buffer.data.data() + sparse.indices.byteOffset + sparse_indices_view.byteOffset;
+					const uint8_t* sparse_values_data = sparse_values_buffer.data.data() + sparse.values.byteOffset + sparse_values_view.byteOffset;
+
+					for (int s = 0; s < sparse.count; ++s)
+					{
+						uint32_t index = 0;
+						switch (sparse.indices.componentType)
+						{
+						default:
+						case TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE:
+							index = sparse_indices_data[s];
+							break;
+						case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT:
+							index = ((const uint16_t*)sparse_indices_data)[s];
+							break;
+						case TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT:
+							index = ((const uint32_t*)sparse_indices_data)[s];
+							break;
+						}
+
+						const XMFLOAT3& value = ((const XMFLOAT3*)sparse_values_data)[s];
+						if (accessor.bufferView >= 0)
+						{
+							values[valueOffset + index] = value; // override base value
+						}
+						else
+						{
+							values.push_back(value);
+							sparse_indices.push_back(vertexOffset + index);
+						}
+					}
+				}
+			};
+
 			mesh.morph_targets.resize(prim.targets.size());
 			for (size_t i = 0; i < prim.targets.size(); i++)
 			{
@@ -1668,117 +1742,11 @@ void ImportModel_GLTF(const std::string& fileName, Scene& scene)
 
 					if (!attr_name.compare("POSITION"))
 					{
-						if (accessor.sparse.isSparse)
-						{
-							auto& sparse = accessor.sparse;
-							const tinygltf::BufferView& sparse_indices_view = state.gltfModel.bufferViews[sparse.indices.bufferView];
-							const tinygltf::BufferView& sparse_values_view = state.gltfModel.bufferViews[sparse.values.bufferView];
-							const tinygltf::Buffer& sparse_indices_buffer = state.gltfModel.buffers[sparse_indices_view.buffer];
-							const tinygltf::Buffer& sparse_values_buffer = state.gltfModel.buffers[sparse_values_view.buffer];
-							const uint8_t* sparse_indices_data = sparse_indices_buffer.data.data() + sparse.indices.byteOffset + sparse_indices_view.byteOffset;
-							const uint8_t* sparse_values_data = sparse_values_buffer.data.data() + sparse.values.byteOffset + sparse_values_view.byteOffset;
-							morph_target.vertex_positions.resize(sparse.count);
-							morph_target.sparse_indices_positions.resize(sparse.count);
-
-							switch (sparse.indices.componentType)
-							{
-							default:
-							case TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE:
-								for (int s = 0; s < sparse.count; ++s)
-								{
-									morph_target.sparse_indices_positions[s] = vertexOffset + sparse_indices_data[s];
-									morph_target.vertex_positions[s] = ((const XMFLOAT3*)sparse_values_data)[s];
-								}
-								break;
-							case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT:
-								for (int s = 0; s < sparse.count; ++s)
-								{
-									morph_target.sparse_indices_positions[s] = vertexOffset + ((const uint16_t*)sparse_indices_data)[s];
-									morph_target.vertex_positions[s] = ((const XMFLOAT3*)sparse_values_data)[s];
-								}
-								break;
-							case TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT:
-								for (int s = 0; s < sparse.count; ++s)
-								{
-									morph_target.sparse_indices_positions[s] = vertexOffset + ((const uint32_t*)sparse_indices_data)[s];
-									morph_target.vertex_positions[s] = ((const XMFLOAT3*)sparse_values_data)[s];
-								}
-								break;
-							}
-						}
-						else
-						{
-							const tinygltf::BufferView& bufferView = state.gltfModel.bufferViews[accessor.bufferView];
-							const tinygltf::Buffer& buffer = state.gltfModel.buffers[bufferView.buffer];
-
-							int stride = accessor.ByteStride(bufferView);
-							size_t vertexCount = accessor.count;
-
-							const unsigned char* data = buffer.data.data() + accessor.byteOffset + bufferView.byteOffset;
-
-							morph_target.vertex_positions.resize(vertexOffset + vertexCount);
-							for (size_t j = 0; j < vertexCount; ++j)
-							{
-								morph_target.vertex_positions[vertexOffset + j] = ((XMFLOAT3*)data)[j];
-							}
-						}
+						append_morph(accessor, morph_target.vertex_positions, morph_target.sparse_indices_positions);
 					}
 					else if (!attr_name.compare("NORMAL"))
 					{
-						if (accessor.sparse.isSparse)
-						{
-							auto& sparse = accessor.sparse;
-							const tinygltf::BufferView& sparse_indices_view = state.gltfModel.bufferViews[sparse.indices.bufferView];
-							const tinygltf::BufferView& sparse_values_view = state.gltfModel.bufferViews[sparse.values.bufferView];
-							const tinygltf::Buffer& sparse_indices_buffer = state.gltfModel.buffers[sparse_indices_view.buffer];
-							const tinygltf::Buffer& sparse_values_buffer = state.gltfModel.buffers[sparse_values_view.buffer];
-							const uint8_t* sparse_indices_data = sparse_indices_buffer.data.data() + sparse.indices.byteOffset + sparse_indices_view.byteOffset;
-							const uint8_t* sparse_values_data = sparse_values_buffer.data.data() + sparse.values.byteOffset + sparse_values_view.byteOffset;
-							morph_target.vertex_normals.resize(sparse.count);
-							morph_target.sparse_indices_normals.resize(sparse.count);
-
-							switch (sparse.indices.componentType)
-							{
-							default:
-							case TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE:
-								for (int s = 0; s < sparse.count; ++s)
-								{
-									morph_target.sparse_indices_normals[s] = vertexOffset + sparse_indices_data[s];
-									morph_target.vertex_normals[s] = ((const XMFLOAT3*)sparse_values_data)[s];
-								}
-								break;
-							case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT:
-								for (int s = 0; s < sparse.count; ++s)
-								{
-									morph_target.sparse_indices_normals[s] = vertexOffset + ((const uint16_t*)sparse_indices_data)[s];
-									morph_target.vertex_normals[s] = ((const XMFLOAT3*)sparse_values_data)[s];
-								}
-								break;
-							case TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT:
-								for (int s = 0; s < sparse.count; ++s)
-								{
-									morph_target.sparse_indices_normals[s] = vertexOffset + ((const uint32_t*)sparse_indices_data)[s];
-									morph_target.vertex_normals[s] = ((const XMFLOAT3*)sparse_values_data)[s];
-								}
-								break;
-							}
-						}
-						else
-						{
-							const tinygltf::BufferView& bufferView = state.gltfModel.bufferViews[accessor.bufferView];
-							const tinygltf::Buffer& buffer = state.gltfModel.buffers[bufferView.buffer];
-
-							int stride = accessor.ByteStride(bufferView);
-							size_t vertexCount = accessor.count;
-
-							const unsigned char* data = buffer.data.data() + accessor.byteOffset + bufferView.byteOffset;
-
-							morph_target.vertex_normals.resize(vertexOffset + vertexCount);
-							for (size_t j = 0; j < vertexCount; ++j)
-							{
-								morph_target.vertex_normals[vertexOffset + j] = ((XMFLOAT3*)data)[j];
-							}
-						}
+						append_morph(accessor, morph_target.vertex_normals, morph_target.sparse_indices_normals);
 					}
 				}
 			}
