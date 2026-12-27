@@ -202,6 +202,7 @@ void ImportModel_OBJ(const std::string& fileName, Scene& scene)
 
 			wi::unordered_map<int, int> registered_materialIndices = {};
 			wi::unordered_map<index_and_mat, uint32_t> uniqueVertices = {};
+			wi::vector<wi::vector<uint32_t>> subset_indices; // a material can be used again later in the file, so the indices are gathered per subset first
 
 			for (size_t i = 0; i < shape.mesh.indices.size(); i += 3)
 			{
@@ -252,7 +253,7 @@ void ImportModel_OBJ(const std::string& fileName, Scene& scene)
 						registered_materialIndices[materialIndex] = (int)mesh.subsets.size();
 						mesh.subsets.push_back(MeshComponent::MeshSubset());
 						mesh.subsets.back().materialID = materialLibrary[materialIndex];
-						mesh.subsets.back().indexOffset = (uint32_t)mesh.indices.size();
+						subset_indices.emplace_back();
 					}
 
 					if (transform_to_LH)
@@ -269,8 +270,17 @@ void ImportModel_OBJ(const std::string& fileName, Scene& scene)
 						mesh.vertex_normals.push_back(nor);
 						mesh.vertex_uvset_0.push_back(tex);
 					}
-					mesh.indices.push_back(uniqueVertices[im]);
-					mesh.subsets.back().indexCount++;
+					subset_indices[registered_materialIndices[materialIndex]].push_back(uniqueVertices[im]);
+				}
+			}
+
+			for (size_t i = 0; i < mesh.subsets.size(); ++i)
+			{
+				mesh.subsets[i].indexOffset = (uint32_t)mesh.indices.size();
+				mesh.subsets[i].indexCount = (uint32_t)subset_indices[i].size();
+				for (uint32_t index : subset_indices[i])
+				{
+					mesh.indices.push_back(index);
 				}
 			}
 			mesh.CreateRenderData();
