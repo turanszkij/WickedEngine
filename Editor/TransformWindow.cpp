@@ -4,6 +4,50 @@
 using namespace wi::ecs;
 using namespace wi::scene;
 
+namespace
+{
+	// Stage the whole edit before committing, so an invalid value can't leave a partial selection.
+	template<typename Edit>
+	void EditLocalTransforms(EditorComponent& editor, Entity active, bool multi, Edit edit)
+	{
+		auto& transforms = editor.GetCurrentScene().transforms;
+		wi::unordered_set<Entity> seen;
+		wi::vector<std::pair<Entity, TransformComponent>> changes;
+		for (auto& pick : editor.translator.selected)
+		{
+			if ((!multi && pick.entity != active) || !seen.insert(pick.entity).second)
+				continue;
+			auto* transform = transforms.GetComponent(pick.entity);
+			if (!transform)
+				continue;
+			auto next = *transform;
+			if (!edit(next))
+				return;
+			if (XMVector3Equal(XMLoadFloat3(&next.translation_local), XMLoadFloat3(&transform->translation_local)) &&
+				XMVector3Equal(XMLoadFloat3(&next.scale_local), XMLoadFloat3(&transform->scale_local)) &&
+				XMVector4Equal(XMLoadFloat4(&next.rotation_local), XMLoadFloat4(&transform->rotation_local)))
+				continue;
+			changes.emplace_back(pick.entity, next);
+		}
+		if (changes.empty())
+			return;
+
+		auto& archive = editor.AdvanceHistory();
+		archive << EditorComponent::HISTORYOP_LOCAL_TRANSFORMS;
+		archive << changes.size();
+		EntitySerializer seri;
+		for (auto& change : changes)
+		{
+			auto* transform = transforms.GetComponent(change.first);
+			archive << change.first;
+			transform->Serialize(archive, seri);
+			*transform = change.second;
+			transform->SetDirty();
+			transform->Serialize(archive, seri);
+		}
+	}
+}
+
 void TransformWindow::Create(EditorComponent* _editor)
 {
 	editor = _editor;
@@ -31,6 +75,53 @@ void TransformWindow::Create(EditorComponent* _editor)
 	float siz = 50;
 	float hei = 20;
 	float wid = 200;
+
+	const char* parts[] = { "Transform", "Position", "Rotation", "Scale" };
+	copyTransform.Create("");
+	copyTransform.SetInvalidSelectionText("Copy");
+	copyTransform.SetTooltip("Copy local values from the active entity");
+	pasteTransform.Create("");
+	pasteTransform.SetInvalidSelectionText("Paste");
+	pasteTransform.SetTooltip("Paste local values onto all selected transforms");
+	pasteTransform.SetEnabled(false);
+	for (int i = ALL; i <= SCALE; ++i)
+		copyTransform.AddItem(parts[i], i);
+	copyTransform.OnSelect([this](wi::gui::EventArgs args) {
+		copyTransform.SetSelectedWithoutCallback(-1);
+		const auto* source = editor->GetCurrentScene().transforms.GetComponent(entity);
+		if (!source)
+			return;
+		copiedTransform = *source;
+		copiedPart = args.iValue;
+		pasteTransform.ClearItems();
+		for (int i = ALL; i <= SCALE; ++i)
+		{
+			if (copiedPart == ALL || copiedPart == i)
+				pasteTransform.AddItem(copyTransform.GetItemText(i), i);
+		}
+		pasteTransform.SetEnabled(true);
+	});
+	pasteTransform.OnSelect([this](wi::gui::EventArgs args) {
+		pasteTransform.SetSelectedWithoutCallback(-1);
+		const auto part = args.userdata;
+		if (copiedPart < 0 || (copiedPart != ALL && part != (uint64_t)copiedPart))
+			return;
+		EditLocalTransforms(*editor, entity, true, [this, part](TransformComponent& t) {
+			if (part == ALL || part == POSITION)
+				t.translation_local = copiedTransform.translation_local;
+			if (part == ALL || part == ROTATION)
+				t.rotation_local = copiedTransform.rotation_local;
+			if (part == ALL || part == SCALE)
+				t.scale_local = copiedTransform.scale_local;
+			return true;
+		});
+	});
+	for (auto* combo : { &copyTransform, &pasteTransform })
+	{
+		combo->SetSize(XMFLOAT2(100, hei));
+		combo->SetFixedDropWidth(146);
+		AddWidget(combo);
+	}
 
 	clearButton.Create("Clear Transform");
 	clearButton.SetTooltip("Reset transform to identity");
@@ -585,6 +676,7 @@ void TransformWindow::SetEntity(Entity entity)
 		suInput.SetValue(transform->scale_local.x);
 
 		SetEnabled(true);
+		pasteTransform.SetEnabled(copiedPart >= 0);
 	}
 	else
 	{
@@ -597,6 +689,10 @@ void TransformWindow::ResizeLayout()
 	wi::gui::Window::ResizeLayout();
 	layout.margin_left = 80;
 
+	const float half = (layout.width - 3 * layout.padding) * 0.5f;
+	copyTransform.SetSize(XMFLOAT2(half, 20));
+	pasteTransform.SetSize(XMFLOAT2(half, 20));
+	layout.add_right(copyTransform, pasteTransform);
 	layout.add_fullwidth(clearButton);
 	layout.add_fullwidth(moveToEditorCameraButton);
 

@@ -5592,6 +5592,26 @@ void EditorComponent::ConsumeHistoryOperation(bool undo)
 
 			}
 			break;
+		case HISTORYOP_LOCAL_TRANSFORMS:
+			{
+				size_t count;
+				archive >> count;
+				EntitySerializer seri;
+				for (size_t i = 0; i < count; ++i)
+				{
+					Entity id;
+					TransformComponent before, after;
+					archive >> id;
+					before.Serialize(archive, seri);
+					after.Serialize(archive, seri);
+					if (auto* transform = scene.transforms.GetComponent(id))
+					{
+						*transform = undo ? before : after;
+						transform->SetDirty();
+					}
+				}
+			}
+			break;
 		case HISTORYOP_COMPONENT_DATA:
 			{
 				Scene before, after;

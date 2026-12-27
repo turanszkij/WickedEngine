@@ -188,6 +188,7 @@ public:
 		HISTORYOP_COMPONENT_DATA,	// generic component data changed
 		HISTORYOP_PAINTTOOL,		// paint tool interaction
 		HISTORYOP_ADD_TO_SPLINE,	// Spline node added
+		HISTORYOP_LOCAL_TRANSFORMS,
 		HISTORYOP_NONE
 	};
 
