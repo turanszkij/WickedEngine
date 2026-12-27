@@ -6896,6 +6896,20 @@ void EditorComponent::RefreshSceneList()
 			tabText = tabText + " *";
 		}
 
+		if (i == current_scene && main->window != nullptr)
+		{
+			const std::string title = tabText + " - " + wi::helper::StringRemoveTrailingWhitespaces(exe_customization.name_padded);
+#if defined(PLATFORM_WINDOWS_DESKTOP)
+			std::wstring wideTitle;
+			wi::helper::StringConvert(title, wideTitle);
+			SetWindowTextW(main->window, wideTitle.c_str());
+#elif defined(SDL2) || defined(SDL3)
+			SDL_SetWindowTitle(main->window, title.c_str());
+#elif defined(PLATFORM_MACOS)
+			wi::apple::SetWindowTitle(main->window, title.c_str());
+#endif
+		}
+
 		editorscene->tabSelectButton.SetText(tabText);
 
 		editorscene->tabSelectButton.OnClick([this, i](wi::gui::EventArgs args) {
