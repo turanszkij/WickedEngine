@@ -14356,7 +14356,10 @@ void Postprocess_RTDiffuse(
 	{
 		device->EventBegin("RTDiffuse - ray trace", cmd);
 
-		device->BindComputeShader(&shaders[CSTYPE_POSTPROCESS_RTDIFFUSE], cmd);
+		if (res.bindTraceShader != nullptr)
+			res.bindTraceShader(cmd, res.traceUserdata);
+		else
+			device->BindComputeShader(&shaders[CSTYPE_POSTPROCESS_RTDIFFUSE], cmd);
 
 		device->PushConstants(&postprocess, sizeof(postprocess), cmd);
 

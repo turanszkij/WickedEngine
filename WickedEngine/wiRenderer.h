@@ -665,6 +665,10 @@ namespace wi::renderer
 	);
 	struct RTDiffuseResources
 	{
+		// Optional per-view trace kernel. Bind the shader and its extra inputs here.
+		// The renderer supplies PostProcess constants and u0 (8x4 threads), then denoises as usual.
+		void (*bindTraceShader)(wi::graphics::CommandList cmd, const void* userdata) = nullptr;
+		const void* traceUserdata = nullptr;
 		mutable int frame = 0;
 		PostProcessQuality quality = PostProcessQuality::Medium;
 		wi::graphics::Texture texture_rayIndirectDiffuse;
