@@ -173,47 +173,72 @@ void TransformWindow::Create(EditorComponent* _editor)
 	});
 	AddWidget(&moveToEditorCameraButton);
 
+	// Absolute edits target the inspector entity. Relative edits use each selection's own value.
+	auto editField = [this](auto apply) {
+		return [this, apply](const wi::gui::EventArgs& args) {
+			const std::string& text = args.sValue;
+			const size_t start = text.find_first_not_of(" \t");
+			if (start == std::string::npos)
+				return;
+			const bool relative = start + 1 < text.size() && text[start + 1] == '=';
+			const char op = relative ? text[start] : '=';
+			double value;
+			if (!wi::gui::TextInputField::EvaluateArithmetic(text.substr(start + (relative ? 2 : 0)), value) ||
+				(op == '/' && value == 0) || (relative && op == '='))
+				return;
+
+			EditLocalTransforms(*editor, entity, relative, [&](TransformComponent& t) {
+				return apply(t, [=](float& field) {
+					double result = value;
+					switch (op)
+					{
+					case '+': result = field + value; break;
+					case '-': result = field - value; break;
+					case '*': result = field * value; break;
+					case '/': result = field / value; break;
+					case '=': break;
+					default: return false;
+					}
+					if (!std::isfinite(result) || std::abs(result) > FLT_MAX)
+						return false;
+					field = (float)result;
+					return true;
+				});
+			});
+		};
+	};
+	auto editDegrees = [editField](float XMFLOAT3::*axis) {
+		return editField([axis](TransformComponent& t, auto update) {
+			auto angles = wi::math::QuaternionToRollPitchYaw(t.rotation_local);
+			float degrees = XMConvertToDegrees(angles.*axis);
+			if (!update(degrees))
+				return false;
+			angles.*axis = XMConvertToRadians(degrees);
+			XMStoreFloat4(&t.rotation_local, XMQuaternionNormalize(XMQuaternionRotationRollPitchYaw(angles.x, angles.y, angles.z)));
+			return true;
+		});
+	};
+
 	txInput.Create("");
 	txInput.SetValue(0);
 	txInput.SetDescription("Position: ");
 	txInput.SetPos(XMFLOAT2(x, y += step));
 	txInput.SetSize(XMFLOAT2(siz, hei));
-	txInput.OnInputAccepted([this](wi::gui::EventArgs args) {
-		TransformComponent* transform = editor->GetCurrentScene().transforms.GetComponent(entity);
-		if (transform != nullptr)
-		{
-			transform->translation_local.x = args.fValue;
-			transform->SetDirty();
-		}
-	});
+	txInput.OnInputAccepted(editField([](TransformComponent& t, auto update) { return update(t.translation_local.x); }));
 	AddWidget(&txInput);
 
 	tyInput.Create("");
 	tyInput.SetValue(0);
 	tyInput.SetPos(XMFLOAT2(x, y += step));
 	tyInput.SetSize(XMFLOAT2(siz, hei));
-	tyInput.OnInputAccepted([this](wi::gui::EventArgs args) {
-		TransformComponent* transform = editor->GetCurrentScene().transforms.GetComponent(entity);
-		if (transform != nullptr)
-		{
-			transform->translation_local.y = args.fValue;
-			transform->SetDirty();
-		}
-		});
+	tyInput.OnInputAccepted(editField([](TransformComponent& t, auto update) { return update(t.translation_local.y); }));
 	AddWidget(&tyInput);
 
 	tzInput.Create("");
 	tzInput.SetValue(0);
 	tzInput.SetPos(XMFLOAT2(x, y += step));
 	tzInput.SetSize(XMFLOAT2(siz, hei));
-	tzInput.OnInputAccepted([this](wi::gui::EventArgs args) {
-		TransformComponent* transform = editor->GetCurrentScene().transforms.GetComponent(entity);
-		if (transform != nullptr)
-		{
-			transform->translation_local.z = args.fValue;
-			transform->SetDirty();
-		}
-		});
+	tzInput.OnInputAccepted(editField([](TransformComponent& t, auto update) { return update(t.translation_local.z); }));
 	AddWidget(&tzInput);
 
 	x = 250;
@@ -224,42 +249,21 @@ void TransformWindow::Create(EditorComponent* _editor)
 	sxInput.SetDescription("Scale: ");
 	sxInput.SetPos(XMFLOAT2(x, y));
 	sxInput.SetSize(XMFLOAT2(siz, hei));
-	sxInput.OnInputAccepted([this](wi::gui::EventArgs args) {
-		TransformComponent* transform = editor->GetCurrentScene().transforms.GetComponent(entity);
-		if (transform != nullptr)
-		{
-			transform->scale_local.x = args.fValue;
-			transform->SetDirty();
-		}
-		});
+	sxInput.OnInputAccepted(editField([](TransformComponent& t, auto update) { return update(t.scale_local.x); }));
 	AddWidget(&sxInput);
 
 	syInput.Create("");
 	syInput.SetValue(1);
 	syInput.SetPos(XMFLOAT2(x, y += step));
 	syInput.SetSize(XMFLOAT2(siz, hei));
-	syInput.OnInputAccepted([this](wi::gui::EventArgs args) {
-		TransformComponent* transform = editor->GetCurrentScene().transforms.GetComponent(entity);
-		if (transform != nullptr)
-		{
-			transform->scale_local.y = args.fValue;
-			transform->SetDirty();
-		}
-		});
+	syInput.OnInputAccepted(editField([](TransformComponent& t, auto update) { return update(t.scale_local.y); }));
 	AddWidget(&syInput);
 
 	szInput.Create("");
 	szInput.SetValue(1);
 	szInput.SetPos(XMFLOAT2(x, y += step));
 	szInput.SetSize(XMFLOAT2(siz, hei));
-	szInput.OnInputAccepted([this](wi::gui::EventArgs args) {
-		TransformComponent* transform = editor->GetCurrentScene().transforms.GetComponent(entity);
-		if (transform != nullptr)
-		{
-			transform->scale_local.z = args.fValue;
-			transform->SetDirty();
-		}
-		});
+	szInput.OnInputAccepted(editField([](TransformComponent& t, auto update) { return update(t.scale_local.z); }));
 	AddWidget(&szInput);
 
 	suInput.Create("");
@@ -267,16 +271,9 @@ void TransformWindow::Create(EditorComponent* _editor)
 	suInput.SetValue(1);
 	suInput.SetPos(XMFLOAT2(x, y += step));
 	suInput.SetSize(XMFLOAT2(siz, hei));
-	suInput.OnInputAccepted([this](wi::gui::EventArgs args) {
-		TransformComponent* transform = editor->GetCurrentScene().transforms.GetComponent(entity);
-		if (transform != nullptr)
-		{
-			transform->scale_local.x = args.fValue;
-			transform->scale_local.y = args.fValue;
-			transform->scale_local.z = args.fValue;
-			transform->SetDirty();
-		}
-		});
+	suInput.OnInputAccepted(editField([](TransformComponent& t, auto update) {
+		return update(t.scale_local.x) && update(t.scale_local.y) && update(t.scale_local.z);
+	}));
 	AddWidget(&suInput);
 
 	x = xx;
@@ -289,19 +286,7 @@ void TransformWindow::Create(EditorComponent* _editor)
 	rollInput.SetTooltip("Roll (in degrees)\n Note: Euler angle rotations can result in precision loss from quaternion conversion!");
 	rollInput.SetPos(XMFLOAT2(x, y += step));
 	rollInput.SetSize(XMFLOAT2(siz, hei));
-	rollInput.OnInputAccepted([this](wi::gui::EventArgs args) {
-		TransformComponent* transform = editor->GetCurrentScene().transforms.GetComponent(entity);
-		if (transform != nullptr)
-		{
-			float roll = float(std::atof(rollInput.GetValue().c_str())) / 180.0f * XM_PI;
-			float pitch = float(std::atof(pitchInput.GetValue().c_str())) / 180.0f * XM_PI;
-			float yaw = float(std::atof(yawInput.GetValue().c_str())) / 180.0f * XM_PI;
-			XMVECTOR Q = XMQuaternionRotationRollPitchYaw(roll, pitch, yaw);
-			Q = XMQuaternionNormalize(Q);
-			XMStoreFloat4(&transform->rotation_local, Q);
-			transform->SetDirty();
-		}
-		});
+	rollInput.OnInputAccepted(editDegrees(&XMFLOAT3::x));
 	AddWidget(&rollInput);
 
 	pitchInput.Create("");
@@ -309,19 +294,7 @@ void TransformWindow::Create(EditorComponent* _editor)
 	pitchInput.SetTooltip("Pitch (in degrees)\n Note: Euler angle rotations can result in precision loss from quaternion conversion!");
 	pitchInput.SetPos(XMFLOAT2(x, y += step));
 	pitchInput.SetSize(XMFLOAT2(siz, hei));
-	pitchInput.OnInputAccepted([this](wi::gui::EventArgs args) {
-		TransformComponent* transform = editor->GetCurrentScene().transforms.GetComponent(entity);
-		if (transform != nullptr)
-		{
-			float roll = float(std::atof(rollInput.GetValue().c_str())) / 180.0f * XM_PI;
-			float pitch = float(std::atof(pitchInput.GetValue().c_str())) / 180.0f * XM_PI;
-			float yaw = float(std::atof(yawInput.GetValue().c_str())) / 180.0f * XM_PI;
-			XMVECTOR Q = XMQuaternionRotationRollPitchYaw(roll, pitch, yaw);
-			Q = XMQuaternionNormalize(Q);
-			XMStoreFloat4(&transform->rotation_local, Q);
-			transform->SetDirty();
-		}
-		});
+	pitchInput.OnInputAccepted(editDegrees(&XMFLOAT3::y));
 	AddWidget(&pitchInput);
 
 	yawInput.Create("");
@@ -329,19 +302,7 @@ void TransformWindow::Create(EditorComponent* _editor)
 	yawInput.SetTooltip("Yaw (in degrees)\n Note: Euler angle rotations can result in precision loss from quaternion conversion!");
 	yawInput.SetPos(XMFLOAT2(x, y += step));
 	yawInput.SetSize(XMFLOAT2(siz, hei));
-	yawInput.OnInputAccepted([this](wi::gui::EventArgs args) {
-		TransformComponent* transform = editor->GetCurrentScene().transforms.GetComponent(entity);
-		if (transform != nullptr)
-		{
-			float roll = float(std::atof(rollInput.GetValue().c_str())) / 180.0f * XM_PI;
-			float pitch = float(std::atof(pitchInput.GetValue().c_str())) / 180.0f * XM_PI;
-			float yaw = float(std::atof(yawInput.GetValue().c_str())) / 180.0f * XM_PI;
-			XMVECTOR Q = XMQuaternionRotationRollPitchYaw(roll, pitch, yaw);
-			Q = XMQuaternionNormalize(Q);
-			XMStoreFloat4(&transform->rotation_local, Q);
-			transform->SetDirty();
-		}
-		});
+	yawInput.OnInputAccepted(editDegrees(&XMFLOAT3::z));
 	AddWidget(&yawInput);
 
 	x = 250;
@@ -353,15 +314,7 @@ void TransformWindow::Create(EditorComponent* _editor)
 	rxInput.SetTooltip("Rotation Quaternion.X");
 	rxInput.SetPos(XMFLOAT2(x, y += step));
 	rxInput.SetSize(XMFLOAT2(siz, hei));
-	rxInput.OnInputAccepted([this](wi::gui::EventArgs args) {
-		TransformComponent* transform = editor->GetCurrentScene().transforms.GetComponent(entity);
-		if (transform != nullptr)
-		{
-			transform->rotation_local.x = args.fValue;
-			XMStoreFloat4(&transform->rotation_local, XMLoadFloat4(&transform->rotation_local));
-			transform->SetDirty();
-		}
-		});
+	rxInput.OnInputAccepted(editField([](TransformComponent& t, auto update) { return update(t.rotation_local.x); }));
 	AddWidget(&rxInput);
 
 	ryInput.Create("");
@@ -369,15 +322,7 @@ void TransformWindow::Create(EditorComponent* _editor)
 	ryInput.SetTooltip("Rotation Quaternion.Y");
 	ryInput.SetPos(XMFLOAT2(x, y += step));
 	ryInput.SetSize(XMFLOAT2(siz, hei));
-	ryInput.OnInputAccepted([this](wi::gui::EventArgs args) {
-		TransformComponent* transform = editor->GetCurrentScene().transforms.GetComponent(entity);
-		if (transform != nullptr)
-		{
-			transform->rotation_local.y = args.fValue;
-			XMStoreFloat4(&transform->rotation_local, XMLoadFloat4(&transform->rotation_local));
-			transform->SetDirty();
-		}
-		});
+	ryInput.OnInputAccepted(editField([](TransformComponent& t, auto update) { return update(t.rotation_local.y); }));
 	AddWidget(&ryInput);
 
 	rzInput.Create("");
@@ -385,15 +330,7 @@ void TransformWindow::Create(EditorComponent* _editor)
 	rzInput.SetTooltip("Rotation Quaternion.Z");
 	rzInput.SetPos(XMFLOAT2(x, y += step));
 	rzInput.SetSize(XMFLOAT2(siz, hei));
-	rzInput.OnInputAccepted([this](wi::gui::EventArgs args) {
-		TransformComponent* transform = editor->GetCurrentScene().transforms.GetComponent(entity);
-		if (transform != nullptr)
-		{
-			transform->rotation_local.z = args.fValue;
-			XMStoreFloat4(&transform->rotation_local, XMLoadFloat4(&transform->rotation_local));
-			transform->SetDirty();
-		}
-		});
+	rzInput.OnInputAccepted(editField([](TransformComponent& t, auto update) { return update(t.rotation_local.z); }));
 	AddWidget(&rzInput);
 
 	rwInput.Create("");
@@ -401,15 +338,7 @@ void TransformWindow::Create(EditorComponent* _editor)
 	rwInput.SetTooltip("Rotation Quaternion.W");
 	rwInput.SetPos(XMFLOAT2(x, y += step));
 	rwInput.SetSize(XMFLOAT2(siz, hei));
-	rwInput.OnInputAccepted([this](wi::gui::EventArgs args) {
-		TransformComponent* transform = editor->GetCurrentScene().transforms.GetComponent(entity);
-		if (transform != nullptr)
-		{
-			transform->rotation_local.w = args.fValue;
-			XMStoreFloat4(&transform->rotation_local, XMLoadFloat4(&transform->rotation_local));
-			transform->SetDirty();
-		}
-		});
+	rwInput.OnInputAccepted(editField([](TransformComponent& t, auto update) { return update(t.rotation_local.w); }));
 	AddWidget(&rwInput);
 
 
@@ -417,6 +346,12 @@ void TransformWindow::Create(EditorComponent* _editor)
 	y += step * 0.5f;
 
 	x = 250;
+
+	for (auto* input : { &txInput, &tyInput, &tzInput, &sxInput, &syInput, &szInput, &suInput,
+		&rollInput, &pitchInput, &yawInput, &rxInput, &ryInput, &rzInput, &rwInput })
+	{
+		input->SetTooltip(input->GetTooltip() + " Relative edit on selection: +=5, -=2, *=2 or /=2");
+	}
 
 	snapScaleInput.Create("");
 	snapScaleInput.SetValue(1);

@@ -538,6 +538,7 @@ namespace wi::gui
 	public:
 		void Create(const std::string& name);
 
+		static bool EvaluateArithmetic(const std::string& str, double& result);
 		void SetValue(const std::string& newValue);
 		void SetValue(int newValue);
 		void SetValue(float newValue);
