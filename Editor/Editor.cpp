@@ -719,6 +719,7 @@ void EditorComponent::Load()
 		NEW_METADATA,
 		NEW_CONSTRAINT,
 		NEW_SPLINE,
+		NEW_EMPTY_PARENT,
 	};
 
 	newEntityCombo.Create("New: ");
@@ -729,6 +730,7 @@ void EditorComponent::Load()
 	newEntityCombo.SetFixedDropWidth(200);
 	newEntityCombo.SetMaxVisibleItemCount(16);
 	newEntityCombo.AddItem("Transform " ICON_TRANSFORM, NEW_TRANSFORM);
+	newEntityCombo.AddItem("Create Empty Parent " ICON_HIERARCHY, NEW_EMPTY_PARENT);
 	newEntityCombo.AddItem("Material " ICON_MATERIAL, NEW_MATERIAL);
 	newEntityCombo.AddItem("Point Light " ICON_POINTLIGHT, NEW_POINTLIGHT);
 	newEntityCombo.AddItem("Rectangle Light " ICON_RECTLIGHT, NEW_RECTLIGHT);
@@ -767,6 +769,9 @@ void EditorComponent::Load()
 
 		switch (args.userdata)
 		{
+		case NEW_EMPTY_PARENT:
+			CreateEmptyParent();
+			return;
 		case NEW_TRANSFORM:
 			pick.entity = scene.Entity_CreateTransform("transform");
 			break;
@@ -5273,6 +5278,97 @@ void EditorComponent::ResizeViewport3D()
 	);
 }
 
+void EditorComponent::CreateEmptyParent()
+{
+	Scene& scene = GetCurrentScene();
+	wi::unordered_set<Entity> selected;
+	for (const auto& pick : translator.selected)
+	{
+		if (scene.transforms.Contains(pick.entity))
+			selected.insert(pick.entity);
+	}
+
+	auto parentOf = [&](Entity id) {
+		const auto* h = scene.hierarchy.GetComponent(id);
+		return h ? h->parentID : INVALID_ENTITY;
+	};
+
+	// Keep selected descendants under their existing ancestors.
+	wi::vector<Entity> roots;
+	Entity commonParent = INVALID_ENTITY;
+	for (Entity id : selected)
+	{
+		Entity ancestor = parentOf(id);
+		while (ancestor != INVALID_ENTITY && !selected.count(ancestor))
+			ancestor = parentOf(ancestor);
+		if (ancestor != INVALID_ENTITY)
+			continue;
+		if (roots.empty())
+			commonParent = parentOf(id);
+		else if (commonParent != parentOf(id))
+			commonParent = INVALID_ENTITY;
+		roots.push_back(id);
+	}
+	if (roots.empty())
+		return;
+
+	// Work in the shared parent's space when possible, including non-uniform scales.
+	wi::vector<TransformComponent> local;
+	XMVECTOR center = XMVectorZero();
+	for (Entity id : roots)
+	{
+		auto t = *scene.transforms.GetComponent(id);
+		if (commonParent != parentOf(id))
+		{
+			XMVECTOR scale, rotation, position;
+			if (!XMMatrixDecompose(&scale, &rotation, &position, t.GetWorldMatrix()))
+			{
+				wi::backlog::post("Cannot group a sheared transform without changing its shape.", wi::backlog::LogLevel::Warning);
+				return;
+			}
+			XMStoreFloat3(&t.translation_local, position);
+			XMStoreFloat4(&t.rotation_local, rotation);
+			XMStoreFloat3(&t.scale_local, scale);
+		}
+		center += XMLoadFloat3(&t.translation_local);
+		local.push_back(t);
+	}
+	center /= float(roots.size());
+
+	const Entity group = scene.Entity_CreateTransform("Empty Parent");
+	auto* transform = scene.transforms.GetComponent(group);
+	transform->Translate(center);
+	transform->UpdateTransform();
+	if (commonParent != INVALID_ENTITY)
+		scene.Component_Attach(group, commonParent, true);
+
+	auto& archive = AdvanceHistory();
+	archive << HISTORYOP_EMPTY_PARENT;
+	RecordSelection(archive);
+	ClearSelected();
+	AddSelected(group);
+	RecordSelection(archive);
+
+	EntitySerializer seri;
+	archive << group;
+	archive << commonParent;
+	transform->Serialize(archive, seri);
+	archive << roots;
+	for (size_t i = 0; i < roots.size(); ++i)
+	{
+		const Entity id = roots[i];
+		auto* child = scene.transforms.GetComponent(id);
+		archive << parentOf(id);
+		child->Serialize(archive, seri);
+		local[i].Translate(XMVectorNegate(center));
+		local[i].Serialize(archive, seri);
+		scene.Component_Attach(id, group, true);
+		*child = local[i];
+		child->UpdateTransform_Parented(*transform);
+	}
+	componentsWnd.RefreshEntityTree();
+}
+
 void EditorComponent::ClearSelected()
 {
 	translator.selected.clear();
@@ -5476,6 +5572,7 @@ void EditorComponent::ConsumeHistoryOperation(bool undo)
 			}
 		}
 		break;
+		case HISTORYOP_EMPTY_PARENT:
 		case HISTORYOP_ADD:
 		case HISTORYOP_ADD_TO_SPLINE:
 		{
@@ -5509,6 +5606,47 @@ void EditorComponent::ConsumeHistoryOperation(bool undo)
 				archive >> sel.distance;
 
 				selectedAFTER.push_back(sel);
+			}
+
+			if (type == HISTORYOP_EMPTY_PARENT)
+			{
+				Entity group, commonParent;
+				archive >> group;
+				archive >> commonParent;
+				EntitySerializer seri;
+				TransformComponent groupTransform;
+				groupTransform.Serialize(archive, seri);
+				if (!undo)
+				{
+					scene.names.Create(group) = "Empty Parent";
+					scene.transforms.Create(group) = groupTransform;
+					if (commonParent != INVALID_ENTITY)
+						scene.Component_Attach(group, commonParent, true);
+				}
+				wi::vector<Entity> roots;
+				archive >> roots;
+				for (Entity id : roots)
+				{
+					Entity previous;
+					archive >> previous;
+					TransformComponent before, after;
+					before.Serialize(archive, seri);
+					after.Serialize(archive, seri);
+					const Entity parent = undo ? previous : group;
+					if (parent == INVALID_ENTITY)
+						scene.Component_Detach(id);
+					else
+						scene.Component_Attach(id, parent, true);
+					if (auto* child = scene.transforms.GetComponent(id))
+					{
+						*child = undo ? before : after;
+						child->SetDirty();
+					}
+				}
+				if (undo)
+					scene.Entity_Remove(group, false);
+				translator.selected = undo ? selectedBEFORE : selectedAFTER;
+				break;
 			}
 
 			if (type == HISTORYOP_ADD_TO_SPLINE)

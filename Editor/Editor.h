@@ -183,6 +183,7 @@ public:
 	{
 		HISTORYOP_TRANSLATOR,		// translator interaction
 		HISTORYOP_SELECTION,		// selection changed
+		HISTORYOP_EMPTY_PARENT,
 		HISTORYOP_ADD,				// entity added
 		HISTORYOP_DELETE,			// entity removed
 		HISTORYOP_COMPONENT_DATA,	// generic component data changed
@@ -257,6 +258,7 @@ public:
 	EditorScene& GetOrCreateEditorSceneForLoading(uint64_t target_scene_id);
 	void SetCurrentScene(int index);
 	void RefreshSceneList();
+	void CreateEmptyParent();
 	void NewScene();
 
 	bool CheckUnsavedChanges(int scene_index = -1);
