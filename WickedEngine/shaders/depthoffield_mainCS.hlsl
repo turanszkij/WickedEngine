@@ -32,6 +32,8 @@ void main(uint3 Gid : SV_GroupID, uint3 GTid : SV_GroupThreadID)
     const uint2 subtile = unflatten2D(subtile_idx, DEPTHOFFIELD_TILESIZE / 2 / POSTPROCESS_BLOCKSIZE);
     const uint2 subtile_upperleft = tile * DEPTHOFFIELD_TILESIZE / 2 + subtile * POSTPROCESS_BLOCKSIZE;
     const uint2 pixel = subtile_upperleft + unflatten2D(GTid.x, POSTPROCESS_BLOCKSIZE);
+    if (any(pixel >= postprocess.resolution))
+        return;
 	const float2 uv = (pixel + 0.5f) * postprocess.resolution_rcp;
 	if (!GetCamera().is_uv_inside_scissor(uv))
 		return;
@@ -47,9 +49,9 @@ void main(uint3 Gid : SV_GroupID, uint3 GTid : SV_GroupThreadID)
 
     const float maxcoc = neighborhood_mindepth_maxcoc[2 * pixel / DEPTHOFFIELD_TILESIZE].y;
 
-    const uint ringCount = clamp(ceil(pow(maxcoc, 0.5f) * DOF_RING_COUNT), 1, DOF_RING_COUNT);
-    const float spreadScale = ringCount / maxcoc;
-    const float2 ringScale = float(ringCount) / float(DOF_RING_COUNT) * maxcoc * GetCamera().aperture_shape * postprocess.resolution_rcp;
+    const uint ringCount = clamp((uint)ceil(sqrt(maxcoc / max(dof_maxcoc, 1.0f)) * DOF_RING_COUNT), 1u, DOF_RING_COUNT);
+    const float spreadScale = float(ringCount) / max(maxcoc, 0.0001f);
+    const float2 ringScale = (float(DOF_RING_COUNT) / float(ringCount)) * maxcoc * GetCamera().aperture_shape * postprocess.resolution_rcp;
 
     const float3 center_color = texture_prefilter[pixel];
     const float3 center_presort = texture_presort[pixel];

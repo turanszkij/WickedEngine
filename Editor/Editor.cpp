@@ -2707,7 +2707,8 @@ void EditorComponent::Update(float dt)
 			CheckInput(EditorActions::DEPTH_OF_FIELD_REFOCUS_TO_POINT) &&
 			wi::input::Down(wi::input::MOUSE_BUTTON_LEFT))
 		{
-			camera.focal_length = hovered.distance;
+			XMVECTOR hit_pos = XMVectorAdd(XMLoadFloat3(&pickRay.origin), XMVectorScale(XMLoadFloat3(&pickRay.direction), hovered.distance));
+			camera.focal_length = std::max(0.01f, XMVectorGetX(XMVector3Dot(XMVectorSubtract(hit_pos, camera.GetEye()), camera.GetAt())));
 			camera.SetDirty();
 			cameraWnd.focalLengthSlider.SetValue(camera.focal_length);
 			hovered = {};

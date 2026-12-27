@@ -5,7 +5,7 @@ PUSHCONSTANT(postprocess, PostProcess);
 
 inline float get_coc(in float linear_depth)
 {
-    return min(dof_maxcoc, dof_cocscale * GetCamera().aperture_size * pow(abs(1 - GetCamera().focal_length / (linear_depth * GetCamera().z_far)), 2.0f));
+    return min(dof_maxcoc, dof_cocscale * GetCamera().aperture_size * pow(abs(1 - GetCamera().focal_length / max(0.001, linear_depth * GetCamera().z_far)), 2.0f));
 }
 
 #define DOF_DEPTH_SCALE_FOREGROUND (GetCamera().z_far * 1.5)
@@ -35,8 +35,7 @@ float SpreadCmp(float offsetCoc, float sampleCoc, float pixelToSampleUnitsScale)
     return SpreadToe(offsetCoc, saturate(pixelToSampleUnitsScale * sampleCoc - offsetCoc + 1.0));
 }
 
-#define DOF_MAX_RING_COUNT 4
-#define DOF_RING_COUNT 3
+#define DOF_RING_COUNT 4
 static const float3 disc[] =
 {
     {  0.2310, -0.0957, 1.0 },
