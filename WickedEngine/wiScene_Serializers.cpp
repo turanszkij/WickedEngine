@@ -38,6 +38,8 @@ namespace wi::scene
 			archive >> source;
 			archive >> baseline;
 			archive >> automatic;
+			if (seri.GetVersion() >= 2)
+				archive >> exposed;
 			if (!source.empty() && !dir.empty())
 			{
 				std::error_code ec;
@@ -64,6 +66,7 @@ namespace wi::scene
 			archive << path;
 			archive << baseline;
 			archive << automatic;
+			archive << exposed;
 		}
 	}
 

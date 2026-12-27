@@ -38,6 +38,8 @@ namespace wi::ecs
 		wi::jobsystem::context ctx; // allow components to spawn serialization subtasks
 		wi::unordered_map<uint64_t, Entity> remap;
 		bool allow_remap = true;
+		// Optional stable IDs when comparing serialized component snapshots.
+		const wi::unordered_map<Entity, uint64_t>* comparison_ids = nullptr;
 		uint64_t version = 0; // The ComponentLibrary serialization will modify this by the registered component's version number
 		wi::unordered_set<std::string> resource_registration; // register for resource manager serialization
 		ComponentLibrary* componentlibrary = nullptr;
@@ -105,6 +107,15 @@ namespace wi::ecs
 #pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
 #endif // __GNUC__ && !__SCE__ && ! __clang__
 
+			if (seri.comparison_ids && entity != INVALID_ENTITY)
+			{
+				const auto it = seri.comparison_ids->find(entity);
+				if (it != seri.comparison_ids->end())
+				{
+					archive << it->second;
+					return;
+				}
+			}
 			archive << entity;
 
 #if defined(__GNUC__) && !defined(__SCE__) && !defined(__clang__)

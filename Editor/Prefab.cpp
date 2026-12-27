@@ -2,6 +2,8 @@
 #include "Editor.h"
 #include "json.hpp"
 #include <array>
+#include <iomanip>
+#include <sstream>
 #include <filesystem>
 #include <random>
 #include <set>
@@ -73,6 +75,7 @@ namespace
 			// Legacy files have no keys. Assign by serialized hierarchy order
 			// once, before editing, and persist the keys on the next save.
 			const bool legacy = scene.prefabs.GetCount() == 0;
+			initialize = initialize || Link(scene, root) != nullptr;
 			std::vector<Entity> queue = { root };
 			nodes["root"] = root;
 			keys[root] = "root";
@@ -242,10 +245,77 @@ namespace
 		return result;
 	}
 
+	// Track opaque component payloads as well as the individual inspector fields.
+	// Runtime entity IDs change between loads, so compare references by source key.
+	uint64_t Fingerprint(const uint8_t* data, size_t size)
+	{
+		uint64_t hash = 14695981039346656037ull;
+		for (size_t i = 0; i < size; ++i)
+			hash = (hash ^ data[i]) * 1099511628211ull;
+		return hash;
+	}
+
+	void ComponentState(Scene& scene, const Tree& tree, Json& result)
+	{
+		wi::unordered_map<Entity, uint64_t> keys;
+		for (const auto& [key, id] : tree.nodes)
+			keys[id] = Fingerprint((const uint8_t*)key.data(), key.size());
+		EntitySerializer seri;
+		seri.comparison_ids = &keys;
+		seri.componentlibrary = &scene.componentLibrary;
+		for (auto& entry : scene.componentLibrary.entries)
+			seri.library_versions[entry.first] = entry.second.version;
+
+		wi::Archive bytes;
+		// Exclude fields handled by the per-property merge from the fallback
+		// fingerprint. Only copies are normalized; the live scene stays intact.
+		auto normalized = std::make_unique<Scene>();
+		for (const auto& [key, id] : tree.nodes)
+		{
+			auto& hashes = result[key]["@opaque"] = Json::object();
+			if (auto* m = scene.materials.GetComponent(id))
+			{
+				auto& copy = normalized->materials.Create(id);
+				copy = *m;
+				copy.SetDirty(false);
+			}
+			if (auto* obj = scene.objects.GetComponent(id))
+				normalized->objects.Create(id) = *obj;
+			if (auto* light = scene.lights.GetComponent(id))
+				normalized->lights.Create(id) = *light;
+			if (auto* camera = scene.cameras.GetComponent(id))
+			{
+				auto& copy = normalized->cameras.Create(id);
+				copy = *camera;
+				copy.SetDirty(false);
+			}
+			Properties(*normalized, id, false, [](const char*, auto& value) {
+				value = {};
+				return true;
+			});
+			for (auto& entry : scene.componentLibrary.entries)
+			{
+				auto* manager = entry.second.component_manager.get();
+				if (manager == &scene.names || manager == &scene.layers || manager == &scene.transforms ||
+					manager == &scene.hierarchy || manager == &scene.prefabs || !manager->Contains(id))
+					continue;
+				auto* copy = normalized->componentLibrary.entries.at(entry.first).component_manager.get();
+				if (copy->Contains(id))
+					manager = copy;
+				bytes.SetReadModeAndResetPos(false);
+				seri.version = entry.second.version;
+				manager->Component_Serialize(id, bytes, seri);
+				wi::jobsystem::Wait(seri.ctx);
+				hashes[entry.first] = Fingerprint(bytes.GetData(), bytes.GetPos());
+			}
+		}
+	}
+
 	struct Change
 	{
 		std::string key, field;
 		Json value;
+		std::string component;
 		std::string ID() const { return key + ":" + field; }
 	};
 	using Changes = std::vector<Change>;
@@ -255,36 +325,148 @@ namespace
 		if (!tree.valid)
 			return false;
 		const auto old = Json::parse(baseline, nullptr, false);
-		if (!old.is_object() || old.size() != tree.nodes.size() + old.count("@revision"))
+		if (!old.is_object() || !old.contains("root"))
 			return false;
-		const auto now = Capture(scene, tree);
+		auto now = Capture(scene, tree);
+		ComponentState(scene, tree, now);
+		for (const auto& [key, previous] : old.items())
+			if (key != "@revision" && !now.contains(key))
+				changes.push_back({key, "Remove child", previous.value("Name", key)});
 		for (const auto& [key, fields] : now.items())
 		{
-			if (!old.contains(key) || !old[key].is_object() || old[key].size() != fields.size())
+			if (!old.contains(key))
+			{
+				changes.push_back({key, "Add child", fields.value("Name", key)});
+				continue;
+			}
+			const auto& prev = old[key];
+			if (!prev.is_object() || !prev.contains("@components") || !prev["@components"].is_array())
 				return false;
+			bool structural = false;
+			auto changedComponent = [&](const std::string& type, const char* op) {
+				changes.push_back({key, op + type.substr(type.rfind(':') + 1), op, type});
+				structural = true;
+			};
+			const auto& types = fields["@components"];
+			const auto& before = prev["@components"];
+			for (const auto& type : types)
+			{
+				if (std::find(before.begin(), before.end(), type) == before.end())
+					changedComponent(type.get<std::string>(), "Add ");
+				else if (prev.contains("@opaque") && prev["@opaque"].contains(type.get<std::string>()) &&
+					fields["@opaque"].contains(type.get<std::string>()) &&
+					prev["@opaque"][type.get<std::string>()] != fields["@opaque"][type.get<std::string>()])
+					changedComponent(type.get<std::string>(), "Edit ");
+			}
+			for (const auto& type : before)
+			{
+				if (!type.is_string())
+					return false;
+				if (std::find(types.begin(), types.end(), type) == types.end())
+					changedComponent(type.get<std::string>(), "Remove ");
+			}
+			if (fields["@parent"] != prev.value("@parent", std::string()))
+				changes.push_back({key,"Reparent",fields["@parent"]});
 			for (const auto& [field, value] : fields.items())
 			{
-				if (!old[key].contains(field))
+				if (field.empty() || field.front() == '@')
+					continue;
+				if (!prev.contains(field) && structural)
+					continue;
+				if (prev.contains(field) && prev[field] == value)
+					continue;
+				if (value.is_null())
 					return false;
-				if (old[key][field] != value)
-				{
-					if ((!field.empty() && field[0] == '@') || value.is_null())
-						return false;
-					changes.push_back({ key, field, value });
-				}
+				changes.push_back({key,field,value});
 			}
 		}
 		return true;
 	}
 
-	// Only values captured from live components are written, never untrusted
-	// JSON from the file. Missing targets are conflicts, not silent data loss.
-	bool Patch(Scene& scene, const Tree& tree, const Changes& changes)
+	// Stage structural overrides in a private scene. Reuse IDs on reload;
+	// allocate new ones when committing additions to an asset on disk.
+	bool Patch(Scene& scene, const Tree& tree, const Changes& changes, Scene& local, Entity localRoot, bool reuse)
 	{
+		Tree live(local, localRoot);
+		auto nodes = tree.nodes;
+		EntitySerializer reader, writer;
+		for (const auto& c : changes)
+		{
+			if (c.field == "Add child" && !nodes.count(c.key))
+				nodes[c.key] = reuse ? live.nodes.at(c.key) : CreateEntity();
+		}
+		for (const auto& [key,id] : live.nodes)
+			if (nodes.count(key))
+				reader.remap[id] = nodes.at(key);
+		for (const auto& c : changes)
+		{
+			if (c.field == "Add child")
+			{
+				if (tree.nodes.count(c.key))
+					continue;
+				wi::Archive data;
+				local.Entity_Serialize(data, writer, live.nodes.at(c.key), Scene::EntitySerializeFlags::NONE);
+				data.SetReadModeAndResetPos(true);
+				scene.Entity_Serialize(data, reader, INVALID_ENTITY, Scene::EntitySerializeFlags::NONE);
+			}
+			else if (c.field == "Remove child")
+			{
+				if (nodes.count(c.key))
+				{
+					scene.Entity_Remove(nodes.at(c.key), false);
+					nodes.erase(c.key);
+				}
+			}
+		}
+		for (const auto& c : changes)
+		{
+			if (c.field == "Remove child" || c.field == "Add child")
+				continue;
+			if (!nodes.count(c.key))
+				return false;
+			const Entity id = nodes.at(c.key);
+			if (c.field == "Reparent")
+			{
+				const auto key = c.value.get<std::string>();
+				if (!nodes.count(key))
+					return false;
+				auto* h = scene.hierarchy.GetComponent(id);
+				if (!h)
+					h = &scene.hierarchy.Create(id);
+				h->parentID = nodes.at(key);
+			}
+			if (!c.component.empty())
+			{
+				auto& entry = scene.componentLibrary.entries;
+				if (!entry.count(c.component) || c.component == "wi::scene::Scene::prefabs")
+					return false;
+				auto& dest = entry.at(c.component);
+				auto& src = local.componentLibrary.entries.at(c.component);
+				auto* manager = dest.component_manager.get();
+				if (manager->Contains(id))
+					manager->Remove(id);
+				if (c.value == "Remove ")
+					continue;
+				wi::Archive data;
+				writer.componentlibrary = &local.componentLibrary;
+				reader.componentlibrary = &scene.componentLibrary;
+				writer.version = reader.version = dest.version;
+				src.component_manager->Component_Serialize(live.nodes.at(c.key), data, writer);
+				wi::jobsystem::Wait(writer.ctx);
+				data.SetReadModeAndResetPos(true);
+				manager->Component_Serialize(id, data, reader);
+				wi::jobsystem::Wait(reader.ctx);
+			}
+		}
+		Tree check(scene, tree.nodes.at("root"));
+		if (!check.valid || check.nodes.size() != nodes.size())
+			return false;
 		for (const Change& change : changes)
 		{
-			auto found = tree.nodes.find(change.key);
-			if (found == tree.nodes.end())
+			if (!change.component.empty() || change.field == "Add child" || change.field == "Remove child" || change.field == "Reparent")
+				continue;
+			auto found = nodes.find(change.key);
+			if (found == nodes.end())
 				return false;
 			Entity id = found->second;
 			bool applied = false;
@@ -339,6 +521,7 @@ namespace
 	std::string Snapshot(Scene& scene, const Tree& tree, const Watch& watch)
 	{
 		Json state = Capture(scene, tree);
+		ComponentState(scene, tree, state);
 		state["@revision"] = Revision(watch);
 		return state.dump();
 	}
@@ -411,7 +594,7 @@ namespace
 		bool Build(Scene& live, Entity id, Scene& source, Entity original, Scene& replacement,
 			Action action, const std::string& property)
 		{
-			const auto& link = *Link(live, id);
+			const auto link = *Link(live, id);
 			Tree local(live, id), upstream(source, original);
 			Changes changes;
 			if (!(action == Action::Revert && property.empty()) && !Diff(live, local, link.baseline, changes))
@@ -426,13 +609,15 @@ namespace
 			}
 			const auto baseline = Snapshot(source, upstream, watch);
 			if (CopyTree(source, original, replacement, &local) != id ||
-				!Patch(replacement, Tree(replacement, id), changes))
+				!Patch(replacement, Tree(replacement, id), changes, live, id, true))
 			{
 				watch.error = "An override target changed in the source. Instance kept.";
 				return false;
 			}
 			auto& newLink = *replacement.prefabs.GetComponent(id);
+			const auto exposed = newLink.exposed;
 			newLink = link;
+			newLink.exposed = exposed;
 			newLink.baseline = baseline;
 			*replacement.transforms.GetComponent(id) = *live.transforms.GetComponent(id);
 			if (auto* h = live.hierarchy.GetComponent(id))
@@ -441,11 +626,14 @@ namespace
 		}
 	};
 
-	bool WriteAsset(Scene& scene, const std::string& path, bool replace)
+	bool WriteAsset(EditorComponent& editor, Scene& scene, const std::string& path, bool replace)
 	{
 		// Stage in the destination directory so relative resource paths survive.
 		const std::string staged = path + "." + std::to_string(NewKey()) + ".tmp";
 		wi::Archive output(staged, false);
+		auto thumbnail = editor.RenderPrefabThumbnail(scene);
+		if (thumbnail.IsValid())
+			output.SetThumbnailAndResetPos(thumbnail);
 		scene.Serialize(output);
 		bool ok = output.SaveFile(staged);
 		output.SetReadModeAndResetPos(true);
@@ -497,21 +685,79 @@ bool EditorComponent::PreparePrefab(Scene& scene, const std::string& filename)
 	return true;
 }
 
-Entity EditorComponent::PlacePrefab(const std::string& filename, const XMFLOAT3& position)
+// Cache resolved templates only. Every editable placement still gets fresh
+// component IDs, and a change to a transitive dependency invalidates the entry.
+struct EditorComponent::PrefabCacheEntry
 {
-	Resolver resolver;
-	Scene instance;
-	Entity root = resolver.Load(filename, instance);
-	if (root == INVALID_ENTITY)
+	Scene scene;
+	Watch watch;
+	Entity root = INVALID_ENTITY;
+	wi::jobsystem::context loading;
+	wi::primitive::AABB bounds;
+	std::vector<wi::renderer::RenderableTriangle> preview;
+	bool previewReady = false;
+	bool boxOnly = false;
+};
+
+void EditorComponent::PreloadPrefab(const std::string& filename)
+{
+	const auto path = Path(filename);
+	if (!IsPrefabFile(path))
+		return;
+	auto it = prefabCache.find(path);
+	if (it != prefabCache.end())
 	{
-		PostSaveText(resolver.watch.error);
+		auto& old = *it->second;
+		if (wi::jobsystem::IsBusy(old.loading) || (old.root != INVALID_ENTITY && !Changed(old.watch)))
+			return;
+		prefabCache.erase(it);
+	}
+	if (prefabCache.size() >= 8)
+	{
+		auto evict = std::find_if(prefabCache.begin(), prefabCache.end(), [](const auto& pair) {
+			return !wi::jobsystem::IsBusy(pair.second->loading);
+		});
+		if (evict == prefabCache.end())
+			return;
+		prefabCache.erase(evict);
+	}
+	auto entry = std::make_shared<PrefabCacheEntry>();
+	prefabCache[path] = entry;
+	wi::jobsystem::Execute(entry->loading, [entry, path](wi::jobsystem::JobArgs) {
+		Resolver resolver;
+		entry->root = resolver.Load(path, entry->scene);
+		entry->watch = std::move(resolver.watch);
+		entry->watch.source = path;
+	});
+}
+
+Entity EditorComponent::PlacePrefab(const std::string& filename, const XMFLOAT3& position, const XMFLOAT4* rotation)
+{
+	const auto path = Path(filename);
+	PreloadPrefab(path);
+	auto it = prefabCache.find(path);
+	if (it == prefabCache.end())
+	{
+		PostSaveText("Prefab queue full. Try again.");
 		return INVALID_ENTITY;
 	}
-	resolver.watch.source = Path(filename);
-	Bind(instance, root, resolver.watch.source, resolver.watch);
-	GetCurrentEditorScene().prefabWatches[root] = resolver.watch;
+	auto& entry = *it->second;
+	wi::jobsystem::Wait(entry.loading);
+	if (!entry.root || Changed(entry.watch))
+	{
+		PostSaveText(entry.watch.error.empty() ? "Prefab changed during loading. Try again." : entry.watch.error);
+		return INVALID_ENTITY;
+	}
+	Scene instance;
+	const Entity root = CopyTree(entry.scene, entry.root, instance);
+	if (!root)
+		return INVALID_ENTITY;
+	Bind(instance, root, path, entry.watch);
+	GetCurrentEditorScene().prefabWatches[root] = entry.watch;
 	auto* transform = instance.transforms.GetComponent(root);
 	transform->translation_local = position;
+	if (rotation)
+		transform->rotation_local = *rotation;
 	transform->SetDirty();
 	transform->UpdateTransform();
 	GetCurrentScene().Merge(instance);
@@ -539,26 +785,19 @@ Entity EditorComponent::PrefabRoot(Entity entity) const
 bool EditorComponent::EditPrefab(Entity root, PrefabAction action, const std::string& property, const std::string& variant)
 {
 	Scene& scene = GetCurrentScene();
-	const auto* link = Link(scene, root);
-	if (!link || !scene.transforms.Contains(root))
+	if (!Link(scene, root) || !scene.transforms.Contains(root))
 		return false;
+	// Tree indexing may add keys to newly created children and move components.
+	const auto linkData = *Link(scene, root);
+	const auto* link = &linkData;
 	const std::string path = Path(link->source);
 	auto& watch = GetCurrentEditorScene().prefabWatches[root];
 
 	if (action == PrefabAction::Open)
 	{
-		for (int i = 0; i < (int)scenes.size(); ++i)
-		{
-			if (Path(scenes[i]->path) == path)
-			{
-				SetCurrentScene(i);
-				return true;
-			}
-		}
 		if (!IsPrefabFile(path) || !wi::helper::FileExists(path))
 			return false;
-		NewScene();
-		Open(path);
+		OpenPrefabSource(path);
 		return true;
 	}
 
@@ -612,6 +851,21 @@ bool EditorComponent::EditPrefab(Entity root, PrefabAction action, const std::st
 			return true; // Merely opening an up-to-date scene must not modify it.
 	}
 
+	if (action == PrefabAction::Restore)
+	{
+		const std::string backup = path + ".bak";
+		for (const auto& other : scenes)
+			if (Path(other->path) == path)
+				return fail("Close the source tab first.");
+		if (!wi::helper::FileExists(backup))
+			return fail("No source backup available.");
+		std::error_code ec;
+		std::filesystem::rename(fs::u8path(backup), fs::u8path(path), ec);
+		if (ec)
+			return fail("Could not restore source backup.");
+		return EditPrefab(root, PrefabAction::Reload);
+	}
+
 	if (action == PrefabAction::Apply || action == PrefabAction::Variant)
 	{
 		const bool creating = action == PrefabAction::Variant;
@@ -632,7 +886,7 @@ bool EditorComponent::EditPrefab(Entity root, PrefabAction action, const std::st
 				[&](const Change& c) { return c.ID() != property; }), changes.end());
 		if (!creating && changes.empty())
 			return fail("No overrides to apply.");
-		if (!Patch(source, Tree(source, original), changes))
+		if (!Patch(source, Tree(source, original), changes, scene, root, false))
 			return fail("Cannot find the overridden property in the source.");
 		if (creating)
 		{
@@ -641,10 +895,50 @@ bool EditorComponent::EditPrefab(Entity root, PrefabAction action, const std::st
 		}
 		if (creating)
 		{
-			if (Changed(watch) || !WriteAsset(source, target, false))
+			if (Changed(watch) || !WriteAsset(*this, source, target, false))
 				return fail("Variant write failed or its base changed. Reload and try again.");
 			RegisterRecentlyUsed(target);
 			PostSaveText("Variant saved: ", wi::helper::GetFileNameFromPath(target));
+			return true;
+		}
+	}
+
+	// Do not choose a winner silently when the same property changed on disk.
+	if (action == PrefabAction::Refresh)
+	{
+		Tree incoming(source, original), current(scene, root);
+		Changes disk, edits;
+		if (Diff(source, incoming, link->baseline, disk) && Diff(scene, current, link->baseline, edits))
+		{
+			for (const auto& a : edits)
+				for (const auto& b : disk)
+					if (a.ID() == b.ID() && (a.value != b.value || !a.component.empty()))
+						return fail("Conflict: " + a.field + ". Reload keeps local edits. Revert accepts the source.");
+		}
+	}
+
+	// A property-only refresh need not recreate meshes, physics or script objects.
+	if (action == PrefabAction::Refresh || action == PrefabAction::Reload)
+	{
+		Tree incoming(source, original), current(scene, root);
+		Changes remote, local;
+		auto simple = [](const Change& c) {
+			return c.component.empty() && c.field != "Add child" && c.field != "Remove child" && c.field != "Reparent";
+		};
+		if (Diff(source, incoming, link->baseline, remote) && Diff(scene, current, link->baseline, local) &&
+			std::all_of(remote.begin(), remote.end(), simple) && std::all_of(local.begin(), local.end(), simple))
+		{
+			std::set<std::string> overrides;
+			for (const auto& c : local)
+				overrides.insert(c.ID());
+			remote.erase(std::remove_if(remote.begin(), remote.end(), [&](const Change& c) {
+				return overrides.count(c.ID()) != 0;
+			}), remote.end());
+			auto& history = begin();
+			Patch(scene, current, remote, scene, root, true);
+			scene.prefabs.GetComponent(root)->baseline = Snapshot(source, incoming, watch);
+			RecordEntity(history, root);
+			componentsWnd.RefreshEntityTree();
 			return true;
 		}
 	}
@@ -655,7 +949,7 @@ bool EditorComponent::EditPrefab(Entity root, PrefabAction action, const std::st
 		return fail(resolver.watch.error);
 	if (action == PrefabAction::Apply)
 	{
-		if (Changed(watch) || !WriteAsset(source, path, true))
+		if (Changed(watch) || !BackupPrefabFile(path) || !WriteAsset(*this, source, path, true))
 			return fail("Prefab write failed or the source changed. Reload and try again.");
 		watch.files[path] = Stamp(path);
 		replacement.prefabs.GetComponent(root)->baseline = Snapshot(source, Tree(source, original), watch);
@@ -735,6 +1029,21 @@ void EditorComponent::UpdatePrefabs(float dt)
 		}
 	}
 
+	// Theme colors still take precedence on the selected or hovered row.
+	for (int i = 0; i < ui.entityTree.GetItemCount(); ++i)
+	{
+		const Entity id = ui.entityTree.GetItem(i).userdata;
+		const auto* node = Link(scene, id);
+		if (!node)
+			continue;
+		const auto it = tab.prefabWatches.find(id);
+		const bool broken = it != tab.prefabWatches.end() && !it->second.error.empty();
+		const bool inherited = it != tab.prefabWatches.end() && it->second.files.size() > 1;
+		ui.entityTree.SetItemTextColor(i, broken ? wi::Color::Error() :
+			inherited ? wi::Color(192, 165, 255) : wi::Color(112, 198, 255));
+	}
+
+	UpdatePrefabParameters();
 	const auto* link = Link(scene, root);
 	if (!link)
 	{
@@ -742,23 +1051,45 @@ void EditorComponent::UpdatePrefabs(float dt)
 		return;
 	}
 	const auto& watch = tab.prefabWatches[root];
-	const bool missing = Stamp(link->source) == 0;
+	const auto stamp = Stamp(link->source);
+	const bool missing = stamp == 0;
 	Tree tree(scene, root);
+	link = Link(scene, root);
 	Changes changes;
 	const bool cleanStructure = Diff(scene, tree, link->baseline, changes);
 	int count = 0;
 	for (size_t i = 0; i < scene.prefabs.GetCount(); ++i)
 		if (scene.prefabs[i].source == link->source)
 			++count;
-	const std::string status = missing ? "Missing source" : !watch.error.empty() ? "Check source" :
-		!cleanStructure ? "Hierarchy changed" : "Connected";
+	const bool conflict = !watch.error.empty() || !cleanStructure;
+	const std::string status = missing ? "Missing" : conflict ? "Check link" : !changes.empty() ? "Modified" : "Connected";
+	const auto color = missing || conflict ? wi::Color::Error() : !changes.empty() ?
+		wi::Color(255, 201, 86) : wi::Color(113, 225, 202);
+	ui.prefabInfo.font.params.color = color;
 	ui.prefabInfo.SetText(ICON_FA_CUBE "  " + wi::helper::GetFileNameFromPath(link->source) + "\n" +
 		status + "   |   Instances: " + std::to_string(count));
 	ui.prefabInfo.SetTooltip(link->source + "\n" + watch.error);
+	if (ui.previewPath != link->source || ui.previewStamp != stamp)
+	{
+		ui.previewPath = link->source;
+		ui.previewStamp = stamp;
+		wi::Resource image;
+		if (!missing)
+		{
+			auto texture = wi::Archive::PeekThumbnail(link->source);
+			if (texture.IsValid())
+				image.SetTexture(texture);
+		}
+		ui.prefabPreview.SetImage(image);
+		ui.prefabPreview.SetText(image.IsValid() ? "" : ICON_FA_CUBE);
+		if (image.IsValid())
+			ui.prefabPreview.SetColor(wi::Color::White(), wi::gui::IDLE);
+	}
 	const bool nested = PrefabRoot(Parent(scene, root)) != INVALID_ENTITY;
 	ui.prefabAuto.SetText(nested ? "Auto: parent" : link->automatic ? "Auto: on" : "Auto: off");
 	ui.prefabAuto.SetEnabled(!nested);
 	ui.prefabOpen.SetEnabled(!missing);
+	ui.prefabPreview.SetEnabled(!missing);
 	ui.prefabReload.SetEnabled(!missing);
 	ui.prefabVariant.SetEnabled(!missing && cleanStructure);
 	ui.prefabApply.SetEnabled(!missing && cleanStructure && !changes.empty());
@@ -770,14 +1101,45 @@ void EditorComponent::UpdatePrefabs(float dt)
 			ui.prefabPropertyIDs[index - 1] : "";
 		ui.prefabProperties.ClearItems();
 		ui.prefabPropertyIDs.clear();
+		ui.prefabValueText.clear();
 		ui.prefabProperties.AddItem("All overrides (" + std::to_string(changes.size()) + ")");
+		ui.prefabValueText.push_back(missing ? "Use Instance tools to relink the source." :
+			conflict ? (watch.error.empty() ? "Local structure changed" : watch.error) :
+			changes.empty() ? "No overrides. Root placement stays local." : "Choose an override to compare values.");
+		const auto base = Json::parse(link->baseline, nullptr, false);
+		auto describe = [](const Json& value) -> std::string {
+			if (value.is_number_float())
+			{
+				std::ostringstream out;
+				out << std::setprecision(4) << value.get<double>();
+				return out.str();
+			}
+			if (value.is_array() && value.size() <= 4)
+			{
+				std::ostringstream out;
+				out << std::setprecision(3);
+				for (const auto& x : value)
+					out << (x.is_number() ? x.get<double>() : 0.0) << " ";
+				return out.str();
+			}
+			return value.is_string() ? value.get<std::string>() : value.dump();
+		};
 		for (const auto& change : changes)
 		{
-			const auto* name = scene.names.GetComponent(tree.nodes.at(change.key));
+			const auto it = tree.nodes.find(change.key);
+			const auto* name = it == tree.nodes.end() ? nullptr : scene.names.GetComponent(it->second);
 			ui.prefabProperties.AddItem((name ? name->name : change.key) + " / " + change.field);
 			ui.prefabPropertyIDs.push_back(change.ID());
+			const auto before = base.contains(change.key) && base[change.key].contains(change.field) ?
+				describe(base[change.key][change.field]) : "(new)";
+			ui.prefabValueText.push_back("Source: " + before + "\nLocal: " + describe(change.value));
 			if (change.ID() == old)
 				ui.prefabProperties.SetSelectedWithoutCallback((int)ui.prefabPropertyIDs.size());
 		}
+		const int selected = std::max(0, ui.prefabProperties.GetSelected());
+		ui.prefabValues.SetText(ui.prefabValueText[selected]);
+		ui.prefabValues.SetTooltip(ui.prefabValueText[selected]);
 	}
 }
+
+#include "PrefabTools.inl"

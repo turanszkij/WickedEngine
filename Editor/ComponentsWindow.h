@@ -47,7 +47,22 @@ public:
 
 	EditorComponent* editor = nullptr;
 	wi::ecs::Entity prefabRoot = wi::ecs::INVALID_ENTITY;
-	wi::gui::Label prefabInfo;
+	wi::gui::Label prefabInfo, prefabValues;
+	wi::gui::Button prefabPreview, prefabBack, prefabSave, prefabDiscard, prefabAutoSave;
+	wi::gui::ComboBox prefabTools, prefabTrail, prefabParameters;
+	wi::gui::TextInputField prefabValue;
+	wi::gui::Button prefabExpose;
+	struct Parameter
+	{
+		wi::ecs::Entity id;
+		std::string field;
+		float value;
+		bool exposed;
+	};
+	std::vector<Parameter> parameters;
+	std::vector<std::string> prefabValueText;
+	std::string previewPath;
+	int64_t previewStamp = 0;
 	wi::gui::Button prefabOpen, prefabReload, prefabAuto, prefabApply, prefabRevert;
 	wi::gui::Button prefabVariant, prefabUnpack, prefabUnpackAll;
 	wi::gui::ComboBox prefabProperties;

@@ -1207,6 +1207,213 @@ namespace wi::scene
 		}
 		collider_bvh.Build(aabb_colliders_cpu, collider_count_cpu);
 	}
+	struct Prefab::Data
+	{
+		Scene source;
+		wi::jobsystem::context loading;
+		Entity root = INVALID_ENTITY;
+		bool shareable = false;
+		std::string filename;
+
+		void Read()
+		{
+			wi::Archive archive(filename, true, false);
+			if (!archive.IsOpen())
+				return;
+			source.Serialize(archive);
+			wi::unordered_set<Entity> ids;
+			source.FindAllEntities(ids);
+			for (Entity id : ids)
+			{
+				if (source.hierarchy.Contains(id))
+					continue;
+				if (root != INVALID_ENTITY || !source.transforms.Contains(id))
+				{
+					root = INVALID_ENTITY;
+					return;
+				}
+				root = id;
+			}
+			if (!root)
+				return;
+			for (Entity id : ids)
+			{
+				Entity p = id;
+				size_t depth = 0;
+				while (p != root)
+				{
+					const auto* h = source.hierarchy.GetComponent(p);
+					if (!h || ++depth >= ids.size())
+					{
+						root = INVALID_ENTITY;
+						return;
+					}
+					p = h->parentID;
+				}
+			}
+			// The game consumes the baked result. Strip authoring snapshots.
+			source.prefabs.Clear();
+			for (const auto& entry : source.componentLibrary.entries)
+			{
+				const auto* manager = entry.second.component_manager.get();
+				if (manager->GetCount() && manager != &source.names && manager != &source.transforms &&
+					manager != &source.layers && manager != &source.hierarchy && manager != &source.objects &&
+					manager != &source.meshes && manager != &source.materials)
+					return;
+			}
+			for (size_t i = 0; i < source.meshes.GetCount(); ++i)
+			{
+				const auto& mesh = source.meshes[i];
+				if (mesh.IsSkinned() || mesh.IsDeformable() || !mesh.morph_targets.empty())
+					return;
+				for (const auto& subset : mesh.subsets)
+					if (subset.materialID && !source.materials.Contains(subset.materialID))
+						return;
+			}
+			for (size_t i = 0; i < source.objects.GetCount(); ++i)
+				if (!source.meshes.Contains(source.objects[i].meshID))
+					return;
+			shareable = true;
+		}
+	};
+
+	void Prefab::LoadAsync(const std::string& filename)
+	{
+		if (pending)
+			wi::jobsystem::Wait(pending->loading);
+		pending = std::make_shared<Data>();
+		pending->filename = filename;
+		wi::jobsystem::Execute(pending->loading, [next = pending](wi::jobsystem::JobArgs) {
+			next->Read();
+		});
+	}
+	bool Prefab::IsLoading() const
+	{
+		return pending && wi::jobsystem::IsBusy(pending->loading);
+	}
+	bool Prefab::Wait()
+	{
+		if (!pending)
+			return data != nullptr;
+		wi::jobsystem::Wait(pending->loading);
+		auto next = std::move(pending);
+		if (!next->root)
+			return false;
+		data = std::move(next);
+		path = data->filename;
+		return true;
+	}
+	bool Prefab::Load(const std::string& filename)
+	{
+		LoadAsync(filename);
+		return Wait();
+	}
+	bool Prefab::Reload()
+	{
+		return !path.empty() && Load(path);
+	}
+
+	Entity Prefab::Instantiate(Scene& scene, const XMFLOAT3& position)
+	{
+		const auto result = InstantiateBatch(scene, { position }, false);
+		return result.empty() ? INVALID_ENTITY : result[0];
+	}
+
+	wi::vector<Entity> Prefab::InstantiateBatch(Scene& scene, const wi::vector<XMFLOAT3>& positions, bool shareStatic)
+	{
+		wi::vector<Entity> result;
+		if (positions.empty() || !Wait())
+			return result;
+		auto& src = data->source;
+		auto pool = std::make_shared<Pool>();
+		const bool shared = shareStatic && data->shareable;
+		wi::unordered_map<Entity, Entity> assets;
+		if (shared)
+		{
+			// Keep shared assets outside individual hierarchies, so removing the
+			// first instance cannot invalidate the remaining objects.
+			for (size_t i = 0; i < src.materials.GetCount(); ++i)
+			{
+				Entity id = CreateEntity();
+				scene.materials.Create(id) = src.materials[i];
+				assets[src.materials.GetEntity(i)] = id;
+				pool->assets.push_back(id);
+			}
+			for (size_t i = 0; i < src.meshes.GetCount(); ++i)
+			{
+				Entity id = CreateEntity();
+				auto& mesh = scene.meshes.Create(id);
+				mesh = src.meshes[i];
+				for (auto& subset : mesh.subsets)
+					if (subset.materialID)
+						subset.materialID = assets[subset.materialID];
+				assets[src.meshes.GetEntity(i)] = id;
+				pool->assets.push_back(id);
+			}
+		}
+		result.reserve(positions.size());
+		for (const auto& position : positions)
+		{
+			Entity root;
+			if (shared)
+			{
+				wi::unordered_map<Entity, Entity> map;
+				root = map[data->root] = CreateEntity();
+				for (size_t i = 0; i < src.hierarchy.GetCount(); ++i)
+					map[src.hierarchy.GetEntity(i)] = CreateEntity();
+				for (auto& [old, id] : map)
+				{
+					if (auto* t = src.transforms.GetComponent(old))
+						scene.transforms.Create(id) = *t;
+					if (auto* n = src.names.GetComponent(old))
+						scene.names.Create(id) = *n;
+					if (auto* l = src.layers.GetComponent(old))
+						scene.layers.Create(id) = *l;
+					if (auto* h = src.hierarchy.GetComponent(old))
+					{
+						auto& dst = scene.hierarchy.Create(id);
+						dst = *h;
+						dst.parentID = map[h->parentID];
+					}
+					if (auto* o = src.objects.GetComponent(old))
+					{
+						auto& dst = scene.objects.Create(id);
+						dst = *o;
+						dst.meshID = assets[o->meshID];
+					}
+				}
+			}
+			else
+			{
+				const size_t first = scene.transforms.GetCount();
+				scene.Instantiate(src);
+				root = scene.transforms.GetEntity(first + src.transforms.GetIndex(data->root));
+			}
+			auto* t = scene.transforms.GetComponent(root);
+			t->translation_local = position;
+			t->SetDirty();
+			t->UpdateTransform();
+			instances[root] = pool;
+			++pool->count;
+			result.push_back(root);
+		}
+		return result;
+	}
+
+	bool Prefab::DestroyInstance(Scene& scene, Entity root)
+	{
+		auto it = instances.find(root);
+		if (it == instances.end() || !scene.transforms.Contains(root))
+			return false;
+		auto pool = it->second;
+		instances.erase(root);
+		scene.Entity_Remove(root);
+		if (--pool->count == 0)
+			for (Entity asset : pool->assets)
+				scene.Entity_Remove(asset, false);
+		return true;
+	}
+
 	Entity Scene::Instantiate(Scene& prefab, bool attached)
 	{
 		wi::Timer timer;

@@ -6262,6 +6262,8 @@ namespace wi::gui
 				font.params.shadowColor
 			);
 			fp.style = font.params.style;
+			if (item.textColor.rgba && !item.selected && item_highlight != i)
+				fp.color = item.textColor;
 			wi::font::Draw(item.name, fp, cmd);
 			// Drag handle dots on the right side of each item
 			if (onReorder)

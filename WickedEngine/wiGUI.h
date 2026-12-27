@@ -1037,6 +1037,7 @@ namespace wi::gui
 			uint64_t userdata = 0;
 			bool open = false;
 			bool selected = false;
+			wi::Color textColor = wi::Color::Transparent(); // Transparent inherits the tree theme
 		};
 	protected:
 		std::function<void(const EventArgs& args)> onSelect;
@@ -1090,6 +1091,7 @@ namespace wi::gui
 
 		int GetItemCount() const { return (int)items.size(); }
 		const Item& GetItem(int index) const;
+		void SetItemTextColor(int index, wi::Color color) { items[index].textColor = color; }
 
 		void Update(const wi::Canvas& canvas, float dt) override;
 		void Render(const wi::Canvas& canvas, wi::graphics::CommandList cmd) const override;

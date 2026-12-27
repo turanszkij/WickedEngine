@@ -1666,6 +1666,7 @@ void EditorComponent::Update(float dt)
 {
 	wi::profiler::range_id profrange = wi::profiler::BeginRangeCPU("Editor Update");
 	UpdatePrefabs(dt);
+	UpdatePrefabTools(dt);
 
 	main->canvas.scaling = float(guiScalingCombo.GetSelectedUserdata()) / 100.0f;
 
@@ -1836,7 +1837,8 @@ void EditorComponent::Update(float dt)
 
 	if (!wi::backlog::isActive() && paintToolWnd.GetMode() == PaintToolWindow::MODE::MODE_DISABLED)
 	{
-		translator.Update(camera, currentMouse, *renderPath);
+		if (pendingPrefab.empty())
+			translator.Update(camera, currentMouse, *renderPath);
 	}
 
 	// Vehicle driving controls:
@@ -2058,6 +2060,21 @@ void EditorComponent::Update(float dt)
 			is_alt_down &&
 			mouse_in_viewport &&
 			wi::input::Press(wi::input::MOUSE_BUTTON_LEFT);
+
+		if (!pendingPrefab.empty())
+		{
+			if (mouse_in_viewport)
+			{
+				if (currentMouse.z != 0)
+					prefabYaw += currentMouse.z > 0 ? XM_PI / 12 : -XM_PI / 12;
+				currentMouse.z = 0;
+				if (wi::input::Press(wi::input::BUTTON('G'))) prefabGrid = !prefabGrid;
+				if (wi::input::Press(wi::input::BUTTON('B'))) prefabBounds = !prefabBounds;
+				if (wi::input::Press(wi::input::BUTTON('N'))) prefabAlign = !prefabAlign;
+			}
+			else if (prefabDragging && !wi::input::Down(wi::input::MOUSE_BUTTON_LEFT))
+				pendingPrefab.clear();
+		}
 
 		// After originalMouse is saved, currentMouse is remapped inside 3D viewport:
 		//	originalMouse shouldn't be remapped, because that will be used to reset mouse position
@@ -2978,16 +2995,12 @@ void EditorComponent::Update(float dt)
 		}
 
 		// Select...
-		if (leftmouse_select && !pendingPrefab.empty())
+		if (!pendingPrefab.empty() && mouse_in_viewport)
 		{
-			XMFLOAT3 position;
-			if (GetPlacementPosition(scene, pickRay, hovered, position))
-			{
-				PlacePrefab(pendingPrefab, position);
-				pendingPrefab.clear();
-			}
-			else
-				PostSaveText("Click a surface or the ground. Esc cancels placement.");
+			const bool drop = prefabDragging && !wi::input::Down(wi::input::MOUSE_BUTTON_LEFT);
+			PreviewPrefab(pickRay, drop || (leftmouse_select && !prefabDragging));
+			if (drop)
+				prefabDragging = false;
 		}
 		else if (leftmouse_select || selectAll || clear_selected)
 		{
@@ -5187,7 +5200,9 @@ void EditorComponent::Compose(CommandList cmd) const
 		hint.shadowColor = wi::Color::Black();
 		if (colorspace != ColorSpace::SRGB)
 			hint.enableLinearOutputMapping();
-		const std::string label = ICON_FA_CUBE "  " + wi::helper::GetFileNameFromPath(pendingPrefab) + "   |   Click to place   |   Esc to cancel";
+		const std::string label = ICON_FA_CUBE "  " + wi::helper::GetFileNameFromPath(pendingPrefab) +
+			"   |   Wheel: rotate    Shift: repeat    Esc: cancel\nG: grid " + (prefabGrid ? "on" : "off") +
+			"    B: bounds " + (prefabBounds ? "on" : "off") + "    N: align " + (prefabAlign ? "on" : "off");
 		wi::font::Draw(label, hint, cmd);
 	}
 
@@ -6033,7 +6048,7 @@ void EditorComponent::Save(const std::string& filename)
 		SetAndClearFlagOnExit(bool& flag) : flag(flag) { flag = true; }
 		~SetAndClearFlagOnExit() { flag = false; }
 	} scoped(save_in_progress);
-	if (IsPrefabFile(filename) && !PreparePrefab(GetCurrentScene(), filename))
+	if (IsPrefabFile(filename) && (!PreparePrefab(GetCurrentScene(), filename) || !BackupPrefabFile(filename)))
 		return;
 
 	const std::string extension = wi::helper::toUpper(wi::helper::GetExtensionFromFileName(filename));
@@ -6067,32 +6082,9 @@ void EditorComponent::Save(const std::string& filename)
 				Scene& currentScene = GetCurrentScene();
 				currentScene.Update(0);
 
-				// Create dedicated thumbnail renderpath with fixed dimensions
-				wi::RenderPath3D thumbnailRenderPath;
-				thumbnailRenderPath.width = 512;
-				thumbnailRenderPath.height = 256;
-				thumbnailRenderPath.scene = &currentScene;
-
-				Texture thumbnailScreenshot;
-
-				// Setup camera for single root entity scene thumbnail
-				if (SetupThumbnailCamera(thumbnailRenderPath))
-				{
-					// Render the thumbnail
-					thumbnailRenderPath.PreUpdate();
-					thumbnailRenderPath.Update(0);
-					thumbnailRenderPath.PostUpdate();
-					thumbnailRenderPath.PreRender();
-					thumbnailRenderPath.Render();
-					thumbnailScreenshot = CreateThumbnail(*thumbnailRenderPath.GetLastPostprocessRT(), 256, 128);
-				}
-				else
-				{
+				auto thumbnailScreenshot = RenderPrefabThumbnail(currentScene);
+				if (!thumbnailScreenshot.IsValid())
 					thumbnailScreenshot = CreateThumbnail(*renderPath->GetLastPostprocessRT(), 256, 128);
-				}
-
-				thumbnailRenderPath.DeleteGPUResources();
-
 				archive.SetThumbnailAndResetPos(thumbnailScreenshot);
 			}
 
@@ -6123,6 +6115,7 @@ void EditorComponent::Save(const std::string& filename)
 		ExportModel_GLTF(filename, GetCurrentScene());
 	}
 
+	GetCurrentEditorScene().prefabEditStamp = 0;
 	GetCurrentEditorScene().path = filename;
 	GetCurrentEditorScene().has_unsaved_changes = false;
 	RefreshSceneList();
@@ -6256,7 +6249,13 @@ bool EditorComponent::SavePrefab(const std::string& filename, const wi::vector<E
 	if (!PreparePrefab(prefab, filename))
 		return false;
 
+	if (!BackupPrefabFile(filename))
+		return false;
 	wi::Archive output(filename, false);
+	prefab.Update(0);
+	auto thumbnail = RenderPrefabThumbnail(prefab);
+	if (thumbnail.IsValid())
+		output.SetThumbnailAndResetPos(thumbnail);
 	prefab.Serialize(output);
 	const bool saved = output.SaveFile(filename);
 	output.SetReadModeAndResetPos(true); // SaveFile already wrote the archive.
@@ -6443,7 +6442,7 @@ Texture EditorComponent::CreateThumbnail(Texture texture, uint32_t target_width,
 
 bool EditorComponent::SetupThumbnailCamera(wi::RenderPath3D& thumbnailRenderPath)
 {
-	Scene& scene = GetCurrentScene();
+	Scene& scene = *thumbnailRenderPath.scene;
 
 	// Check if scene has exactly one root entity
 	wi::unordered_set<Entity> all_entities;
@@ -6534,6 +6533,50 @@ bool EditorComponent::SetupThumbnailCamera(wi::RenderPath3D& thumbnailRenderPath
 	thumbnailRenderPath.camera = &thumbnail_saved_camera;
 
 	return true;
+}
+
+Texture EditorComponent::RenderPrefabThumbnail(Scene& scene)
+{
+	// A newly deserialized scene has no GPU geometry allocations until a
+	// nonzero update. Build a render-only snapshot so thumbnail creation
+	// cannot execute scripts or advance the source simulation.
+	std::unique_ptr<Scene> isolated;
+	if (&scene != &GetCurrentScene())
+	{
+		isolated = std::make_unique<Scene>();
+		isolated->transforms.Copy(scene.transforms);
+		isolated->hierarchy.Copy(scene.hierarchy);
+		isolated->layers.Copy(scene.layers);
+		isolated->meshes.Copy(scene.meshes);
+		isolated->objects.Copy(scene.objects);
+		isolated->materials.Copy(scene.materials);
+		isolated->armatures.Copy(scene.armatures);
+		isolated->Update(0.001f);
+	}
+	wi::RenderPath3D preview;
+	preview.width = 512;
+	preview.height = 256;
+	preview.scene = isolated ? isolated.get() : &scene;
+	if (!SetupThumbnailCamera(preview))
+		return {};
+	const bool grid = wi::renderer::GetToDrawGridHelper();
+	wi::renderer::SetToDrawGridHelper(false);
+	if (isolated)
+	{
+		auto& studio = isolated->weathers.Create(wi::ecs::CreateEntity());
+		studio.ambient = XMFLOAT3(0.75f, 0.75f, 0.75f);
+		studio.horizon = studio.zenith = XMFLOAT3(0.04f, 0.05f, 0.08f);
+	}
+	preview.setOcclusionCullingEnabled(false);
+	preview.PreUpdate();
+	preview.Update(isolated ? 1.0f / 60.0f : 0);
+	preview.PostUpdate();
+	preview.PreRender();
+	preview.Render();
+	auto result = CreateThumbnail(*preview.GetLastPostprocessRT(), 256, 128);
+	preview.DeleteGPUResources();
+	wi::renderer::SetToDrawGridHelper(grid);
+	return result;
 }
 
 void EditorComponent::PostSaveText(const std::string& message, const std::string& filename, float time_seconds)
@@ -7321,6 +7364,9 @@ void EditorComponent::RefreshSceneList()
 
 			componentsWnd.RefreshEntityTree();
 			ResetHistory();
+			scenes[i]->prefabBreadcrumbs.clear();
+			scenes[i]->prefabAutoSave = false;
+			scenes[i]->prefabEditStamp = 0;
 			scenes[i]->path.clear();
 			scenes[i]->untitled_camera_reset_once = false;
 

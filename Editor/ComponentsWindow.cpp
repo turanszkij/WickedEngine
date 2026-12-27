@@ -73,6 +73,184 @@ void ComponentsWindow::Create(EditorComponent* _editor)
 	actionButton(prefabUnpack, "Unpack", "Break this link and keep nested links", Action::Unpack);
 	actionButton(prefabUnpackAll, "Unpack all", "Break all links under this root", Action::UnpackAll);
 
+	prefabValues.Create("");
+	prefabValues.margin_left = 6;
+	prefabValues.margin_top = 3;
+	prefabValues.SetVisible(false);
+	AddWidget(&prefabValues);
+	prefabProperties.OnSelect([this](wi::gui::EventArgs args) {
+		if (args.iValue >= 0 && args.iValue < (int)prefabValueText.size())
+		{
+			prefabValues.SetText(prefabValueText[args.iValue]);
+			prefabValues.SetTooltip(prefabValueText[args.iValue]);
+		}
+	});
+
+	prefabPreview.Create(ICON_FA_CUBE);
+	prefabPreview.SetTooltip("Open prefab source");
+	prefabPreview.SetVisible(false);
+	prefabPreview.OnClick([this](wi::gui::EventArgs) {
+		const Entity root = prefabRoot;
+		wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, root](uint64_t) {
+			editor->EditPrefab(root, EditorComponent::PrefabAction::Open);
+		});
+	});
+	AddWidget(&prefabPreview);
+
+	prefabParameters.Create("");
+	prefabParameters.SetFixedDropWidth(265);
+	prefabParameters.SetTooltip("Edit exposed numeric properties directly. In a source tab, choose a property to expose.");
+	prefabParameters.OnSelect([this](wi::gui::EventArgs args) {
+		if ((size_t)args.iValue < parameters.size())
+		{
+			const auto& p = parameters[args.iValue];
+			prefabValue.SetValue(p.value);
+			prefabExpose.SetText(p.exposed ? "Hide" : "Expose");
+		}
+	});
+	prefabExpose.Create("Expose");
+	prefabValue.Create("");
+	auto editParameter = [this](bool expose, float value) {
+		const size_t index = (size_t)prefabParameters.GetSelected();
+		if (index < parameters.size())
+		{
+			const auto& p = parameters[index];
+			editor->SetPrefabParameter(p.id, p.field, value, expose);
+		}
+	};
+	prefabValue.OnInputAccepted([editParameter](wi::gui::EventArgs args) {
+		char* end = nullptr;
+		const double value = std::strtod(args.sValue.c_str(), &end);
+		if (end != args.sValue.c_str() && *end == 0 && std::isfinite(value))
+			editParameter(false, (float)value);
+	});
+	prefabExpose.OnClick([editParameter](wi::gui::EventArgs) { editParameter(true, 0); });
+	for (wi::gui::Widget* widget : std::initializer_list<wi::gui::Widget*>{ &prefabParameters, &prefabValue, &prefabExpose })
+	{
+		widget->SetVisible(false);
+		AddWidget(widget);
+	}
+
+	prefabTools.Create("");
+	prefabTools.SetInvalidSelectionText("Instance tools");
+	prefabTools.AddItem("Select all instances", (uint64_t)Action::SelectAll);
+	prefabTools.AddItem("Replace selected...", (uint64_t)Action::Replace);
+	prefabTools.AddItem("Relink source...", (uint64_t)Action::Relink);
+	prefabTools.AddItem("Locate source folder", (uint64_t)Action::Locate);
+	prefabTools.AddItem("View dependencies", (uint64_t)Action::Dependencies);
+	prefabTools.AddItem("Undo last Apply...", (uint64_t)Action::Restore);
+	prefabTools.SetVisible(false);
+	prefabTools.OnSelect([this](wi::gui::EventArgs args) {
+		prefabTools.SetSelectedWithoutCallback(-1);
+		const Entity root = prefabRoot;
+		const auto action = (EditorComponent::PrefabAction)args.userdata;
+		wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, root, action](uint64_t) {
+			const auto* link = editor->GetCurrentScene().prefabs.GetComponent(root);
+			if (!link || link->source.empty())
+				return;
+			if (action == Action::SelectAll)
+				editor->SelectPrefabInstances(root);
+			else if (action == Action::Relink || action == Action::Replace)
+				editor->ChooseReplacement(root, action == Action::Relink);
+			else if (action == Action::Restore)
+			{
+				if (wi::helper::messageBoxCustom("Restore the previous file on disk?\n" + link->source,
+					"Undo Apply", "YesNo") == wi::helper::MessageBoxResult::Yes)
+					editor->EditPrefab(root, action);
+			}
+			else if (action == Action::Locate)
+			{
+				// Encode path bytes before forwarding a file URL to the desktop.
+				std::string url = "file://";
+#ifdef _WIN32
+				url += "/";
+#endif
+				constexpr char hex[] = "0123456789ABCDEF";
+				for (unsigned char c : wi::helper::GetDirectoryFromPath(link->source))
+				{
+					if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+						(c >= '0' && c <= '9') || c == '/' || c == '.' || c == '-' || c == '_' || c == ':')
+						url += char(c);
+					else
+					{
+						url += '%';
+						url += hex[c >> 4];
+						url += hex[c & 15];
+					}
+				}
+				wi::helper::OpenUrl(url);
+			}
+			else if (action == Action::Dependencies)
+				editor->ShowPrefabDependencies(root);
+			editor->prefabTimer = 0;
+		});
+	});
+	AddWidget(&prefabTools);
+
+	prefabTrail.Create("");
+	prefabTrail.SetTooltip("Prefab editing path. Select a tab to return to it.");
+	prefabTrail.SetVisible(false);
+	prefabTrail.OnSelect([this](wi::gui::EventArgs args) {
+		const uint64_t id = args.userdata;
+		wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, id](uint64_t) {
+			for (int i = 0; i < (int)editor->scenes.size(); ++i)
+				if (editor->scenes[i]->id == id)
+					editor->SetCurrentScene(i);
+		});
+	});
+	AddWidget(&prefabTrail);
+	auto editButton = [this](wi::gui::Button& button, const char* label, auto fn) {
+		button.Create(label);
+		button.SetVisible(false);
+		button.OnClick([this, fn](wi::gui::EventArgs) {
+			const uint64_t id = editor->GetCurrentEditorScene().id;
+			wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, id, fn](uint64_t) {
+				if (id == editor->GetCurrentEditorScene().id)
+					fn();
+			});
+		});
+		AddWidget(&button);
+	};
+	editButton(prefabBack, "Back", [this] {
+		auto& trail = editor->GetCurrentEditorScene().prefabBreadcrumbs;
+		for (auto it = trail.rbegin(); it != trail.rend(); ++it)
+			for (int i = 0; i < (int)editor->scenes.size(); ++i)
+				if (editor->scenes[i]->id == *it)
+				{
+					editor->SetCurrentScene(i);
+					return;
+				}
+	});
+	editButton(prefabSave, "Save", [this] { editor->Save(editor->GetCurrentEditorScene().path); });
+	editButton(prefabAutoSave, "Auto", [this] {
+		auto& tab = editor->GetCurrentEditorScene();
+		tab.prefabAutoSave = !tab.prefabAutoSave;
+		tab.prefabSaveDelay = 2;
+	});
+	editButton(prefabDiscard, "Discard", [this] {
+		auto& tab = editor->GetCurrentEditorScene();
+		if (wi::helper::messageBoxCustom("Discard unsaved edits and reopen the source from disk?",
+			"Discard prefab edits", "YesNo") != wi::helper::MessageBoxResult::Yes)
+			return;
+		const auto file = tab.path;
+		wi::Archive input(file, true, false);
+		if (!input.IsOpen())
+			return;
+		auto clean = std::make_unique<Scene>();
+		clean->Serialize(input);
+		if (!editor->PreparePrefab(*clean, file))
+			return;
+		editor->StopInteractions();
+		editor->ClearSelected();
+		tab.scene.Clear();
+		tab.scene.Merge(*clean);
+		tab.prefabWatches.clear();
+		tab.prefabEditStamp = 0;
+		editor->ResetHistory();
+		editor->RefreshSceneList();
+		RefreshEntityTree();
+	});
+
 	filterCombo.Create("");
 	filterCombo.SetShadowRadius(0);
 	filterCombo.SetMaxVisibleItemCount(16);
@@ -975,7 +1153,10 @@ void ComponentsWindow::ResizeLayout()
 
 	padding = 1;
 
-	const bool linked = prefabRoot != INVALID_ENTITY && scene.prefabs.Contains(prefabRoot);
+	const auto& tab = editor->GetCurrentEditorScene();
+	const bool editing = EditorComponent::IsPrefabFile(tab.path);
+	const auto* link = scene.prefabs.GetComponent(prefabRoot);
+	bool linked = editing;
 	auto row = [&](std::initializer_list<wi::gui::Widget*> widgets, float rowHeight) {
 		const float step = (width - 4) / float(widgets.size());
 		float x = 2;
@@ -992,11 +1173,39 @@ void ComponentsWindow::ResizeLayout()
 		if (linked)
 			pos.y += rowHeight + 4;
 	};
-	row({ &prefabInfo }, 45);
+	row({ &prefabTrail }, 22);
+	row({ &prefabBack, &prefabSave, &prefabDiscard, &prefabAutoSave }, 22);
+	if (editing)
+	{
+		prefabAutoSave.SetText(tab.prefabAutoSave ? "Auto: on" : "Auto: off");
+		prefabDiscard.SetEnabled(tab.has_unsaved_changes);
+		prefabBack.SetEnabled(prefabTrail.GetItemCount() > 1);
+	}
+	linked = !parameters.empty() && (editing || link != nullptr);
+	if (editing)
+		row({ &prefabParameters, &prefabValue, &prefabExpose }, 22);
+	else
+	{
+		prefabExpose.SetVisible(false);
+		row({ &prefabParameters, &prefabValue }, 22);
+	}
+	linked = link != nullptr && !link->source.empty();
+	prefabInfo.SetVisible(linked);
+	prefabPreview.SetVisible(linked);
+	if (linked)
+	{
+		prefabPreview.SetPos(XMFLOAT2(2, pos.y));
+		prefabPreview.SetSize(XMFLOAT2(94, 52));
+		prefabInfo.SetPos(XMFLOAT2(99, pos.y));
+		prefabInfo.SetSize(XMFLOAT2(width - 104, 52));
+		pos.y += 56;
+	}
 	row({ &prefabOpen, &prefabReload, &prefabAuto }, 22);
 	row({ &prefabProperties }, 22);
+	row({ &prefabValues }, 35);
 	row({ &prefabApply, &prefabRevert }, 22);
 	row({ &prefabVariant, &prefabUnpack, &prefabUnpackAll }, 22);
+	row({ &prefabTools }, 22);
 
 	if (scene.names.Contains(nameWnd.entity))
 	{

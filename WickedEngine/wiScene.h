@@ -67,7 +67,7 @@ namespace wi::scene
 		wi::ecs::ComponentManager<SplineComponent>& splines = componentLibrary.Register<SplineComponent>("wi::scene::Scene::splines", 4); // version = 4
 		wi::ecs::ComponentManager<wi::GaussianSplatModel>& gaussian_splats = componentLibrary.Register<wi::GaussianSplatModel>("wi::scene::Scene::gaussian_splats");
 
-		wi::ecs::ComponentManager<PrefabComponent>& prefabs = componentLibrary.Register<PrefabComponent>("wi::scene::Scene::prefabs", 1);
+		wi::ecs::ComponentManager<PrefabComponent>& prefabs = componentLibrary.Register<PrefabComponent>("wi::scene::Scene::prefabs", 2);
 
 		// Non-serialized attributes:
 		float dt = 0;
@@ -640,6 +640,31 @@ namespace wi::scene
 	private:
 		void UpdateHumanoidFacings();
 
+	};
+
+	// Runtime templates use the expanded data in a .wiscene. Keep this handle
+	// alive between spawns to reuse parsed components and static GPU resources.
+	class Prefab
+	{
+		struct Data;
+		std::shared_ptr<Data> data;
+		std::shared_ptr<Data> pending;
+		std::string path;
+		struct Pool
+		{
+			wi::vector<wi::ecs::Entity> assets;
+			size_t count = 0;
+		};
+		wi::unordered_map<wi::ecs::Entity, std::shared_ptr<Pool>> instances;
+	public:
+		bool Load(const std::string& filename);
+		void LoadAsync(const std::string& filename);
+		bool IsLoading() const;
+		bool Wait();
+		bool Reload();
+		wi::ecs::Entity Instantiate(Scene& scene, const XMFLOAT3& position = XMFLOAT3(0, 0, 0));
+		wi::vector<wi::ecs::Entity> InstantiateBatch(Scene& scene, const wi::vector<XMFLOAT3>& positions, bool shareStatic = true);
+		bool DestroyInstance(Scene& scene, wi::ecs::Entity root);
 	};
 
 	// Returns skinned vertex position

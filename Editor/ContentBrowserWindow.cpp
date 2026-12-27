@@ -519,14 +519,24 @@ void ContentBrowserWindow::CreateItemButton(const std::string& fileName, const s
 	button.SetSize(siz);
 	button.SetLocalizationEnabled(false);
 	button.SetDescription(itemName);
+	if (prefab)
+	{
+		button.OnDragStart([this, fileName](wi::gui::EventArgs) {
+			editor->PreloadPrefab(fileName);
+		});
+		button.OnDrag([this, fileName, &button](wi::gui::EventArgs) {
+			const auto p = wi::input::GetPointer();
+			if (!button.hitBox.intersects(XMFLOAT2(p.x, p.y)))
+			{
+				button.DisableClickForCurrentDragOperation();
+				editor->BeginPrefabPlacement(fileName, true);
+			}
+		});
+	}
 	button.OnClick([this, fileName, prefab](wi::gui::EventArgs args) {
 		if (prefab)
 		{
-			if (editor->paintToolWnd.GetMode() != PaintToolWindow::MODE::MODE_DISABLED)
-				editor->PostSaveText("Disable the paint tool before placing a prefab.");
-			else
-				editor->pendingPrefab = fileName;
-			SetVisible(false);
+			editor->BeginPrefabPlacement(fileName, false);
 			return;
 		}
 		wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, fileName](uint64_t userdata) {
@@ -536,8 +546,13 @@ void ContentBrowserWindow::CreateItemButton(const std::string& fileName, const s
 		});
 	button.OnRightClick([this, fileName](wi::gui::EventArgs args) {
 		wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, fileName](uint64_t userdata) {
-			editor->NewScene();
-			editor->Open(fileName);
+			if (EditorComponent::IsPrefabFile(fileName))
+				editor->OpenPrefabSource(fileName);
+			else
+			{
+				editor->NewScene();
+				editor->Open(fileName);
+			}
 			});
 		this->SetVisible(false);
 		});
@@ -576,6 +591,6 @@ void ContentBrowserWindow::CreateItemButton(const std::string& fileName, const s
 		}
 	}
 	button.SetTooltip(button.GetTooltip() + (prefab ?
-		"\n\nLeft-click: Place prefab in viewport\nRight-click: Open prefab in new tab" :
+		"\n\nClick or drag into the viewport to place\nRight-click: Open prefab in new tab" :
 		"\n\nLeft-click: Merge into current scene\nRight-click: Open in new scene tab"));
 }

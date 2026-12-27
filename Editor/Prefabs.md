@@ -12,7 +12,7 @@ The placement pivot is the mean of the selected top-level transform positions. F
 
 ## Place
 
-Open **Content Browser**. Find the file in **All** or its recent folder. Left-click the cube tile, then click a surface in the viewport. A ray that misses geometry can land on the Y=0 plane. Press **Esc** to cancel. Each placement selects its new root and is one undoable action. Right-click a tile to edit its source in a separate tab. Keep the single root when editing.
+Open **Content Browser**. Find the file in **All** or its recent folder. Drag a tile onto the viewport or click the tile and then click a surface. The wheel rotates the preview in 15-degree steps. Toggle grid snapping with **G**, contact using the bounding box with **B**, and alignment to the surface normal with **N**. Hold **Shift** to place another copy. Large meshes use a wire box above 12,000 preview triangles. A ray that misses geometry can land on the Y=0 plane. Press **Esc** to cancel. Each placement selects its new root and is one undoable action. Right-click a tile to edit its source in a separate tab. Keep the single root when editing.
 
 ## Working with an instance
 
@@ -29,7 +29,38 @@ Select the cube icon in the entity tree or any of its children. The inspector di
 
 Choose one property in the dropdown or leave **All overrides** selected. Values are compared with the last resolved source. A changed local value wins on reload. Returning to the baseline removes that override. Root translation, rotation and scale always belong to the placement.
 
-Tracked fields include names, local position and scale per axis, rotation as a quaternion, base and emission colors, common PBR scalars, object colors and drawing distances, light type and parameters, camera lens values, layer masks and volume. Structural edits to an instance are not property overrides. Make structural changes in the source tab. Local hierarchy and component conflicts block normal refresh. For untracked edits such as mesh data, scripts, texture bindings or animation, unpack first or disable auto and save an independent copy. Refresh can replace untracked values.
+Tracked fields include names, local position and scale per axis, rotation as a quaternion, base and emission colors, common PBR scalars, object colors and drawing distances, light type and parameters, camera lens values, layer masks and volume. Changes to other serialized component data are grouped at component level. The editor also tracks added and removed children, parenting and component additions and removals. If a property changes on both sides, automatic refresh stops. Use **Reload** to retain the local value or **Revert** to take the source value. Resolve missing targets before reloading.
+
+## Source editing and instance tools
+
+Open a source in its own tab. Use the editing trail to return to an outer prefab. Save explicitly or enable idle autosave. Discard closes the edit session without writing pending changes. A saved change is already on disk. Expose numeric fields on a source node to make them editable from the instance inspector.
+
+The instance tools menu can select matching roots, replace a selection, relink a source, reveal its folder or list dependencies. A batch replacement has one undo step. Source writes can keep one previous revision beside the asset as a `.bak` file. Restoring it affects every placement that reads that source. Check the revision before restoring, as a later save can replace this backup.
+
+## Runtime
+
+Load a saved, expanded scene. The runtime does not watch the editor dependency graph. Reload updates the template for future spawns. Finish a background load with Wait before spawning.
+
+```cpp
+wi::scene::Prefab prefab;
+prefab.LoadAsync("Beacon.prefab.wiscene");
+if (prefab.Wait())
+{
+    auto roots = prefab.InstantiateBatch(scene, {{0, 0, 0}, {3, 0, 0}});
+    for (auto root : roots)
+        prefab.DestroyInstance(scene, root);
+}
+```
+
+```lua
+local prefab = Prefab()
+local scene = Scene()
+assert(prefab.Load("Beacon.prefab.wiscene"))
+local root = prefab.Instantiate(scene, Vector(0, 0, 0))
+assert(prefab.DestroyInstance(scene, root))
+```
+
+Compatible static batches share meshes and materials within a batch. Pass `false` as the third C++ argument for independent assets. Destroy roots with the same prefab handle and scene so shared assets can be released after the last instance.
 
 ## Nesting and variants
 

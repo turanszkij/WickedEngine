@@ -37,6 +37,7 @@ namespace wi::scene
 		std::string source;
 		std::string baseline;
 		bool automatic = true;
+		wi::vector<std::string> exposed;
 
 		void Serialize(wi::Archive& archive, wi::ecs::EntitySerializer& seri);
 	};
