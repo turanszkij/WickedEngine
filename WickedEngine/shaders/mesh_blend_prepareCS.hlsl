@@ -10,9 +10,10 @@ PUSHCONSTANT(postprocess, PostProcess);
 RWTexture2D<half2> output_mask : register(u0);
 RWTexture2D<uint2> output_edgemap : register(u1);
 
-static const uint THREADCOUNT = 8;
+static const uint THREADCOUNT = 16;
 static const int TILE_BORDER = 1;
 static const int TILE_SIZE = TILE_BORDER + THREADCOUNT + TILE_BORDER;
+static const uint2 NO_EDGE = 0xFFFF;
 groupshared uint cache[TILE_SIZE * TILE_SIZE];
 inline uint coord_to_cache(int2 coord)
 {
@@ -38,6 +39,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 	// preload grid cache:
 	//	We only need center pixel for region mask, but we need a padded grid to detect edges, this allows combining both steps into a single pass
 	//	in exchange for some extra computation
+	ShaderScene scene = GetScene();
 	const int2 tile_upperleft = Gid.xy * THREADCOUNT - TILE_BORDER;
 	for (uint y = GTid.y; y < TILE_SIZE; y += THREADCOUNT)
 	for (uint x = GTid.x; x < TILE_SIZE; x += THREADCOUNT)
@@ -45,7 +47,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 		const uint t = coord_to_cache(int2(x, y));
 		cache[t] = 0;
 		
-		const int2 pixel = clamp(tile_upperleft + int2(x, y), 0, postprocess.resolution - 1);
+		const int2 pixel = clamp(tile_upperleft + int2(x, y), 0, (int2)postprocess.resolution - 1);
 	
 		uint primitiveID = texture_primitiveID[pixel];
 		if (primitiveID == 0)
@@ -54,8 +56,6 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 		PrimitiveID prim;
 		prim.init();
 		prim.unpack(primitiveID);
-
-		ShaderScene scene = GetScene();
 	
 		if (prim.instanceIndex >= scene.instanceCount)
 			continue;
@@ -74,10 +74,22 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 		const half mesh_blend = material.GetMeshBlend();
 		if (mesh_blend > 0)
 		{
-			cache[t] = pack_half2(half(float((((prim.instanceIndex + 1) * (geometry.materialIndex + 1)) % 255) + 1) / 255.0), saturate(mesh_blend / postprocess.params0.y)); // +1: forced request indicator
+			// 2..255: blendable region ID
+			const uint hash = (prim.instanceIndex * 73856093u) ^ (geometry.materialIndex * 19349663u);
+			const half id = half(float((hash % 254u) + 2u) / 255.0);
+			const half dist = max(half(1.0 / 255.0), saturate(mesh_blend / postprocess.params0.y));
+			cache[t] = pack_half2(id, dist);
+		}
+		else
+		{
+			// 1: non-blendable geometry (still participates as the other side of a seam)
+			cache[t] = pack_half2(half(1.0 / 255.0), 0);
 		}
 	}
 	GroupMemoryBarrierWithGroupSync();
+
+	if (any(DTid.xy >= postprocess.resolution))
+		return;
 	
 	const int2 pixel_local = TILE_BORDER + GTid.xy;
 	const half2 current = unpack_half2(cache[coord_to_cache(pixel_local)]);
@@ -85,16 +97,22 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 
 	output_mask[DTid.xy] = current;
 
-	// Find edges by going through the cached grid:
-	for (uint i = 0; i < arraysize(offsets); ++i)
+	uint2 edge = NO_EDGE;
+	if (current_id > 0)
 	{
-		const int2 offset = offsets[i];
-		const half id = unpack_half2(cache[coord_to_cache(pixel_local + offset)]).x;
-		if (id != current_id)
+		// Find edges by going through the cached grid:
+		for (uint i = 0; i < arraysize(offsets); ++i)
 		{
-			// early exit relies on the straight neighbors having priority in iteration, and diagonal neighbors after because they are farther
-			output_edgemap[DTid.xy] = clamp((int2)DTid.xy + offset, 0, postprocess.resolution - 1);
-			return;
+			const int2 offset = offsets[i];
+			const half2 neighbor = unpack_half2(cache[coord_to_cache(pixel_local + offset)]);
+			// Only create an edge between two non-sky pixels with different IDs where at least one side has mesh_blend > 0:
+			if (neighbor.x > 0 && neighbor.x != current_id && (current.y > 0 || neighbor.y > 0))
+			{
+				// early exit relies on the straight neighbors having priority in iteration, and diagonal neighbors after because they are farther
+				edge = clamp((int2)DTid.xy + offset, 0, (int2)postprocess.resolution - 1);
+				break;
+			}
 		}
 	}
+	output_edgemap[DTid.xy] = edge;
 }

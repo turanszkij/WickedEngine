@@ -11,6 +11,8 @@ Texture2D<half2> mask : register(t1);
 
 RWTexture2D<uint2> output : register(u0);
 
+static const uint NO_EDGE = 0xFFFF;
+
 static const int2 offsets[] = {
 	int2(-1, 0),
 	int2(1, 0),
@@ -26,25 +28,39 @@ static const int2 offsets[] = {
 [numthreads(8, 8, 1)]
 void main(uint3 DTid : SV_DispatchThreadID)
 {
-	uint primitiveID = texture_primitiveID[DTid.xy];
-	if (primitiveID == 0)
+	if (any(DTid.xy >= postprocess.resolution))
 		return;
-	
+
 	const half current_id = mask[DTid.xy].x;
+	if (current_id == 0)
+	{
+		output[DTid.xy] = NO_EDGE;
+		return;
+	}
 	
 	uint2 current_edge = edgemap[DTid.xy];
-	float2 current_diff = (float2)DTid.xy - (float2)current_edge;
-	float best_dist = dot(current_diff, current_diff);
+	float best_dist = FLT_MAX;
+	if (current_edge.x != NO_EDGE)
+	{
+		const float2 current_diff = (float2)DTid.xy - (float2)current_edge;
+		best_dist = dot(current_diff, current_diff);
+	}
+
+	const int step = (int)postprocess.params0.x;
+	const int2 max_coord = (int2)postprocess.resolution - 1;
 
 	for (uint i = 0; i < arraysize(offsets); ++i)
 	{
-		const uint2 edge = edgemap[clamp(DTid.xy + offsets[i] * postprocess.params0.x, 0, postprocess.resolution - 1)];
-		const half id = mask[edge].x;
-		if (id != current_id)
+		const uint2 edge = edgemap[clamp((int2)DTid.xy + offsets[i] * step, 0, max_coord)];
+		if (edge.x == NO_EDGE || all(edge == current_edge))
+			continue;
+
+		const float2 diff = (float2)DTid.xy - (float2)edge;
+		const float dist = dot(diff, diff);
+		if (dist < best_dist)
 		{
-			const float2 diff = (float2)DTid.xy - (float2)edge;
-			const float dist = dot(diff, diff);
-			if (dist < best_dist)
+			const half id = mask[edge].x;
+			if (id != current_id)
 			{
 				best_dist = dist;
 				current_edge = edge;

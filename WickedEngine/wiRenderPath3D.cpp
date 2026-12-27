@@ -815,9 +815,9 @@ namespace wi
 			}
 		}
 
-		if (getMeshBlendEnabled() && visibility_main.IsMeshBlendVisible())
+		if (getMeshBlendEnabled())
 		{
-			if (!meshblendResources.IsValid())
+			if (visibility_main.IsMeshBlendVisible() && !meshblendResources.IsValid())
 			{
 				wi::renderer::CreateMeshBlendResources(meshblendResources, internalResolution);
 			}
@@ -1636,14 +1636,6 @@ namespace wi
 			{
 				RenderPassImage rp_meshblend[] = {
 					RenderPassImage::RenderTarget(&rtMain_render, RenderPassImage::LoadOp::LOAD),
-					RenderPassImage::DepthStencil(
-						&depthBuffer_Main,
-						RenderPassImage::LoadOp::LOAD,
-						RenderPassImage::StoreOp::STORE,
-						ResourceState::DEPTHSTENCIL,
-						ResourceState::DEPTHSTENCIL,
-						ResourceState::DEPTHSTENCIL
-					),
 				};
 				wi::renderer::PostProcess_MeshBlend_Resolve(meshblendResources, rtMain, rp_meshblend, arraysize(rp_meshblend), cmd);
 			}

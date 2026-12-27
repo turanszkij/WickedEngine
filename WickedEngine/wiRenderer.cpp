@@ -18979,7 +18979,7 @@ void CreateMeshBlendResources(MeshBlendResources& res, XMUINT2 resolution)
 
 	desc_expand.format = Format::R16G16_UINT;
 
-	desc_temp.format = Format::R11G11B10_FLOAT;
+	desc_temp.format = format_rendertarget_main;
 
 	auto aliasing_allocator = device->CreateAliasingAllocator();
 	aliasing_allocator.Add({ &desc_expand, &desc_temp });
@@ -19012,18 +19012,10 @@ void PostProcess_MeshBlend_EdgeProcess(
 	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
 	postprocess.params0.y = meshblend_max_distance;
 
-	PushBarrier(GPUBarrier::Aliasing(&res.tmp , &res.expand[meshblend_final_write]));
-	PushBarrier(GPUBarrier::Image(&res.mask, res.mask.desc.layout, ResourceState::UNORDERED_ACCESS));
-	PushBarrier(GPUBarrier::Image(&res.expand[0], res.expand[0].desc.layout, ResourceState::UNORDERED_ACCESS));
-	PushBarrier(GPUBarrier::Image(&res.expand[1], res.expand[1].desc.layout, ResourceState::UNORDERED_ACCESS));
+	PushBarrier(GPUBarrier::Aliasing(&res.tmp, &res.expand[meshblend_final_write]));
+	PushBarrier(GPUBarrier::Image(&res.mask, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS));
+	PushBarrier(GPUBarrier::Image(&res.expand[0], ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS));
 	FlushBarriers(cmd);
-
-	device->ClearUAV(&res.mask, 0, cmd);
-	device->ClearUAV(&res.expand[0], 0, cmd);
-	device->ClearUAV(&res.expand[1], 0, cmd);
-	device->Barrier(GPUBarrier::Memory(&res.mask), cmd);
-	device->Barrier(GPUBarrier::Memory(&res.expand[0]), cmd);
-	device->Barrier(GPUBarrier::Memory(&res.expand[1]), cmd);
 
 	// Create region map
 	{
@@ -19036,15 +19028,15 @@ void PostProcess_MeshBlend_EdgeProcess(
 		device->BindUAV(&res.expand[0], 1, cmd);
 
 		device->Dispatch(
-			(desc.width + 7) / 8,
-			(desc.height + 7) / 8,
+			(desc.width + 15) / 16,
+			(desc.height + 15) / 16,
 			1,
 			cmd
 		);
 
 		PushBarrier(GPUBarrier::Image(&res.mask, ResourceState::UNORDERED_ACCESS, res.mask.desc.layout));
 		PushBarrier(GPUBarrier::Image(&res.expand[0], ResourceState::UNORDERED_ACCESS, res.expand[0].desc.layout));
-		PushBarrier(GPUBarrier::Image(&res.expand[1], ResourceState::UNORDERED_ACCESS, res.expand[1].desc.layout));
+		PushBarrier(GPUBarrier::Image(&res.expand[1], ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS));
 		FlushBarriers(cmd);
 		device->EventEnd(cmd);
 	}
@@ -19055,16 +19047,14 @@ void PostProcess_MeshBlend_EdgeProcess(
 	{
 		device->EventBegin("Expand", cmd);
 		device->BindComputeShader(&shaders[CSTYPE_POSTPROCESS_MESH_BLEND_EXPAND], cmd);
+		device->BindResource(&res.mask, 1, cmd);
 
 		for (int i = 0; i < arraysize(meshblend_stepsizes); ++i)
 		{
-			device->Barrier(GPUBarrier::Image(&res.expand[write], res.expand[write].desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
-
 			postprocess.params0.x = meshblend_stepsizes[i];
 			device->PushConstants(&postprocess, sizeof(postprocess), cmd);
 
 			device->BindResource(&res.expand[read], 0, cmd);
-			device->BindResource(&res.mask, 1, cmd);
 			device->BindUAV(&res.expand[write], 0, cmd);
 
 			device->Dispatch(
@@ -19074,7 +19064,16 @@ void PostProcess_MeshBlend_EdgeProcess(
 				cmd
 			);
 
-			device->Barrier(GPUBarrier::Image(&res.expand[write], ResourceState::UNORDERED_ACCESS, res.expand[write].desc.layout), cmd);
+			if (i + 1 < arraysize(meshblend_stepsizes))
+			{
+				PushBarrier(GPUBarrier::Image(&res.expand[write], ResourceState::UNORDERED_ACCESS, res.expand[write].desc.layout));
+				PushBarrier(GPUBarrier::Image(&res.expand[read], ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS));
+				FlushBarriers(cmd);
+			}
+			else
+			{
+				device->Barrier(GPUBarrier::Image(&res.expand[write], ResourceState::UNORDERED_ACCESS, res.expand[write].desc.layout), cmd);
+			}
 
 			std::swap(read, write);
 		}
@@ -19096,14 +19095,29 @@ void PostProcess_MeshBlend_Resolve(
 	device->EventBegin("PostProcess_MeshBlend_Resolve", cmd);
 	auto range = wi::profiler::BeginRangeGPU("Mesh Blend - Resolve (Gfx)", cmd);
 
-	PushBarrier(GPUBarrier::Aliasing(&res.expand[meshblend_final_write], &res.tmp));
-	PushBarrier(GPUBarrier::Image(&res.tmp, res.tmp.desc.layout, ResourceState::COPY_DST));
-	PushBarrier(GPUBarrier::Image(&output, output.desc.layout, ResourceState::COPY_SRC));
-	FlushBarriers(cmd);
-	device->CopyResource(&res.tmp, &output, cmd);
-	PushBarrier(GPUBarrier::Image(&res.tmp, ResourceState::COPY_DST, res.tmp.desc.layout));
-	PushBarrier(GPUBarrier::Image(&output, ResourceState::COPY_SRC, output.desc.layout));
-	FlushBarriers(cmd);
+	bool needs_copy = false;
+	for (uint32_t i = 0; i < renderpass_image_count; ++i)
+	{
+		if (renderpass_images[i].texture == &output)
+		{
+			needs_copy = true;
+			break;
+		}
+	}
+
+	const Texture* input_color = &output;
+	if (needs_copy)
+	{
+		PushBarrier(GPUBarrier::Aliasing(&res.expand[meshblend_final_write], &res.tmp));
+		PushBarrier(GPUBarrier::Image(&res.tmp, ResourceState::UNDEFINED, ResourceState::COPY_DST));
+		PushBarrier(GPUBarrier::Image(&output, output.desc.layout, ResourceState::COPY_SRC));
+		FlushBarriers(cmd);
+		device->CopyResource(&res.tmp, &output, cmd);
+		PushBarrier(GPUBarrier::Image(&res.tmp, ResourceState::COPY_DST, res.tmp.desc.layout));
+		PushBarrier(GPUBarrier::Image(&output, ResourceState::COPY_SRC, output.desc.layout));
+		FlushBarriers(cmd);
+		input_color = &res.tmp;
+	}
 
 	BindCommonResources(cmd);
 
@@ -19120,7 +19134,7 @@ void PostProcess_MeshBlend_Resolve(
 	postprocess.params0.x = meshblend_stepsizes[0] * 4;
 	device->PushConstants(&postprocess, sizeof(postprocess), cmd);
 
-	device->BindResource(&res.tmp, 0, cmd);
+	device->BindResource(input_color, 0, cmd);
 	device->BindResource(&res.mask, 1, cmd);
 	device->BindResource(&res.expand[meshblend_final_read], 2, cmd);
 

@@ -178,6 +178,10 @@ namespace wi
 				}
 			}
 		}
+		if (getMeshBlendEnabled() && visibility_main.IsMeshBlendVisible() && !meshblendResources.IsValid())
+		{
+			sam = -1;
+		}
 		sam++;
 
 		if (sam > target)
