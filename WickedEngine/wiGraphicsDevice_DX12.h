@@ -187,6 +187,7 @@ namespace wi::graphics
 			GPULinearAllocator frame_allocators[BUFFERCOUNT];
 
 			wi::vector<D3D12_RESOURCE_BARRIER> frame_barriers;
+			wi::vector<D3D12_RESOURCE_BARRIER> frame_barriers_after_discards;
 			struct Discard
 			{
 				ID3D12Resource* resource = nullptr;

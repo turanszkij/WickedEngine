@@ -22,40 +22,50 @@ void main(uint3 DTid : SV_DispatchThreadID)
 
 	float max_magnitude = 0;
 	float2 max_velocity = 0;
-	float min_magnitude = 100000;
-	float2 min_velocity = 100000;
+	float2 neighbor_max[9];
+	float2 neighbor_min[9];
+	uint idx = 0;
 
+	[unroll]
 	for (int x = -1; x <= 1; ++x)
 	{
+		[unroll]
 		for (int y = -1; y <= 1; ++y)
 		{
-			float2 velocity = tilemax[DTid.xy + int2(x, y)];
-			float magnitude = length(velocity);
+			const int2 coord = clamp(int2(DTid.xy) + int2(x, y), int2(0, 0), int2(dim) - 1);
+			const float2 vmax = tilemax[coord];
+			const float2 vmin = tilemin[coord];
+			neighbor_max[idx] = vmax;
+			neighbor_min[idx] = vmin;
+			idx++;
+
+			const float magnitude = length(vmax);
 			if (magnitude > max_magnitude)
 			{
 				max_magnitude = magnitude;
-				max_velocity = velocity;
-			}
-
-			velocity = tilemin[DTid.xy + int2(x, y)];
-			magnitude = length(velocity);
-			if (magnitude < min_magnitude)
-			{
-				min_magnitude = magnitude;
-				min_velocity = velocity;
+				max_velocity = vmax;
 			}
 		}
+	}
+
+	float max_delta = 0;
+	[unroll]
+	for (uint i = 0; i < 9; ++i)
+	{
+		max_delta = max(max_delta, length(neighbor_max[i] - max_velocity));
+		max_delta = max(max_delta, length(neighbor_min[i] - max_velocity));
 	}
 
 	const uint tile = (DTid.x & 0xFFFF) | ((DTid.y & 0xFFFF) << 16);
 
 	uint prevCount;
-	if (max_magnitude < 0.0001f)
+	if (max_magnitude < 0.5f)
 	{
 		InterlockedAdd(tile_statistics[0].dispatch_earlyexit.ThreadGroupCountX, tile_replicate, prevCount);
 		tiles_earlyexit[prevCount / tile_replicate] = tile;
+		output[DTid.xy] = 0;
 	}
-	else if (abs(max_magnitude - min_magnitude) < 0.002f)
+	else if (max_delta < 1.0)
 	{
 		InterlockedAdd(tile_statistics[0].dispatch_cheap.ThreadGroupCountX, tile_replicate, prevCount);
 		tiles_cheap[prevCount / tile_replicate] = tile;

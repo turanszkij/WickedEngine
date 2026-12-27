@@ -30,6 +30,11 @@ inline float2 SpreadCmp(in float offsetLen, in float2 spreadLen, in float pixelT
 	return saturate(pixelToSampleUnitsScale * spreadLen - offsetLen + 1.0f);
 }
 
+inline float2 velocity_to_pixels(in float2 velocity_uv)
+{
+	return velocity_uv * float2(postprocess.resolution) * motionblur_strength;
+}
+
 inline float SampleWeight(
 	in float centerDepth, in float sampleDepth, 
 	in float offsetLen, in float centerSpreadLen, in float sampleSpreadLen, 
@@ -63,70 +68,85 @@ void main(uint3 Gid : SV_GroupID, uint3 GTid : SV_GroupThreadID)
 
 #else
 
-	const float strength = motionblur_strength;
-
-	const float2 neighborhood_velocity = neighborhoodmax[(pixel + (dither((float2)pixel) - 0.5f) * 16) / MOTIONBLUR_TILESIZE] * strength; // dither to reduce tile artifact
-	const float neighborhood_velocity_magnitude = length(neighborhood_velocity);
 	const float4 center_color = input[pixel];
 
-	const float2 center_velocity = texture_velocity.SampleLevel(sampler_point_clamp, uv, 0).xy * strength;
+	const float2 center_velocity = velocity_to_pixels(texture_velocity.SampleLevel(sampler_point_clamp, uv, 0).xy);
 	const float center_velocity_magnitude = length(center_velocity);
-	const float center_depth = texture_lineardepth.SampleLevel(sampler_point_clamp, uv, 0);
 
-	float seed = 12345;
-	const float random_direction = blue_noise(pixel).x;
+	const float jitter = blue_noise(pixel).x;
 
 #ifdef MOTIONBLUR_CHEAP
-	const float2 sampling_direction = center_velocity * random_direction * postprocess.resolution_rcp;
+	const float2 blur_velocity = center_velocity;
+	const float blur_velocity_magnitude = center_velocity_magnitude;
 #else
-	const float2 sampling_direction = neighborhood_velocity * random_direction * postprocess.resolution_rcp;
+	uint2 tile_dim;
+	neighborhoodmax.GetDimensions(tile_dim.x, tile_dim.y);
+	int2 dithered_tile = int2((float2(pixel) + (dither(pixel) - 0.5) * 16.0) / float(MOTIONBLUR_TILESIZE));
+	dithered_tile = clamp(dithered_tile, int2(0, 0), int2(tile_dim) - 1);
+	const float2 blur_velocity = neighborhoodmax[dithered_tile];
+	const float blur_velocity_magnitude = length(blur_velocity);
 #endif // MOTIONBLUR_CHEAP
 
-	const float range = 7.5f;
-	float4 sum = 0;
-	float numSampling = 0;
-	float2 uv2 = uv - range * sampling_direction;
-	[unroll]
-	for (float i = -range; i <= range; i += 2.0f)
+	if (blur_velocity_magnitude < 0.5f)
 	{
-		uv2 = GetCamera().clamp_uv_to_scissor(uv2);
-		const float depth1 = texture_lineardepth.SampleLevel(sampler_point_clamp, uv2, 0);
-		const float2 velocity1 = texture_velocity.SampleLevel(sampler_point_clamp, uv2, 0).xy;
-		const float velocity_magnitude1 = length(velocity1);
-		const float3 color1 = input.SampleLevel(sampler_point_clamp, uv2, 0).rgb;
-		uv2 += sampling_direction;
-		uv2 = GetCamera().clamp_uv_to_scissor(uv2);
-		const float depth2 = texture_lineardepth.SampleLevel(sampler_point_clamp, uv2, 0);
-		const float2 velocity2 = texture_velocity.SampleLevel(sampler_point_clamp, uv2, 0).xy;
-		const float velocity_magnitude2 = length(velocity2);
-		const float3 color2 = input.SampleLevel(sampler_point_clamp, uv2, 0).rgb;
-		uv2 += sampling_direction;
-		uv2 = GetCamera().clamp_uv_to_scissor(uv2);
+		color = center_color;
+	}
+	else
+	{
+		const uint num_pairs = 8;
+		const float half_blur_px = 0.5 * blur_velocity_magnitude;
+		const float2 half_blur_uv = 0.5 * blur_velocity * postprocess.resolution_rcp;
 
-#ifdef MOTIONBLUR_CHEAP
-		sum += float4(color1, 1);
-		sum += float4(color2, 1);
-#else
-		float weight1 = SampleWeight(center_depth, depth1, neighborhood_velocity_magnitude, center_velocity_magnitude, velocity_magnitude1, 1000, GetCamera().z_far);
-		float weight2 = SampleWeight(center_depth, depth2, neighborhood_velocity_magnitude, center_velocity_magnitude, velocity_magnitude2, 1000, GetCamera().z_far);
-		
-		bool2 mirror = bool2(depth1 > depth2, velocity_magnitude2 > velocity_magnitude1);
-		weight1 = all(mirror) ? weight2 : weight1;
-		weight2 = any(mirror) ? weight2 : weight1;
-
-		sum += weight1 * float4(color1, 1);
-		sum += weight2 * float4(color2, 1);
+#ifndef MOTIONBLUR_CHEAP
+		const float center_depth = texture_lineardepth.SampleLevel(sampler_point_clamp, uv, 0);
+		const float pixel_to_sample_scale = float(num_pairs) / half_blur_px;
+		const float center_spread = 0.5 * center_velocity_magnitude;
+		const float depth_scale = GetCamera().z_far;
 #endif // MOTIONBLUR_CHEAP
 
-		numSampling += 2;
-	}
-	sum /= numSampling;
+		float4 sum = 0;
+		[unroll]
+		for (uint i = 0; i < num_pairs; ++i)
+		{
+			const float offset_sample = float(i) + jitter;
+			const float t = offset_sample / float(num_pairs);
+			const float2 offset_uv = t * half_blur_uv;
 
-	color.rgb = sum.rgb + (1 - sum.w) * center_color.rgb;
-	color.a = center_color.a;
+			const float2 uv1 = GetCamera().clamp_uv_to_scissor(uv - offset_uv);
+			const float2 uv2 = GetCamera().clamp_uv_to_scissor(uv + offset_uv);
+
+			const float3 color1 = input.SampleLevel(sampler_linear_clamp, uv1, 0).rgb;
+			const float3 color2 = input.SampleLevel(sampler_linear_clamp, uv2, 0).rgb;
+
+#ifdef MOTIONBLUR_CHEAP
+			sum += float4(color1, 1);
+			sum += float4(color2, 1);
+#else
+			const float depth1 = texture_lineardepth.SampleLevel(sampler_point_clamp, uv1, 0);
+			const float spread1 = 0.5 * length(velocity_to_pixels(texture_velocity.SampleLevel(sampler_point_clamp, uv1, 0).xy));
+
+			const float depth2 = texture_lineardepth.SampleLevel(sampler_point_clamp, uv2, 0);
+			const float spread2 = 0.5 * length(velocity_to_pixels(texture_velocity.SampleLevel(sampler_point_clamp, uv2, 0).xy));
+
+			float weight1 = SampleWeight(center_depth, depth1, offset_sample, center_spread, spread1, pixel_to_sample_scale, depth_scale);
+			float weight2 = SampleWeight(center_depth, depth2, offset_sample, center_spread, spread2, pixel_to_sample_scale, depth_scale);
+
+			bool2 mirror = bool2(depth1 > depth2, spread2 > spread1);
+			weight1 = all(mirror) ? weight2 : weight1;
+			weight2 = any(mirror) ? weight2 : weight1;
+
+			sum += weight1 * float4(color1, 1);
+			sum += weight2 * float4(color2, 1);
+#endif // MOTIONBLUR_CHEAP
+		}
+		sum /= float(num_pairs * 2);
+
+		color.rgb = sum.rgb + (1.0 - sum.w) * center_color.rgb;
+		color.a = center_color.a;
+	}
 
 	//color = float4(sum.www, 1);
-	//color = float4(neighborhood_velocity * 10, 0, 1);
+	//color = float4(blur_velocity * 0.1, 0, 1);
 
 #endif // MOTIONBLUR_EARLYEXIT
 

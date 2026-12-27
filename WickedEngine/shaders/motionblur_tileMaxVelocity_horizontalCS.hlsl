@@ -9,25 +9,31 @@ RWTexture2D<float2> tilemin_horizontal : register(u1);
 [numthreads(POSTPROCESS_BLOCKSIZE, POSTPROCESS_BLOCKSIZE, 1)]
 void main(uint3 DTid : SV_DispatchThreadID)
 {
-	const uint2 tile_upperleft = uint2(DTid.x * MOTIONBLUR_TILESIZE.x, DTid.y);
-	float max_magnitude = 0;
+	uint2 dim;
+	tilemax_horizontal.GetDimensions(dim.x, dim.y);
+	if (any(DTid.xy >= dim))
+		return;
+
+	const uint2 tile_upperleft = uint2(DTid.x * MOTIONBLUR_TILESIZE, DTid.y);
+	const uint max_x = min(tile_upperleft.x + MOTIONBLUR_TILESIZE, postprocess.resolution.x);
+	float max_magnitude = -1;
 	float2 max_velocity = 0;
 	float min_magnitude = 100000;
-	float2 min_velocity = 100000;
+	float2 min_velocity = 0;
 
 	[loop]
-	for (uint i = 0; i < MOTIONBLUR_TILESIZE.x; ++i)
+	for (uint x = tile_upperleft.x; x < max_x; ++x)
 	{
-		const uint2 pixel = uint2(tile_upperleft.x + i, tile_upperleft.y);
+		const uint2 pixel = uint2(x, tile_upperleft.y);
 		const float2 uv = (pixel + 0.5) * postprocess.resolution_rcp;
-		const float2 velocity = texture_velocity.SampleLevel(sampler_point_clamp, uv, 0).xy;
+		const float2 velocity = texture_velocity.SampleLevel(sampler_point_clamp, uv, 0).xy * float2(postprocess.resolution) * motionblur_strength;
 		const float magnitude = length(velocity);
 		if (magnitude > max_magnitude)
 		{
 			max_magnitude = magnitude;
 			max_velocity = velocity;
 		}
-		if (magnitude < min_magnitude)
+		if (magnitude < min_magnitude || (magnitude == min_magnitude && dot(velocity, max_velocity) < dot(min_velocity, max_velocity)))
 		{
 			min_magnitude = magnitude;
 			min_velocity = velocity;

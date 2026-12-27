@@ -7381,24 +7381,61 @@ std::mutex queue_locker;
 
 				if (barrier.image.layout_before == ResourceState::UNDEFINED)
 				{
-					CommandList_DX12::Discard& discard = commandlist.discards.emplace_back();
-					discard.resource = internal_state->resource.Get();
+					barrierdesc.Transition.StateBefore = _ParseResourceState(barrier.image.texture->desc.layout);
 
-					if (barrier.image.mip >= 0 || barrier.image.slice >= 0)
+					// D3D12 DiscardResource requires specific resource states depending on resource flags:
+					D3D12_RESOURCE_STATES discard_state = D3D12_RESOURCE_STATE_COMMON;
+					if (has_flag(barrier.image.texture->desc.bind_flags, BindFlag::RENDER_TARGET))
 					{
-						discard.region.FirstSubresource = D3D12CalcSubresource(
-							(UINT)std::max(0, barrier.image.mip),
-							(UINT)std::max(0, barrier.image.slice),
-							0,
-							barrier.image.texture->desc.mip_levels,
-							barrier.image.texture->desc.array_size
-						);
-						discard.region.NumSubresources = 1;
-						discard.region.NumRects = 0;
-						discard.region.pRects = nullptr;
+						discard_state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+					}
+					else if (has_flag(barrier.image.texture->desc.bind_flags, BindFlag::DEPTH_STENCIL))
+					{
+						discard_state = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+					}
+					else if (has_flag(barrier.image.texture->desc.bind_flags, BindFlag::UNORDERED_ACCESS))
+					{
+						discard_state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 					}
 
-					barrierdesc.Transition.StateBefore = _ParseResourceState(barrier.image.texture->desc.layout);
+					const bool can_discard =
+						(commandlist.queue == QUEUE_GRAPHICS && discard_state != D3D12_RESOURCE_STATE_COMMON) ||
+						(commandlist.queue == QUEUE_COMPUTE && discard_state == D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+
+					if (can_discard)
+					{
+						CommandList_DX12::Discard& discard = commandlist.discards.emplace_back();
+						discard.resource = internal_state->resource.Get();
+
+						if (barrier.image.mip >= 0 || barrier.image.slice >= 0)
+						{
+							discard.region.FirstSubresource = D3D12CalcSubresource(
+								(UINT)std::max(0, barrier.image.mip),
+								(UINT)std::max(0, barrier.image.slice),
+								0,
+								barrier.image.texture->desc.mip_levels,
+								barrier.image.texture->desc.array_size
+							);
+							discard.region.NumSubresources = 1;
+							discard.region.NumRects = 0;
+							discard.region.pRects = nullptr;
+						}
+
+						if (barrierdesc.Transition.StateAfter != discard_state)
+						{
+							D3D12_RESOURCE_BARRIER after_discard = barrierdesc;
+							after_discard.Transition.StateBefore = discard_state;
+							if (commandlist.queue == QUEUE_COMPUTE)
+							{
+								after_discard.Transition.StateAfter &= ~D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+							}
+							if (after_discard.Transition.StateBefore != after_discard.Transition.StateAfter)
+							{
+								commandlist.frame_barriers_after_discards.push_back(after_discard);
+							}
+							barrierdesc.Transition.StateAfter = discard_state;
+						}
+					}
 				}
 			}
 			break;
@@ -7497,6 +7534,15 @@ std::mutex queue_locker;
 				commandlist.GetGraphicsCommandList()->DiscardResource(discard.resource, discard.region.NumSubresources > 0 ? &discard.region : nullptr);
 			}
 			commandlist.discards.clear();
+		}
+
+		if (!commandlist.frame_barriers_after_discards.empty())
+		{
+			commandlist.GetGraphicsCommandList()->ResourceBarrier(
+				(UINT)commandlist.frame_barriers_after_discards.size(),
+				commandlist.frame_barriers_after_discards.data()
+			);
+			commandlist.frame_barriers_after_discards.clear();
 		}
 	}
 	void GraphicsDevice_DX12::BuildRaytracingAccelerationStructure(const RaytracingAccelerationStructure* dst, CommandList cmd, const RaytracingAccelerationStructure* src)

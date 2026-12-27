@@ -13473,78 +13473,78 @@ void CreateMSAOResources(MSAOResources& res, XMUINT2 resolution)
 	desc.array_size = 1;
 	desc.width = bufferWidth1;
 	desc.height = bufferHeight1;
-	device->CreateTextureZeroed(&desc, &res.texture_lineardepth_downsize1);
+	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_downsize1);
 	device->SetName(&res.texture_lineardepth_downsize1, "msao.texture_lineardepth_downsize1");
 	desc.width = bufferWidth3;
 	desc.height = bufferHeight3;
 	desc.array_size = 16;
-	device->CreateTextureZeroed(&desc, &res.texture_lineardepth_tiled1);
+	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_tiled1);
 	device->SetName(&res.texture_lineardepth_tiled1, "msao.texture_lineardepth_tiled1");
 
 	desc.array_size = 1;
 	desc.width = bufferWidth2;
 	desc.height = bufferHeight2;
-	device->CreateTextureZeroed(&desc, &res.texture_lineardepth_downsize2);
+	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_downsize2);
 	device->SetName(&res.texture_lineardepth_downsize2, "msao.texture_lineardepth_downsize2");
 	desc.width = bufferWidth4;
 	desc.height = bufferHeight4;
 	desc.array_size = 16;
-	device->CreateTextureZeroed(&desc, &res.texture_lineardepth_tiled2);
+	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_tiled2);
 	device->SetName(&res.texture_lineardepth_tiled2, "msao.texture_lineardepth_tiled2");
 
 	desc.array_size = 1;
 	desc.width = bufferWidth3;
 	desc.height = bufferHeight3;
-	device->CreateTextureZeroed(&desc, &res.texture_lineardepth_downsize3);
+	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_downsize3);
 	device->SetName(&res.texture_lineardepth_downsize3, "msao.texture_lineardepth_downsize3");
 	desc.width = bufferWidth5;
 	desc.height = bufferHeight5;
 	desc.array_size = 16;
-	device->CreateTextureZeroed(&desc, &res.texture_lineardepth_tiled3);
+	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_tiled3);
 	device->SetName(&res.texture_lineardepth_tiled3, "msao.texture_lineardepth_tiled3");
 
 	desc.array_size = 1;
 	desc.width = bufferWidth4;
 	desc.height = bufferHeight4;
-	device->CreateTextureZeroed(&desc, &res.texture_lineardepth_downsize4);
+	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_downsize4);
 	device->SetName(&res.texture_lineardepth_downsize4, "msao.texture_lineardepth_downsize4");
 	desc.width = bufferWidth6;
 	desc.height = bufferHeight6;
 	desc.array_size = 16;
-	device->CreateTextureZeroed(&desc, &res.texture_lineardepth_tiled4);
+	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_tiled4);
 	device->SetName(&res.texture_lineardepth_tiled4, "msao.texture_lineardepth_tiled4");
 
 	desc.array_size = 1;
 	desc.format = Format::R8_UNORM;
 	desc.width = bufferWidth1;
 	desc.height = bufferHeight1;
-	device->CreateTextureZeroed(&desc, &res.texture_ao_merged1);
+	device->CreateTexture(&desc, nullptr, &res.texture_ao_merged1);
 	device->SetName(&res.texture_ao_merged1, "msao.texture_ao_merged1");
-	device->CreateTextureZeroed(&desc, &res.texture_ao_hq1);
+	device->CreateTexture(&desc, nullptr, &res.texture_ao_hq1);
 	device->SetName(&res.texture_ao_hq1, "msao.texture_ao_hq1");
-	device->CreateTextureZeroed(&desc, &res.texture_ao_smooth1);
+	device->CreateTexture(&desc, nullptr, &res.texture_ao_smooth1);
 	device->SetName(&res.texture_ao_smooth1, "msao.texture_ao_smooth1");
 	desc.width = bufferWidth2;
 	desc.height = bufferHeight2;
-	device->CreateTextureZeroed(&desc, &res.texture_ao_merged2);
+	device->CreateTexture(&desc, nullptr, &res.texture_ao_merged2);
 	device->SetName(&res.texture_ao_merged2, "msao.texture_ao_merged2");
-	device->CreateTextureZeroed(&desc, &res.texture_ao_hq2);
+	device->CreateTexture(&desc, nullptr, &res.texture_ao_hq2);
 	device->SetName(&res.texture_ao_hq2, "msao.texture_ao_hq2");
-	device->CreateTextureZeroed(&desc, &res.texture_ao_smooth2);
+	device->CreateTexture(&desc, nullptr, &res.texture_ao_smooth2);
 	device->SetName(&res.texture_ao_smooth2, "msao.texture_ao_smooth2");
 	desc.width = bufferWidth3;
 	desc.height = bufferHeight3;
-	device->CreateTextureZeroed(&desc, &res.texture_ao_merged3);
+	device->CreateTexture(&desc, nullptr, &res.texture_ao_merged3);
 	device->SetName(&res.texture_ao_merged3, "msao.texture_ao_merged3");
-	device->CreateTextureZeroed(&desc, &res.texture_ao_hq3);
+	device->CreateTexture(&desc, nullptr, &res.texture_ao_hq3);
 	device->SetName(&res.texture_ao_hq3, "msao.texture_ao_hq3");
-	device->CreateTextureZeroed(&desc, &res.texture_ao_smooth3);
+	device->CreateTexture(&desc, nullptr, &res.texture_ao_smooth3);
 	device->SetName(&res.texture_ao_smooth3, "msao.texture_ao_smooth3");
 	desc.width = bufferWidth4;
 	desc.height = bufferHeight4;
-	device->CreateTextureZeroed(&desc, &res.texture_ao_merged4);
+	device->CreateTexture(&desc, nullptr, &res.texture_ao_merged4);
 	device->SetName(&res.texture_ao_merged4, "msao.texture_ao_merged4");
-	device->CreateTextureZeroed(&desc, &res.texture_ao_hq4);
+	device->CreateTexture(&desc, nullptr, &res.texture_ao_hq4);
 	device->SetName(&res.texture_ao_hq4, "msao.texture_ao_hq4");
 }
 void Postprocess_MSAO(
@@ -13572,10 +13572,10 @@ void Postprocess_MSAO(
 
 		{
 			GPUBarrier barriers[] = {
-				GPUBarrier::Image(&res.texture_lineardepth_downsize1, res.texture_lineardepth_downsize1.desc.layout, ResourceState::UNORDERED_ACCESS),
-				GPUBarrier::Image(&res.texture_lineardepth_tiled1, res.texture_lineardepth_tiled1.desc.layout, ResourceState::UNORDERED_ACCESS),
-				GPUBarrier::Image(&res.texture_lineardepth_downsize2, res.texture_lineardepth_downsize2.desc.layout, ResourceState::UNORDERED_ACCESS),
-				GPUBarrier::Image(&res.texture_lineardepth_tiled2, res.texture_lineardepth_tiled2.desc.layout, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_lineardepth_downsize1, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_lineardepth_tiled1, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_lineardepth_downsize2, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_lineardepth_tiled2, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
 			};
 			device->Barrier(barriers, arraysize(barriers), cmd);
 		}
@@ -13604,10 +13604,10 @@ void Postprocess_MSAO(
 				GPUBarrier::Image(&res.texture_lineardepth_tiled1, ResourceState::UNORDERED_ACCESS, res.texture_lineardepth_tiled1.desc.layout),
 				GPUBarrier::Image(&res.texture_lineardepth_downsize2, ResourceState::UNORDERED_ACCESS, res.texture_lineardepth_downsize2.desc.layout),
 				GPUBarrier::Image(&res.texture_lineardepth_tiled2, ResourceState::UNORDERED_ACCESS, res.texture_lineardepth_tiled2.desc.layout),
-				GPUBarrier::Image(&res.texture_lineardepth_downsize3, res.texture_lineardepth_downsize3.desc.layout, ResourceState::UNORDERED_ACCESS),
-				GPUBarrier::Image(&res.texture_lineardepth_tiled3, res.texture_lineardepth_tiled3.desc.layout, ResourceState::UNORDERED_ACCESS),
-				GPUBarrier::Image(&res.texture_lineardepth_downsize4, res.texture_lineardepth_downsize4.desc.layout, ResourceState::UNORDERED_ACCESS),
-				GPUBarrier::Image(&res.texture_lineardepth_tiled4, res.texture_lineardepth_tiled4.desc.layout, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_lineardepth_downsize3, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_lineardepth_tiled3, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_lineardepth_downsize4, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_lineardepth_tiled4, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
 			};
 			device->Barrier(barriers, arraysize(barriers), cmd);
 		}
@@ -13621,14 +13621,14 @@ void Postprocess_MSAO(
 				GPUBarrier::Image(&res.texture_lineardepth_tiled3, ResourceState::UNORDERED_ACCESS, res.texture_lineardepth_tiled3.desc.layout),
 				GPUBarrier::Image(&res.texture_lineardepth_downsize4, ResourceState::UNORDERED_ACCESS, res.texture_lineardepth_downsize4.desc.layout),
 				GPUBarrier::Image(&res.texture_lineardepth_tiled4, ResourceState::UNORDERED_ACCESS, res.texture_lineardepth_tiled4.desc.layout),
-				GPUBarrier::Image(&res.texture_ao_merged4, res.texture_ao_merged4.desc.layout, ResourceState::UNORDERED_ACCESS),
-				GPUBarrier::Image(&res.texture_ao_hq4, res.texture_ao_hq4.desc.layout, ResourceState::UNORDERED_ACCESS),
-				GPUBarrier::Image(&res.texture_ao_merged3, res.texture_ao_merged3.desc.layout, ResourceState::UNORDERED_ACCESS),
-				GPUBarrier::Image(&res.texture_ao_hq3, res.texture_ao_hq3.desc.layout, ResourceState::UNORDERED_ACCESS),
-				GPUBarrier::Image(&res.texture_ao_merged2, res.texture_ao_merged2.desc.layout, ResourceState::UNORDERED_ACCESS),
-				GPUBarrier::Image(&res.texture_ao_hq2, res.texture_ao_hq2.desc.layout, ResourceState::UNORDERED_ACCESS),
-				GPUBarrier::Image(&res.texture_ao_merged1, res.texture_ao_merged1.desc.layout, ResourceState::UNORDERED_ACCESS),
-				GPUBarrier::Image(&res.texture_ao_hq1, res.texture_ao_hq1.desc.layout, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_ao_merged4, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_ao_hq4, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_ao_merged3, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_ao_hq3, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_ao_merged2, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_ao_hq2, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_ao_merged1, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_ao_hq1, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
 			};
 			device->Barrier(barriers, arraysize(barriers), cmd);
 		}
@@ -13882,7 +13882,7 @@ void Postprocess_MSAO(
 
 		{
 			GPUBarrier barriers[] = {
-				GPUBarrier::Image(&Destination, Destination.desc.layout, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&Destination, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
 			};
 			device->Barrier(barriers, arraysize(barriers), cmd);
 		}
@@ -16418,20 +16418,20 @@ void CreateDepthOfFieldResources(DepthOfFieldResources& res, XMUINT2 resolution)
 	tile_desc.height = tile_count.y;
 	tile_desc.format = Format::R16G16_FLOAT;
 	tile_desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
-	device->CreateTextureZeroed(&tile_desc, &res.texture_tilemax);
+	device->CreateTexture(&tile_desc, nullptr, &res.texture_tilemax);
 	device->SetName(&res.texture_tilemax, "dof.texture_tilemax");
-	device->CreateTextureZeroed(&tile_desc, &res.texture_neighborhoodmax);
+	device->CreateTexture(&tile_desc, nullptr, &res.texture_neighborhoodmax);
 	device->SetName(&res.texture_neighborhoodmax, "dof.texture_neighborhoodmax");
 	tile_desc.format = Format::R16_FLOAT;
-	device->CreateTextureZeroed(&tile_desc, &res.texture_tilemin);
+	device->CreateTexture(&tile_desc, nullptr, &res.texture_tilemin);
 	device->SetName(&res.texture_tilemin, "dof.texture_tilemin");
 
 	tile_desc.height = resolution.y;
 	tile_desc.format = Format::R16G16_FLOAT;
-	device->CreateTextureZeroed(&tile_desc, &res.texture_tilemax_horizontal);
+	device->CreateTexture(&tile_desc, nullptr, &res.texture_tilemax_horizontal);
 	device->SetName(&res.texture_tilemax_horizontal, "dof.texture_tilemax_horizontal");
 	tile_desc.format = Format::R16_FLOAT;
-	device->CreateTextureZeroed(&tile_desc, &res.texture_tilemin_horizontal);
+	device->CreateTexture(&tile_desc, nullptr, &res.texture_tilemin_horizontal);
 	device->SetName(&res.texture_tilemin_horizontal, "dof.texture_tilemin_horizontal");
 
 	TextureDesc presort_desc;
@@ -16440,18 +16440,18 @@ void CreateDepthOfFieldResources(DepthOfFieldResources& res, XMUINT2 resolution)
 	presort_desc.height = std::max(1u, resolution.y / 2);
 	presort_desc.format = Format::R11G11B10_FLOAT;
 	presort_desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
-	device->CreateTextureZeroed(&presort_desc, &res.texture_presort);
+	device->CreateTexture(&presort_desc, nullptr, &res.texture_presort);
 	device->SetName(&res.texture_presort, "dof.texture_presort");
-	device->CreateTextureZeroed(&presort_desc, &res.texture_prefilter);
+	device->CreateTexture(&presort_desc, nullptr, &res.texture_prefilter);
 	device->SetName(&res.texture_prefilter, "dof.texture_prefilter");
-	device->CreateTextureZeroed(&presort_desc, &res.texture_main);
+	device->CreateTexture(&presort_desc, nullptr, &res.texture_main);
 	device->SetName(&res.texture_main, "dof.texture_main");
-	device->CreateTextureZeroed(&presort_desc, &res.texture_postfilter);
+	device->CreateTexture(&presort_desc, nullptr, &res.texture_postfilter);
 	device->SetName(&res.texture_postfilter, "dof.texture_postfilter");
 	presort_desc.format = Format::R8_UNORM;
-	device->CreateTextureZeroed(&presort_desc, &res.texture_alpha1);
+	device->CreateTexture(&presort_desc, nullptr, &res.texture_alpha1);
 	device->SetName(&res.texture_alpha1, "dof.texture_alpha1");
-	device->CreateTextureZeroed(&presort_desc, &res.texture_alpha2);
+	device->CreateTexture(&presort_desc, nullptr, &res.texture_alpha2);
 	device->SetName(&res.texture_alpha2, "dof.texture_alpha2");
 
 	GPUBufferDesc bufferdesc;
@@ -16487,18 +16487,18 @@ void Postprocess_DepthOfField(
 
 	{
 		GPUBarrier barriers[] = {
-			GPUBarrier::Image(&res.texture_tilemax_horizontal, res.texture_tilemax_horizontal.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_tilemin_horizontal, res.texture_tilemin_horizontal.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_tilemax, res.texture_tilemax.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_tilemin, res.texture_tilemin.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_neighborhoodmax, res.texture_neighborhoodmax.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_presort, res.texture_presort.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_prefilter, res.texture_prefilter.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_main, res.texture_main.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_alpha1, res.texture_alpha1.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_postfilter, res.texture_postfilter.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_alpha2, res.texture_alpha2.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_tilemax_horizontal, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_tilemin_horizontal, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_tilemax, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_tilemin, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_neighborhoodmax, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_presort, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_prefilter, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_main, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_alpha1, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_postfilter, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_alpha2, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
 		};
 		device->Barrier(barriers, arraysize(barriers), cmd);
 	}
@@ -16902,22 +16902,15 @@ void Postprocess_MotionBlur(
 
 	{
 		GPUBarrier barriers[] = {
-			GPUBarrier::Image(&res.texture_tilemax_horizontal, res.texture_tilemax_horizontal.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_tilemin_horizontal, res.texture_tilemin_horizontal.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_tilemax, res.texture_tilemax.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_tilemin, res.texture_tilemin.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_neighborhoodmax, res.texture_neighborhoodmax.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_tilemax_horizontal, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_tilemin_horizontal, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_tilemax, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_tilemin, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_neighborhoodmax, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
 		};
 		device->Barrier(barriers, arraysize(barriers), cmd);
 	}
-
-	device->ClearUAV(&res.texture_tilemax_horizontal, 0, cmd);
-	device->ClearUAV(&res.texture_tilemin_horizontal, 0, cmd);
-	device->ClearUAV(&res.texture_tilemax, 0, cmd);
-	device->ClearUAV(&res.texture_tilemin, 0, cmd);
-	device->ClearUAV(&res.texture_neighborhoodmax, 0, cmd);
-	device->ClearUAV(&output, 0, cmd);
 
 	PostprocessTileStatistics tile_stats = {};
 	tile_stats.dispatch_earlyexit.ThreadGroupCountX = 0; // shader atomic
@@ -16933,7 +16926,6 @@ void Postprocess_MotionBlur(
 
 	{
 		GPUBarrier barriers[] = {
-			GPUBarrier::Memory(),
 			GPUBarrier::Buffer(&res.buffer_tile_statistics, ResourceState::COPY_DST, ResourceState::UNORDERED_ACCESS),
 		};
 		device->Barrier(barriers, arraysize(barriers), cmd);
@@ -16944,7 +16936,7 @@ void Postprocess_MotionBlur(
 	postprocess.resolution.y = desc.height;
 	postprocess.resolution_rcp.x = 1.0f / postprocess.resolution.x;
 	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
-	motionblur_strength = dt > 0 ? (strength / 60.0f / dt) : 0; // align to shutter speed
+	motionblur_strength = dt > 0 ? (strength * 0.005f / (60.0f * dt)) : 0; // align to shutter speed (100 = 180-degree shutter at 60fps)
 
 	// Compute tile max velocities (horizontal):
 	{
