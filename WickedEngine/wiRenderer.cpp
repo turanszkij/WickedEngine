@@ -16475,40 +16475,40 @@ void CreateDepthOfFieldResources(DepthOfFieldResources& res, XMUINT2 resolution)
 	tile_desc.height = tile_count.y;
 	tile_desc.format = Format::R16G16_FLOAT;
 	tile_desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
-	device->CreateTexture(&tile_desc, nullptr, &res.texture_tilemax);
+	device->CreateTextureZeroed(&tile_desc, &res.texture_tilemax);
 	device->SetName(&res.texture_tilemax, "dof.texture_tilemax");
-	device->CreateTexture(&tile_desc, nullptr, &res.texture_neighborhoodmax);
+	device->CreateTextureZeroed(&tile_desc, &res.texture_neighborhoodmax);
 	device->SetName(&res.texture_neighborhoodmax, "dof.texture_neighborhoodmax");
 	tile_desc.format = Format::R16_FLOAT;
-	device->CreateTexture(&tile_desc, nullptr, &res.texture_tilemin);
+	device->CreateTextureZeroed(&tile_desc, &res.texture_tilemin);
 	device->SetName(&res.texture_tilemin, "dof.texture_tilemin");
 
 	tile_desc.height = resolution.y;
 	tile_desc.format = Format::R16G16_FLOAT;
-	device->CreateTexture(&tile_desc, nullptr, &res.texture_tilemax_horizontal);
+	device->CreateTextureZeroed(&tile_desc, &res.texture_tilemax_horizontal);
 	device->SetName(&res.texture_tilemax_horizontal, "dof.texture_tilemax_horizontal");
 	tile_desc.format = Format::R16_FLOAT;
-	device->CreateTexture(&tile_desc, nullptr, &res.texture_tilemin_horizontal);
+	device->CreateTextureZeroed(&tile_desc, &res.texture_tilemin_horizontal);
 	device->SetName(&res.texture_tilemin_horizontal, "dof.texture_tilemin_horizontal");
 
 	TextureDesc presort_desc;
 	presort_desc.type = TextureDesc::Type::TEXTURE_2D;
-	presort_desc.width = resolution.x / 2;
-	presort_desc.height = resolution.y / 2;
+	presort_desc.width = std::max(1u, resolution.x / 2);
+	presort_desc.height = std::max(1u, resolution.y / 2);
 	presort_desc.format = Format::R11G11B10_FLOAT;
 	presort_desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
-	device->CreateTexture(&presort_desc, nullptr, &res.texture_presort);
+	device->CreateTextureZeroed(&presort_desc, &res.texture_presort);
 	device->SetName(&res.texture_presort, "dof.texture_presort");
-	device->CreateTexture(&presort_desc, nullptr, &res.texture_prefilter);
+	device->CreateTextureZeroed(&presort_desc, &res.texture_prefilter);
 	device->SetName(&res.texture_prefilter, "dof.texture_prefilter");
-	device->CreateTexture(&presort_desc, nullptr, &res.texture_main);
+	device->CreateTextureZeroed(&presort_desc, &res.texture_main);
 	device->SetName(&res.texture_main, "dof.texture_main");
-	device->CreateTexture(&presort_desc, nullptr, &res.texture_postfilter);
+	device->CreateTextureZeroed(&presort_desc, &res.texture_postfilter);
 	device->SetName(&res.texture_postfilter, "dof.texture_postfilter");
 	presort_desc.format = Format::R8_UNORM;
-	device->CreateTexture(&presort_desc, nullptr, &res.texture_alpha1);
+	device->CreateTextureZeroed(&presort_desc, &res.texture_alpha1);
 	device->SetName(&res.texture_alpha1, "dof.texture_alpha1");
-	device->CreateTexture(&presort_desc, nullptr, &res.texture_alpha2);
+	device->CreateTextureZeroed(&presort_desc, &res.texture_alpha2);
 	device->SetName(&res.texture_alpha2, "dof.texture_alpha2");
 
 	GPUBufferDesc bufferdesc;
@@ -16560,19 +16560,6 @@ void Postprocess_DepthOfField(
 		device->Barrier(barriers, arraysize(barriers), cmd);
 	}
 
-	device->ClearUAV(&res.texture_tilemax_horizontal, 0, cmd);
-	device->ClearUAV(&res.texture_tilemin_horizontal, 0, cmd);
-	device->ClearUAV(&res.texture_tilemax, 0, cmd);
-	device->ClearUAV(&res.texture_tilemin, 0, cmd);
-	device->ClearUAV(&res.texture_neighborhoodmax, 0, cmd);
-	device->ClearUAV(&res.texture_presort, 0, cmd);
-	device->ClearUAV(&res.texture_prefilter, 0, cmd);
-	device->ClearUAV(&res.texture_main, 0, cmd);
-	device->ClearUAV(&res.texture_alpha1, 0, cmd);
-	device->ClearUAV(&res.texture_postfilter, 0, cmd);
-	device->ClearUAV(&res.texture_alpha2, 0, cmd);
-	device->ClearUAV(&output, 0, cmd);
-
 	PostprocessTileStatistics tile_stats = {};
 	tile_stats.dispatch_earlyexit.ThreadGroupCountX = 0; // shader atomic
 	tile_stats.dispatch_earlyexit.ThreadGroupCountY = 1;
@@ -16594,14 +16581,15 @@ void Postprocess_DepthOfField(
 	}
 
 	const TextureDesc& desc = output.GetDesc();
+	const float resolution_scale = float(desc.height) / 1080.0f;
 
 	PostProcess postprocess;
 	postprocess.resolution.x = desc.width;
 	postprocess.resolution.y = desc.height;
 	postprocess.resolution_rcp.x = 1.0f / postprocess.resolution.x;
 	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
-	dof_cocscale = coc_scale;
-	dof_maxcoc = max_coc;
+	dof_cocscale = coc_scale * resolution_scale;
+	dof_maxcoc = std::min(max_coc * resolution_scale, float(DEPTHOFFIELD_TILESIZE / 2));
 
 	// Compute tile max COC (horizontal):
 	{
@@ -16710,8 +16698,8 @@ void Postprocess_DepthOfField(
 	}
 
 	// Switch to half res:
-	postprocess.resolution.x = desc.width / 2;
-	postprocess.resolution.y = desc.height / 2;
+	postprocess.resolution.x = res.texture_prefilter.GetDesc().width;
+	postprocess.resolution.y = res.texture_prefilter.GetDesc().height;
 	postprocess.resolution_rcp.x = 1.0f / postprocess.resolution.x;
 	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
 
@@ -16778,6 +16766,7 @@ void Postprocess_DepthOfField(
 		device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
 
 		device->BindComputeShader(&shaders[CSTYPE_POSTPROCESS_DEPTHOFFIELD_MAIN_EARLYEXIT], cmd);
+		device->PushConstants(&postprocess, sizeof(postprocess), cmd);
 		device->DispatchIndirect(&res.buffer_tile_statistics, offsetof(PostprocessTileStatistics, dispatch_earlyexit), cmd);
 
 		device->BindComputeShader(&shaders[CSTYPE_POSTPROCESS_DEPTHOFFIELD_MAIN_CHEAP], cmd);
@@ -16803,10 +16792,12 @@ void Postprocess_DepthOfField(
 	{
 		device->EventBegin("Post filter", cmd);
 		device->BindComputeShader(&shaders[CSTYPE_POSTPROCESS_DEPTHOFFIELD_POSTFILTER], cmd);
+		device->PushConstants(&postprocess, sizeof(postprocess), cmd);
 
 		const GPUResource* resarray[] = {
 			&res.texture_main,
-			&res.texture_alpha1
+			&res.texture_alpha1,
+			&res.texture_neighborhoodmax
 		};
 		device->BindResources(resarray, 0, arraysize(resarray), cmd);
 
