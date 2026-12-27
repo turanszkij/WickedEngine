@@ -36,6 +36,15 @@ void ContentBrowserWindow::Create(EditorComponent* _editor)
 	});
 	AddWidget(&sortingComboBox);
 
+	savePrefabButton.Create(ICON_FA_CUBE " Save selection as prefab");
+	savePrefabButton.SetSize(XMFLOAT2(218, 25));
+	savePrefabButton.SetTooltip("Save selected objects and children as an independent .prefab.wiscene file.");
+	savePrefabButton.OnClick([this](wi::gui::EventArgs) {
+		SetVisible(false);
+		editor->SavePrefabAs();
+	});
+	AddWidget(&savePrefabButton);
+
 	SetVisible(false);
 }
 
@@ -57,6 +66,7 @@ void ContentBrowserWindow::Render(const wi::Canvas& canvas, wi::graphics::Comman
 
 void ContentBrowserWindow::Update(const wi::Canvas& canvas, float dt)
 {
+	savePrefabButton.SetEnabled(!editor->translator.selected.empty());
 	wi::gui::Window::Update(canvas, dt);
 
 	SetShadowRadius(6);
@@ -154,6 +164,10 @@ void ContentBrowserWindow::ResizeLayout()
 	sortingComboBox.SetPos(XMFLOAT2(translation.x + separator + 10, translation.y + control_size + padding));
 	sortingComboBox.SetSize(XMFLOAT2(separator, 25));
 	sortingComboBox.AttachTo(this);
+
+	savePrefabButton.Detach();
+	savePrefabButton.SetPos(XMFLOAT2(translation.x + 2 * separator + 20, translation.y + control_size + padding));
+	savePrefabButton.AttachTo(this);
 
 	openFolderButton.Detach();
 	openFolderButton.SetPos(XMFLOAT2(translation.x + padding, translation.y + scale.y - openFolderButton.GetSize().y - padding));
@@ -500,11 +514,21 @@ void ContentBrowserWindow::CreateItemButton(const std::string& fileName, const s
 	const std::string extension = wi::helper::toUpper(wi::helper::GetExtensionFromFileName(fileName));
 
 	wi::gui::Button& button = itemButtons.emplace_back();
-	button.Create(icon);
+	const bool prefab = EditorComponent::IsPrefabFile(fileName);
+	button.Create(prefab ? ICON_FA_CUBE : icon);
 	button.SetSize(siz);
 	button.SetLocalizationEnabled(false);
 	button.SetDescription(itemName);
-	button.OnClick([this, fileName](wi::gui::EventArgs args) {
+	button.OnClick([this, fileName, prefab](wi::gui::EventArgs args) {
+		if (prefab)
+		{
+			if (editor->paintToolWnd.GetMode() != PaintToolWindow::MODE::MODE_DISABLED)
+				editor->PostSaveText("Disable the paint tool before placing a prefab.");
+			else
+				editor->pendingPrefab = fileName;
+			SetVisible(false);
+			return;
+		}
 		wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, fileName](uint64_t userdata) {
 			editor->Open(fileName);
 			});
@@ -551,5 +575,7 @@ void ContentBrowserWindow::CreateItemButton(const std::string& fileName, const s
 			}
 		}
 	}
-	button.SetTooltip(button.GetTooltip() + "\n\nLeft-click: Merge into current scene\nRight-click: Open in new scene tab");
+	button.SetTooltip(button.GetTooltip() + (prefab ?
+		"\n\nLeft-click: Place prefab in viewport\nRight-click: Open prefab in new tab" :
+		"\n\nLeft-click: Merge into current scene\nRight-click: Open in new scene tab"));
 }

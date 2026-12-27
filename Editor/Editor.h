@@ -208,6 +208,11 @@ public:
 	void Open(std::string filename);
 	void Save(const std::string& filename);
 	void SaveAs();
+	static bool IsPrefabFile(const std::string& path);
+	bool SavePrefab(const std::string& filename, const wi::vector<wi::ecs::Entity>& selection);
+	void SavePrefabAs();
+	wi::ecs::Entity PlacePrefab(const std::string& filename, const XMFLOAT3& position);
+	std::string pendingPrefab;
 	bool deleting = false;
 	bool save_in_progress = false;
 
