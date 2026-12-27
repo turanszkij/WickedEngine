@@ -141,5 +141,5 @@ void main(uint3 Gid : SV_GroupID, uint GI : SV_GroupIndex, uint3 GTid : SV_Group
 #else
     uint2 OutPixel = DTid.xy;
 #endif // INTERLEAVE_RESULT
-    output[OutPixel] = ao * msao.xRcpAccentuation;
+    output[OutPixel] = ao;
 }

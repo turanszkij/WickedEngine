@@ -13450,8 +13450,6 @@ void Postprocess_HBAO(
 }
 void CreateMSAOResources(MSAOResources& res, XMUINT2 resolution)
 {
-	res.cleared = false;
-
 	const uint32_t bufferWidth = resolution.x;
 	const uint32_t bufferWidth1 = (bufferWidth + 1) / 2;
 	const uint32_t bufferWidth2 = (bufferWidth + 3) / 4;
@@ -13471,82 +13469,82 @@ void CreateMSAOResources(MSAOResources& res, XMUINT2 resolution)
 	desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
 	desc.layout = ResourceState::SHADER_RESOURCE_COMPUTE;
 
-	desc.format = Format::R16_FLOAT;
+	desc.format = Format::R32_FLOAT; // banding with lower precision!
 	desc.array_size = 1;
 	desc.width = bufferWidth1;
 	desc.height = bufferHeight1;
-	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_downsize1);
+	device->CreateTextureZeroed(&desc, &res.texture_lineardepth_downsize1);
 	device->SetName(&res.texture_lineardepth_downsize1, "msao.texture_lineardepth_downsize1");
 	desc.width = bufferWidth3;
 	desc.height = bufferHeight3;
 	desc.array_size = 16;
-	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_tiled1);
+	device->CreateTextureZeroed(&desc, &res.texture_lineardepth_tiled1);
 	device->SetName(&res.texture_lineardepth_tiled1, "msao.texture_lineardepth_tiled1");
 
 	desc.array_size = 1;
 	desc.width = bufferWidth2;
 	desc.height = bufferHeight2;
-	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_downsize2);
+	device->CreateTextureZeroed(&desc, &res.texture_lineardepth_downsize2);
 	device->SetName(&res.texture_lineardepth_downsize2, "msao.texture_lineardepth_downsize2");
 	desc.width = bufferWidth4;
 	desc.height = bufferHeight4;
 	desc.array_size = 16;
-	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_tiled2);
+	device->CreateTextureZeroed(&desc, &res.texture_lineardepth_tiled2);
 	device->SetName(&res.texture_lineardepth_tiled2, "msao.texture_lineardepth_tiled2");
 
 	desc.array_size = 1;
 	desc.width = bufferWidth3;
 	desc.height = bufferHeight3;
-	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_downsize3);
+	device->CreateTextureZeroed(&desc, &res.texture_lineardepth_downsize3);
 	device->SetName(&res.texture_lineardepth_downsize3, "msao.texture_lineardepth_downsize3");
 	desc.width = bufferWidth5;
 	desc.height = bufferHeight5;
 	desc.array_size = 16;
-	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_tiled3);
+	device->CreateTextureZeroed(&desc, &res.texture_lineardepth_tiled3);
 	device->SetName(&res.texture_lineardepth_tiled3, "msao.texture_lineardepth_tiled3");
 
 	desc.array_size = 1;
 	desc.width = bufferWidth4;
 	desc.height = bufferHeight4;
-	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_downsize4);
+	device->CreateTextureZeroed(&desc, &res.texture_lineardepth_downsize4);
 	device->SetName(&res.texture_lineardepth_downsize4, "msao.texture_lineardepth_downsize4");
 	desc.width = bufferWidth6;
 	desc.height = bufferHeight6;
 	desc.array_size = 16;
-	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_tiled4);
+	device->CreateTextureZeroed(&desc, &res.texture_lineardepth_tiled4);
 	device->SetName(&res.texture_lineardepth_tiled4, "msao.texture_lineardepth_tiled4");
 
 	desc.array_size = 1;
 	desc.format = Format::R8_UNORM;
 	desc.width = bufferWidth1;
 	desc.height = bufferHeight1;
-	device->CreateTexture(&desc, nullptr, &res.texture_ao_merged1);
+	device->CreateTextureZeroed(&desc, &res.texture_ao_merged1);
 	device->SetName(&res.texture_ao_merged1, "msao.texture_ao_merged1");
-	device->CreateTexture(&desc, nullptr, &res.texture_ao_hq1);
+	device->CreateTextureZeroed(&desc, &res.texture_ao_hq1);
 	device->SetName(&res.texture_ao_hq1, "msao.texture_ao_hq1");
-	device->CreateTexture(&desc, nullptr, &res.texture_ao_smooth1);
+	device->CreateTextureZeroed(&desc, &res.texture_ao_smooth1);
 	device->SetName(&res.texture_ao_smooth1, "msao.texture_ao_smooth1");
 	desc.width = bufferWidth2;
 	desc.height = bufferHeight2;
-	device->CreateTexture(&desc, nullptr, &res.texture_ao_merged2);
+	device->CreateTextureZeroed(&desc, &res.texture_ao_merged2);
 	device->SetName(&res.texture_ao_merged2, "msao.texture_ao_merged2");
-	device->CreateTexture(&desc, nullptr, &res.texture_ao_hq2);
+	device->CreateTextureZeroed(&desc, &res.texture_ao_hq2);
 	device->SetName(&res.texture_ao_hq2, "msao.texture_ao_hq2");
-	device->CreateTexture(&desc, nullptr, &res.texture_ao_smooth2);
+	device->CreateTextureZeroed(&desc, &res.texture_ao_smooth2);
 	device->SetName(&res.texture_ao_smooth2, "msao.texture_ao_smooth2");
 	desc.width = bufferWidth3;
 	desc.height = bufferHeight3;
-	device->CreateTexture(&desc, nullptr, &res.texture_ao_merged3);
+	device->CreateTextureZeroed(&desc, &res.texture_ao_merged3);
 	device->SetName(&res.texture_ao_merged3, "msao.texture_ao_merged3");
-	device->CreateTexture(&desc, nullptr, &res.texture_ao_hq3);
+	device->CreateTextureZeroed(&desc, &res.texture_ao_hq3);
 	device->SetName(&res.texture_ao_hq3, "msao.texture_ao_hq3");
-	device->CreateTexture(&desc, nullptr, &res.texture_ao_smooth3);
+	device->CreateTextureZeroed(&desc, &res.texture_ao_smooth3);
 	device->SetName(&res.texture_ao_smooth3, "msao.texture_ao_smooth3");
 	desc.width = bufferWidth4;
 	desc.height = bufferHeight4;
-	device->CreateTexture(&desc, nullptr, &res.texture_ao_merged4);
+	device->CreateTextureZeroed(&desc, &res.texture_ao_merged4);
 	device->SetName(&res.texture_ao_merged4, "msao.texture_ao_merged4");
-	device->CreateTexture(&desc, nullptr, &res.texture_ao_hq4);
+	device->CreateTextureZeroed(&desc, &res.texture_ao_hq4);
 	device->SetName(&res.texture_ao_hq4, "msao.texture_ao_hq4");
 }
 void Postprocess_MSAO(
@@ -13559,62 +13557,6 @@ void Postprocess_MSAO(
 {
 	device->EventBegin("Postprocess_MSAO", cmd);
 	auto prof_range = wi::profiler::BeginRangeGPU("MSAO", cmd);
-
-	// Pre-clear:
-	{
-		GPUBarrier barriers[] = {
-			GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_lineardepth_downsize1, res.texture_lineardepth_downsize1.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_lineardepth_tiled1, res.texture_lineardepth_tiled1.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_lineardepth_downsize2, res.texture_lineardepth_downsize2.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_lineardepth_tiled2, res.texture_lineardepth_tiled2.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_lineardepth_downsize3, res.texture_lineardepth_downsize3.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_lineardepth_tiled3, res.texture_lineardepth_tiled3.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_lineardepth_downsize4, res.texture_lineardepth_downsize4.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_lineardepth_tiled4, res.texture_lineardepth_tiled4.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_ao_merged1, res.texture_ao_merged1.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_ao_hq1, res.texture_ao_hq1.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_ao_smooth1, res.texture_ao_smooth1.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_ao_merged2, res.texture_ao_merged2.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_ao_hq2, res.texture_ao_hq2.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_ao_smooth2, res.texture_ao_smooth2.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_ao_merged3, res.texture_ao_merged3.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_ao_hq3, res.texture_ao_hq3.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_ao_smooth3, res.texture_ao_smooth3.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_ao_merged4, res.texture_ao_merged4.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_ao_hq4, res.texture_ao_hq4.desc.layout, ResourceState::UNORDERED_ACCESS),
-		};
-		device->Barrier(barriers, arraysize(barriers), cmd);
-		device->ClearUAV(&output, 0, cmd); // always clear this
-		if (!res.cleared) // clear the rest only at first time
-		{
-			res.cleared = true;
-			device->ClearUAV(&res.texture_lineardepth_downsize1, 0, cmd);
-			device->ClearUAV(&res.texture_lineardepth_tiled1, 0, cmd);
-			device->ClearUAV(&res.texture_lineardepth_downsize2, 0, cmd);
-			device->ClearUAV(&res.texture_lineardepth_tiled2, 0, cmd);
-			device->ClearUAV(&res.texture_lineardepth_downsize3, 0, cmd);
-			device->ClearUAV(&res.texture_lineardepth_tiled3, 0, cmd);
-			device->ClearUAV(&res.texture_lineardepth_downsize4, 0, cmd);
-			device->ClearUAV(&res.texture_lineardepth_tiled4, 0, cmd);
-			device->ClearUAV(&res.texture_ao_merged1, 0, cmd);
-			device->ClearUAV(&res.texture_ao_hq1, 0, cmd);
-			device->ClearUAV(&res.texture_ao_smooth1, 0, cmd);
-			device->ClearUAV(&res.texture_ao_merged2, 0, cmd);
-			device->ClearUAV(&res.texture_ao_hq2, 0, cmd);
-			device->ClearUAV(&res.texture_ao_smooth2, 0, cmd);
-			device->ClearUAV(&res.texture_ao_merged3, 0, cmd);
-			device->ClearUAV(&res.texture_ao_hq3, 0, cmd);
-			device->ClearUAV(&res.texture_ao_smooth3, 0, cmd);
-			device->ClearUAV(&res.texture_ao_merged4, 0, cmd);
-			device->ClearUAV(&res.texture_ao_hq4, 0, cmd);
-		}
-		for (auto& x : barriers)
-		{
-			std::swap(x.image.layout_before, x.image.layout_after);
-		}
-		device->Barrier(barriers, arraysize(barriers), cmd);
-	}
 
 	// Depth downsampling + deinterleaving pass1:
 	{
@@ -13640,17 +13582,6 @@ void Postprocess_MSAO(
 
 		const TextureDesc& desc = res.texture_lineardepth_tiled2.GetDesc();
 		device->Dispatch(desc.width, desc.height, 1, cmd);
-
-		{
-			GPUBarrier barriers[] = {
-				GPUBarrier::Image(&res.texture_lineardepth_downsize1, ResourceState::UNORDERED_ACCESS, res.texture_lineardepth_downsize1.desc.layout),
-				GPUBarrier::Image(&res.texture_lineardepth_tiled1, ResourceState::UNORDERED_ACCESS, res.texture_lineardepth_tiled1.desc.layout),
-				GPUBarrier::Image(&res.texture_lineardepth_downsize2, ResourceState::UNORDERED_ACCESS, res.texture_lineardepth_downsize2.desc.layout),
-				GPUBarrier::Image(&res.texture_lineardepth_tiled2, ResourceState::UNORDERED_ACCESS, res.texture_lineardepth_tiled2.desc.layout),
-			};
-			device->Barrier(barriers, arraysize(barriers), cmd);
-		}
-
 	}
 
 	// Depth downsampling + deinterleaving pass2:
@@ -13669,6 +13600,10 @@ void Postprocess_MSAO(
 
 		{
 			GPUBarrier barriers[] = {
+				GPUBarrier::Image(&res.texture_lineardepth_downsize1, ResourceState::UNORDERED_ACCESS, res.texture_lineardepth_downsize1.desc.layout),
+				GPUBarrier::Image(&res.texture_lineardepth_tiled1, ResourceState::UNORDERED_ACCESS, res.texture_lineardepth_tiled1.desc.layout),
+				GPUBarrier::Image(&res.texture_lineardepth_downsize2, ResourceState::UNORDERED_ACCESS, res.texture_lineardepth_downsize2.desc.layout),
+				GPUBarrier::Image(&res.texture_lineardepth_tiled2, ResourceState::UNORDERED_ACCESS, res.texture_lineardepth_tiled2.desc.layout),
 				GPUBarrier::Image(&res.texture_lineardepth_downsize3, res.texture_lineardepth_downsize3.desc.layout, ResourceState::UNORDERED_ACCESS),
 				GPUBarrier::Image(&res.texture_lineardepth_tiled3, res.texture_lineardepth_tiled3.desc.layout, ResourceState::UNORDERED_ACCESS),
 				GPUBarrier::Image(&res.texture_lineardepth_downsize4, res.texture_lineardepth_downsize4.desc.layout, ResourceState::UNORDERED_ACCESS),
@@ -13686,6 +13621,14 @@ void Postprocess_MSAO(
 				GPUBarrier::Image(&res.texture_lineardepth_tiled3, ResourceState::UNORDERED_ACCESS, res.texture_lineardepth_tiled3.desc.layout),
 				GPUBarrier::Image(&res.texture_lineardepth_downsize4, ResourceState::UNORDERED_ACCESS, res.texture_lineardepth_downsize4.desc.layout),
 				GPUBarrier::Image(&res.texture_lineardepth_tiled4, ResourceState::UNORDERED_ACCESS, res.texture_lineardepth_tiled4.desc.layout),
+				GPUBarrier::Image(&res.texture_ao_merged4, res.texture_ao_merged4.desc.layout, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_ao_hq4, res.texture_ao_hq4.desc.layout, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_ao_merged3, res.texture_ao_merged3.desc.layout, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_ao_hq3, res.texture_ao_hq3.desc.layout, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_ao_merged2, res.texture_ao_merged2.desc.layout, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_ao_hq2, res.texture_ao_hq2.desc.layout, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_ao_merged1, res.texture_ao_merged1.desc.layout, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_ao_hq1, res.texture_ao_hq1.desc.layout, ResourceState::UNORDERED_ACCESS),
 			};
 			device->Barrier(barriers, arraysize(barriers), cmd);
 		}
@@ -13707,7 +13650,7 @@ void Postprocess_MSAO(
 	SampleThickness[10] = sqrt(1.0f - 0.4f * 0.4f - 0.8f * 0.8f);
 	SampleThickness[11] = sqrt(1.0f - 0.6f * 0.6f - 0.6f * 0.6f);
 	const float RejectionFalloff = 2.0f * power;
-	const float Accentuation = 0.1f;
+	const float Accentuation = 0.0f;
 
 	// The msao_compute will be called repeatedly, so create a local lambda for it:
 	auto msao_compute = [&](const Texture& write_result, const Texture& read_depth)
@@ -13828,13 +13771,6 @@ void Postprocess_MSAO(
 		};
 		device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
 
-		{
-			GPUBarrier barriers[] = {
-				GPUBarrier::Image(&write_result, write_result.desc.layout, ResourceState::UNORDERED_ACCESS),
-			};
-			device->Barrier(barriers, arraysize(barriers), cmd);
-		}
-
 		if (desc.array_size == 1)
 		{
 			device->BindComputeShader(&shaders[CSTYPE_POSTPROCESS_MSAO], cmd);
@@ -13844,13 +13780,6 @@ void Postprocess_MSAO(
 		{
 			device->BindComputeShader(&shaders[CSTYPE_POSTPROCESS_MSAO_INTERLEAVE], cmd);
 			device->Dispatch((desc.width + 7) / 8, (desc.height + 7) / 8, desc.array_size, cmd);
-		}
-
-		{
-			GPUBarrier barriers[] = {
-				GPUBarrier::Image(&write_result, ResourceState::UNORDERED_ACCESS, write_result.desc.layout),
-			};
-			device->Barrier(barriers, arraysize(barriers), cmd);
 		}
 
 	}; // end of lambda: msao_compute
@@ -13866,6 +13795,20 @@ void Postprocess_MSAO(
 
 	msao_compute(res.texture_ao_merged1, res.texture_lineardepth_tiled1);
 	msao_compute(res.texture_ao_hq1, res.texture_lineardepth_downsize1);
+
+	{
+		GPUBarrier barriers[] = {
+			GPUBarrier::Image(&res.texture_ao_merged4, ResourceState::UNORDERED_ACCESS, res.texture_ao_merged4.desc.layout),
+			GPUBarrier::Image(&res.texture_ao_hq4, ResourceState::UNORDERED_ACCESS, res.texture_ao_hq4.desc.layout),
+			GPUBarrier::Image(&res.texture_ao_merged3, ResourceState::UNORDERED_ACCESS, res.texture_ao_merged3.desc.layout),
+			GPUBarrier::Image(&res.texture_ao_hq3, ResourceState::UNORDERED_ACCESS, res.texture_ao_hq3.desc.layout),
+			GPUBarrier::Image(&res.texture_ao_merged2, ResourceState::UNORDERED_ACCESS, res.texture_ao_merged2.desc.layout),
+			GPUBarrier::Image(&res.texture_ao_hq2, ResourceState::UNORDERED_ACCESS, res.texture_ao_hq2.desc.layout),
+			GPUBarrier::Image(&res.texture_ao_merged1, ResourceState::UNORDERED_ACCESS, res.texture_ao_merged1.desc.layout),
+			GPUBarrier::Image(&res.texture_ao_hq1, ResourceState::UNORDERED_ACCESS, res.texture_ao_hq1.desc.layout),
+		};
+		device->Barrier(barriers, arraysize(barriers), cmd);
+	}
 
 	auto blur_and_upsample = [&](const Texture& Destination, const Texture& HiResDepth, const Texture& LoResDepth,
 		const Texture* InterleavedAO, const Texture* HighQualityAO, const Texture* HiResAO)
