@@ -236,6 +236,7 @@ wi::vector<ShaderEntry> shaders = {
 
 
 	{"imagePS", wi::graphics::ShaderStage::PS },
+	{"fullscreenPS_quadOverdraw", wi::graphics::ShaderStage::PS },
 	{"emittedparticlePS_soft", wi::graphics::ShaderStage::PS },
 	{"emittedparticlePS_shadow", wi::graphics::ShaderStage::PS },
 	{"emittedparticlePS_soft_lighting", wi::graphics::ShaderStage::PS },
@@ -267,6 +268,7 @@ wi::vector<ShaderEntry> shaders = {
 	{"outlinePS", wi::graphics::ShaderStage::PS },
 	{"oceanSurfaceSimplePS", wi::graphics::ShaderStage::PS },
 	{"objectPS_voxelizer", wi::graphics::ShaderStage::PS },
+	{"objectPS_quadOverdraw", wi::graphics::ShaderStage::PS },
 	{"objectPS_hologram", wi::graphics::ShaderStage::PS },
 	{"objectPS_paintradius", wi::graphics::ShaderStage::PS },
 	{"objectPS_prepass", wi::graphics::ShaderStage::PS, wi::graphics::ShaderModel::SM_6_0, {{}, {"MESH_SHADER"}} },
@@ -320,6 +322,7 @@ wi::vector<ShaderEntry> shaders = {
 	{"oceanSurfaceVS", wi::graphics::ShaderStage::VS },
 	{"objectVS_debug", wi::graphics::ShaderStage::VS },
 	{"objectVS_voxelizer", wi::graphics::ShaderStage::VS },
+	{"objectVS_quadOverdraw", wi::graphics::ShaderStage::VS },
 	{"lensFlareVS", wi::graphics::ShaderStage::VS },
 	{"impostorVS", wi::graphics::ShaderStage::VS },
 	{"forceFieldPointVisualizerVS", wi::graphics::ShaderStage::VS },
