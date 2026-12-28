@@ -1931,6 +1931,12 @@ namespace wi
 
 		wi::image::Draw(&GetRenderResult3D(), fx, cmd);
 
+		if (wi::renderer::GetQuadOverdrawDebugEnabled() && quadOverdrawTexture.IsValid())
+		{
+			// Draw before the shared debugUAV overlays so VRS/light culling/etc. debug views still show on top:
+			wi::renderer::DrawQuadOverdrawHeatmap(quadOverdrawTexture, cmd);
+		}
+
 		if (
 			wi::renderer::GetDebugLightCulling() ||
 			wi::renderer::GetVariableRateShadingClassificationDebug() ||
@@ -1941,11 +1947,6 @@ namespace wi
 			fx.enableFullScreen();
 			fx.blendFlag = BLENDMODE_PREMULTIPLIED;
 			wi::image::Draw(&debugUAV, fx, cmd);
-		}
-
-		if (wi::renderer::GetQuadOverdrawDebugEnabled() && quadOverdrawTexture.IsValid())
-		{
-			wi::renderer::DrawQuadOverdrawHeatmap(quadOverdrawTexture, cmd);
 		}
 
 		device->EventEnd(cmd);
