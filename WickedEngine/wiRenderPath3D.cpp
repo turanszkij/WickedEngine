@@ -58,6 +58,7 @@ namespace wi
 
 		debugUAV = {};
 		quadOverdrawTexture = {};
+		quadOverdrawKeyTexture = {};
 		tiledLightResources = {};
 		tiledLightResources_planarReflection = {};
 		luminanceResources = {};
@@ -325,8 +326,8 @@ namespace wi
 		}
 		{
 			TextureDesc desc;
-			desc.width = internalResolution.x;
-			desc.height = internalResolution.y;
+			desc.width = (internalResolution.x + 1) / 2; // one texel per 2x2 pixel quad
+			desc.height = (internalResolution.y + 1) / 2;
 			desc.mip_levels = 1;
 			desc.array_size = 1;
 			desc.format = Format::R32_UINT;
@@ -337,6 +338,8 @@ namespace wi
 
 			device->CreateTexture(&desc, nullptr, &quadOverdrawTexture);
 			device->SetName(&quadOverdrawTexture, "renderpath3D.quadOverdrawTexture");
+			device->CreateTexture(&desc, nullptr, &quadOverdrawKeyTexture);
+			device->SetName(&quadOverdrawKeyTexture, "renderpath3D.quadOverdrawKeyTexture");
 		}
 		wi::renderer::CreateTiledLightResources(tiledLightResources, internalResolution);
 		wi::renderer::CreateScreenSpaceShadowResources(screenspaceshadowResources, internalResolution);
@@ -1487,25 +1490,37 @@ namespace wi
 				cmd
 			);
 
-			if (wi::renderer::GetQuadOverdrawDebugEnabled() && quadOverdrawTexture.IsValid())
+			if (wi::renderer::GetQuadOverdrawDebugEnabled() && quadOverdrawTexture.IsValid() && quadOverdrawKeyTexture.IsValid())
 			{
 				device->EventBegin("Quad Overdraw", cmd);
 
-				device->Barrier(GPUBarrier::Image(&quadOverdrawTexture, quadOverdrawTexture.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
+				GPUBarrier quad_barriers[] = {
+					GPUBarrier::Image(&quadOverdrawTexture, quadOverdrawTexture.desc.layout, ResourceState::UNORDERED_ACCESS),
+					GPUBarrier::Image(&quadOverdrawKeyTexture, quadOverdrawKeyTexture.desc.layout, ResourceState::UNORDERED_ACCESS),
+				};
+				device->Barrier(quad_barriers, arraysize(quad_barriers), cmd);
 				device->ClearUAV(&quadOverdrawTexture, 0, cmd);
-				device->Barrier(GPUBarrier::Memory(&quadOverdrawTexture), cmd);
+				device->ClearUAV(&quadOverdrawKeyTexture, 0, cmd);
+				GPUBarrier quad_memory_barriers[] = {
+					GPUBarrier::Memory(&quadOverdrawTexture),
+					GPUBarrier::Memory(&quadOverdrawKeyTexture),
+				};
+				device->Barrier(quad_memory_barriers, arraysize(quad_memory_barriers), cmd);
 
+				// Rasterize at full internal resolution; the pixel shader counts one per 2x2 quad:
+				const XMUINT2 quad_resolution = GetInternalResolution();
 				Viewport vp_overdraw;
-				vp_overdraw.width = (float)quadOverdrawTexture.GetDesc().width;
-				vp_overdraw.height = (float)quadOverdrawTexture.GetDesc().height;
+				vp_overdraw.width = (float)quad_resolution.x;
+				vp_overdraw.height = (float)quad_resolution.y;
 				device->BindViewports(1, &vp_overdraw, cmd);
 
 				wi::graphics::Rect scissor_overdraw;
-				scissor_overdraw.right = (int32_t)quadOverdrawTexture.GetDesc().width;
-				scissor_overdraw.bottom = (int32_t)quadOverdrawTexture.GetDesc().height;
+				scissor_overdraw.right = (int32_t)quad_resolution.x;
+				scissor_overdraw.bottom = (int32_t)quad_resolution.y;
 				device->BindScissorRects(1, &scissor_overdraw, cmd);
 
 				device->BindUAV(&quadOverdrawTexture, 0, cmd);
+				device->BindUAV(&quadOverdrawKeyTexture, 1, cmd);
 				device->RenderPassBegin(nullptr, 0, cmd, RenderPassFlags::ALLOW_UAV_WRITES);
 				wi::renderer::DrawScene(
 					visibility_main,
@@ -1515,19 +1530,11 @@ namespace wi
 				);
 				device->RenderPassEnd(cmd);
 
-				// Wireframe overlay (like Unreal's quad overdraw view):
-				device->Barrier(GPUBarrier::Memory(&quadOverdrawTexture), cmd);
-				device->BindUAV(&quadOverdrawTexture, 0, cmd);
-				device->RenderPassBegin(nullptr, 0, cmd, RenderPassFlags::ALLOW_UAV_WRITES);
-				wi::renderer::DrawScene(
-					visibility_main,
-					RENDERPASS_QUADOVERDRAW_WIRE,
-					cmd,
-					wi::renderer::DRAWSCENE_OPAQUE | wi::renderer::DRAWSCENE_MAINCAMERA
-				);
-				device->RenderPassEnd(cmd);
-
-				device->Barrier(GPUBarrier::Image(&quadOverdrawTexture, ResourceState::UNORDERED_ACCESS, quadOverdrawTexture.desc.layout), cmd);
+				GPUBarrier quad_end_barriers[] = {
+					GPUBarrier::Image(&quadOverdrawTexture, ResourceState::UNORDERED_ACCESS, quadOverdrawTexture.desc.layout),
+					GPUBarrier::Image(&quadOverdrawKeyTexture, ResourceState::UNORDERED_ACCESS, quadOverdrawKeyTexture.desc.layout),
+				};
+				device->Barrier(quad_end_barriers, arraysize(quad_end_barriers), cmd);
 				device->EventEnd(cmd);
 			}
 

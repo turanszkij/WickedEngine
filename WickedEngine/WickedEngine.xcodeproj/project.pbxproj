@@ -561,7 +561,6 @@
 		1ED577A42F0115B40032621C /* objectPS_voxelizer.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectPS_voxelizer.hlsl; sourceTree = "<group>"; };
 		1ED5C0012F0115B40032621C /* fullscreenPS_quadOverdraw.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = fullscreenPS_quadOverdraw.hlsl; sourceTree = "<group>"; };
 		1ED5C0022F0115B40032621C /* objectPS_quadOverdraw.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectPS_quadOverdraw.hlsl; sourceTree = "<group>"; };
-		1ED5C0042F0115B40032621C /* objectPS_quadOverdrawWire.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectPS_quadOverdrawWire.hlsl; sourceTree = "<group>"; };
 		1ED5C0032F0115B40032621C /* objectVS_quadOverdraw.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectVS_quadOverdraw.hlsl; sourceTree = "<group>"; };
 		1ED577A52F0115B40032621C /* objectVS_common.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectVS_common.hlsl; sourceTree = "<group>"; };
 		1ED577A62F0115B40032621C /* objectVS_common_tessellation.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectVS_common_tessellation.hlsl; sourceTree = "<group>"; };
@@ -1485,7 +1484,6 @@
 				1ED577A32F0115B40032621C /* objectPS_simple.hlsl */,
 				1ED5C0012F0115B40032621C /* fullscreenPS_quadOverdraw.hlsl */,
 				1ED5C0022F0115B40032621C /* objectPS_quadOverdraw.hlsl */,
-				1ED5C0042F0115B40032621C /* objectPS_quadOverdrawWire.hlsl */,
 				1ED5C0032F0115B40032621C /* objectVS_quadOverdraw.hlsl */,
 				1ED577A42F0115B40032621C /* objectPS_voxelizer.hlsl */,
 				1ED577A52F0115B40032621C /* objectVS_common.hlsl */,

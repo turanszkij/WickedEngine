@@ -491,9 +491,6 @@
     <FxCompile Include="$(MSBuildThisFileDirectory)objectPS_quadOverdraw.hlsl">
       <Filter>PS</Filter>
     </FxCompile>
-    <FxCompile Include="$(MSBuildThisFileDirectory)objectPS_quadOverdrawWire.hlsl">
-      <Filter>PS</Filter>
-    </FxCompile>
     <FxCompile Include="$(MSBuildThisFileDirectory)fullscreenPS_quadOverdraw.hlsl">
       <Filter>PS</Filter>
     </FxCompile>

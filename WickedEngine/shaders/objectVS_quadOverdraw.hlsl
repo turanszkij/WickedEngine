@@ -5,6 +5,7 @@
 struct VSOut
 {
 	float4 pos : SV_POSITION;
+	nointerpolation uint2 ids : TEXCOORD0;
 };
 
 VSOut main(VertexInput input)
@@ -14,5 +15,6 @@ VSOut main(VertexInput input)
 
 	VSOut Out;
 	Out.pos = mul(GetCamera().view_projection, surface.position);
+	Out.ids = uint2(input.GetInstancePointer().GetInstanceIndex(), push.geometryIndex);
 	return Out;
 }

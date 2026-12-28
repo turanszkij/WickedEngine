@@ -37,25 +37,13 @@ float3 overdraw_ramp(float count)
 
 float4 main(PSInput input) : SV_TARGET
 {
-	// Use the fullscreen UVs to sample the overdraw texture so the result fills the current
-	// viewport correctly even when it is offset (e.g. Editor 3D viewport) or scaled (resolutionScale):
+	// The overdraw texture is one texel per 2x2 pixel quad. Sampling it nearest-neighbor
+	// with UVs gives the characteristic blocky quad-overdraw look and fits the viewport
+	// correctly even when it is offset (Editor) or scaled (resolutionScale):
 	uint width, height;
 	input_overdraw.GetDimensions(width, height);
 	const float2 uv = saturate(input.uv);
-	const uint2 pixel = min(uint2(uv * float2(width, height)), uint2(width - 1, height - 1));
-	const uint raw = input_overdraw.Load(int3(pixel, 0));
-
-	const bool wireframe = (raw & 0x80000000u) != 0u;
-	const uint count = raw & 0x7FFFFFFFu;
-
-	float3 color = overdraw_ramp((float)count);
-
-	if (wireframe)
-	{
-		// Unreal's quad overdraw view draws the geometry wireframe in blue on top of the heatmap:
-		const float3 wire_color = float3(0.10, 0.55, 1.0);
-		color = lerp(color, wire_color, 0.60);
-	}
-
-	return float4(color, 1.0);
+	const uint2 quad = min(uint2(uv * float2(width, height)), uint2(width - 1, height - 1));
+	const uint count = input_overdraw.Load(int3(quad, 0));
+	return float4(overdraw_ramp((float)count), 1.0);
 }
