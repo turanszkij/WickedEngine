@@ -52,10 +52,10 @@ float GodRays(in float2 lightscreen, in float2 ndc, in float2 uv, in float iTime
 // Approximate the displaced waterline, then integrate only the part of the view
 // segment that is in ocean. A dry viewer can see fogged water outside a pocket;
 // an underwater viewer looking into a pocket gets fog only up to the boundary.
-float ocean_fog_with_exclusions(ShaderOcean ocean, float3 O, float3 P, out float camera_depth)
+float ocean_fog_with_exclusions(ShaderOcean ocean, float3 O, float3 P, float3 ref_pos, out float camera_depth)
 {
-	const float start_height = ocean_height_at(ocean, O.xz);
-	const float end_height = ocean_height_at(ocean, P.xz);
+	const float start_height = ocean.water_height + ocean_displacement_at(ocean, O.xz, ref_pos).y;
+	const float end_height = ocean.water_height + ocean_displacement_at(ocean, P.xz, ref_pos).y;
 	const float start_depth = start_height - O.y;
 	const float end_depth = end_height - P.y;
 	const bool start_wet_level = start_depth > 0;
@@ -68,7 +68,7 @@ float ocean_fog_with_exclusions(ShaderOcean ocean, float3 O, float3 P, out float
 
 	if (start_wet_level != end_wet_level)
 	{
-		const float3 waterline = lerp(O, P, start_depth / (start_depth - end_depth));
+		const float3 waterline = ocean_intersect_surface(ocean, O, P, ref_pos);
 		if (start_wet_level)
 		{
 			P = waterline;
@@ -187,7 +187,7 @@ void main(uint3 DTid : SV_DispatchThreadID)
 					seg_start = near_cutoff;
 				}
 			}
-			fog_distance = ocean_fog_with_exclusions(ocean, seg_start, surface_position, camera_depth);
+			fog_distance = ocean_fog_with_exclusions(ocean, seg_start, surface_position, near_pos, camera_depth);
 			if (fog_distance <= 0)
 			{
 				output[DTid.xy] = original_color;

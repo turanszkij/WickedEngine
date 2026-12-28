@@ -13,6 +13,39 @@ inline float ocean_height_at(ShaderOcean ocean, float2 xz)
 	return ocean.water_height + displacementmap.SampleLevel(sampler_linear_wrap, xz * ocean.patch_size_rcp, 0).z;
 }
 
+// Matches the displaced ocean surface in oceanSurfaceVS.hlsl (including choppy XZ displacement and distance fade).
+inline float3 ocean_displacement_at(ShaderOcean ocean, float2 xz, float3 ref_pos)
+{
+	Texture2D displacementmap = bindless_textures[descriptor_index(ocean.texture_displacementmap)];
+	float3 displacement = displacementmap.SampleLevel(sampler_linear_wrap, xz * ocean.patch_size_rcp, 0).xzy;
+	const float dist = length(float3(xz.x, ocean.water_height, xz.y) - ref_pos);
+	const float gradient_fade = smoothstep(0.08, 0.8, saturate(dist * 0.005));
+	return lerp(displacement, 0, gradient_fade);
+}
+
+// Intersects a ray segment O->P with the displaced ocean surface, matching oceanSurfaceVS.hlsl.
+inline float3 ocean_intersect_surface(ShaderOcean ocean, float3 O, float3 P, float3 ref_pos)
+{
+	const float3 D = P - O;
+	float t = abs(D.y) > 1e-5 ? saturate((ocean.water_height - O.y) / D.y) : 0.5;
+	float3 X = O + D * t;
+	float2 U_xz = X.xz;
+	[unroll]
+	for (uint i = 0; i < 6; ++i)
+	{
+		const float3 disp = ocean_displacement_at(ocean, U_xz, ref_pos);
+		const float surface_y = ocean.water_height + disp.y;
+		if (abs(D.y) > 1e-5)
+		{
+			const float t_next = saturate((surface_y - O.y) / D.y);
+			t = lerp(t, t_next, 0.75);
+		}
+		X = O + D * t;
+		U_xz = X.xz - disp.xz;
+	}
+	return X;
+}
+
 inline float3 ocean_exclusion_transform(ShaderOceanExclusion volume, float4 P)
 {
 	return float3(dot(volume.transform_x, P), dot(volume.transform_y, P), dot(volume.transform_z, P));
