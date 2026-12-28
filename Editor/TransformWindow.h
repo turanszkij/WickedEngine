@@ -10,6 +10,11 @@ public:
 	wi::ecs::Entity entity;
 	void SetEntity(wi::ecs::Entity entity);
 
+	wi::gui::ComboBox copyTransform, pasteTransform;
+	wi::scene::TransformComponent copiedTransform;
+	enum Part { ALL, POSITION, ROTATION, SCALE };
+	int copiedPart = -1;
+
 	wi::gui::Button clearButton;
 	wi::gui::Button moveToEditorCameraButton;
 	wi::gui::Button applyScaleToObjectButton;

@@ -1716,16 +1716,17 @@ namespace wi::gui
 			}
 		};
 
-		bool EvaluateArithmetic(const std::string& str, double& result)
-		{
-			if (str.empty()) return false;
-			ArithExprParser p;
-			p.pos = str.c_str();
-			result = p.parseExpr();
-			p.skipWS();
-			return p.valid && (*p.pos == '\0') && std::isfinite(result);
-		}
 	} // anonymous namespace
+
+	bool TextInputField::EvaluateArithmetic(const std::string& str, double& result)
+	{
+		if (str.empty()) return false;
+		ArithExprParser p;
+		p.pos = str.c_str();
+		result = p.parseExpr();
+		p.skipWS();
+		return p.valid && (*p.pos == '\0') && std::isfinite(result);
+	}
 
 	void TextInputField::Create(const std::string& name)
 	{
