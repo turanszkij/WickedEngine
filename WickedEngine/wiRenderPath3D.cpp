@@ -57,6 +57,7 @@ namespace wi
 		reprojectedDepth = {};
 
 		debugUAV = {};
+		quadOverdrawTexture = {};
 		tiledLightResources = {};
 		tiledLightResources_planarReflection = {};
 		luminanceResources = {};
@@ -321,6 +322,21 @@ namespace wi
 
 			device->CreateTexture(&desc, nullptr, &debugUAV);
 			device->SetName(&debugUAV, "renderpath3D.debugUAV");
+		}
+		{
+			TextureDesc desc;
+			desc.width = internalResolution.x;
+			desc.height = internalResolution.y;
+			desc.mip_levels = 1;
+			desc.array_size = 1;
+			desc.format = Format::R32_UINT;
+			desc.sample_count = 1;
+			desc.usage = Usage::DEFAULT;
+			desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
+			desc.layout = ResourceState::SHADER_RESOURCE;
+
+			device->CreateTexture(&desc, nullptr, &quadOverdrawTexture);
+			device->SetName(&quadOverdrawTexture, "renderpath3D.quadOverdrawTexture");
 		}
 		wi::renderer::CreateTiledLightResources(tiledLightResources, internalResolution);
 		wi::renderer::CreateScreenSpaceShadowResources(screenspaceshadowResources, internalResolution);
@@ -1471,6 +1487,38 @@ namespace wi
 				cmd
 			);
 
+			if (wi::renderer::GetQuadOverdrawDebugEnabled() && quadOverdrawTexture.IsValid())
+			{
+				device->EventBegin("Quad Overdraw", cmd);
+
+				device->Barrier(GPUBarrier::Image(&quadOverdrawTexture, quadOverdrawTexture.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
+				device->ClearUAV(&quadOverdrawTexture, 0, cmd);
+				device->Barrier(GPUBarrier::Memory(&quadOverdrawTexture), cmd);
+
+				Viewport vp_overdraw;
+				vp_overdraw.width = (float)quadOverdrawTexture.GetDesc().width;
+				vp_overdraw.height = (float)quadOverdrawTexture.GetDesc().height;
+				device->BindViewports(1, &vp_overdraw, cmd);
+
+				wi::graphics::Rect scissor_overdraw;
+				scissor_overdraw.right = (int32_t)quadOverdrawTexture.GetDesc().width;
+				scissor_overdraw.bottom = (int32_t)quadOverdrawTexture.GetDesc().height;
+				device->BindScissorRects(1, &scissor_overdraw, cmd);
+
+				device->BindUAV(&quadOverdrawTexture, 0, cmd);
+				device->RenderPassBegin(nullptr, 0, cmd, RenderPassFlags::ALLOW_UAV_WRITES);
+				wi::renderer::DrawScene(
+					visibility_main,
+					RENDERPASS_QUADOVERDRAW,
+					cmd,
+					wi::renderer::DRAWSCENE_OPAQUE | wi::renderer::DRAWSCENE_MAINCAMERA
+				);
+				device->RenderPassEnd(cmd);
+
+				device->Barrier(GPUBarrier::Image(&quadOverdrawTexture, ResourceState::UNORDERED_ACCESS, quadOverdrawTexture.desc.layout), cmd);
+				device->EventEnd(cmd);
+			}
+
 			if (getRaytracedReflectionEnabled())
 			{
 				wi::renderer::Postprocess_RTReflection(
@@ -1881,6 +1929,11 @@ namespace wi
 			fx.enableFullScreen();
 			fx.blendFlag = BLENDMODE_PREMULTIPLIED;
 			wi::image::Draw(&debugUAV, fx, cmd);
+		}
+
+		if (wi::renderer::GetQuadOverdrawDebugEnabled() && quadOverdrawTexture.IsValid())
+		{
+			wi::renderer::DrawQuadOverdrawHeatmap(quadOverdrawTexture, cmd);
 		}
 
 		device->EventEnd(cmd);
