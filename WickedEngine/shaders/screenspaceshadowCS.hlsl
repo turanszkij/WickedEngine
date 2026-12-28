@@ -26,7 +26,12 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 	const float2 uv = ((float2)DTid.xy + 0.5) * postprocess.resolution_rcp;
 	const float depth = texture_depth.SampleLevel(sampler_linear_clamp, uv, 0);
 	if (depth == 0)
+	{
+#ifndef RTSHADOW
+		output[DTid.xy] = 0;
+#endif // RTSHADOW
 		return;
+	}
 
 	float3 P = reconstruct_position(uv, depth);
 	float3 N = decode_normal(texture_normal_roughness[DTid.xy * DOWNSAMPLE].rg);

@@ -2114,10 +2114,9 @@ namespace wi
 		{
 			GPUBarrier barriers[] = {
 				GPUBarrier::Aliasing(&rtPrimitiveID, &rtSceneCopy_tmp),
-				GPUBarrier::Image(&rtSceneCopy_tmp, rtSceneCopy_tmp.desc.layout, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&rtSceneCopy_tmp, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
 			};
 			device->Barrier(barriers, arraysize(barriers), cmd);
-			device->ClearUAV(&rtSceneCopy_tmp, 0, cmd);
 		}
 
 		wi::renderer::Postprocess_Downsample4x(rtMain_render, rtSceneCopy, cmd);

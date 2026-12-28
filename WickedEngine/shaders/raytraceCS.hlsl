@@ -64,8 +64,10 @@ void main(uint3 DTid : SV_DispatchThreadID, uint groupIndex : SV_GroupIndex)
 	float depth = 0;
 	uint stencil = 0;
 
-	const uint bounces = xTraceUserData.x;
-	for (uint bounce = 0; bounce < bounces; ++bounce)
+	uint max_bounces = xTraceUserData.x;
+	uint extra_bounces = 0;
+	const uint max_extra_bounces = 8;
+	for (uint bounce = 0; bounce < max_bounces; ++bounce)
 	{
 		ray.Direction = normalize(ray.Direction);
 
@@ -451,15 +453,34 @@ void main(uint3 DTid : SV_DispatchThreadID, uint groupIndex : SV_GroupIndex)
 		{
 			// Refraction
 			const float3 R = refract(ray.Direction, surface.N, 1 - lerp(surface.material.GetRefraction(), 0.1, surface.material.GetCloak()));
-			float roughnessBRDF = sqr(clamp(lerp(surface.roughness, 0.1, surface.material.GetCloak()), min_roughness, 1));
-			ray.Direction = lerp(R, sample_hemisphere_cos(R, rng), roughnessBRDF);
+			const bool is_tir = dot(R, R) <= 0.0001;
+			if (is_tir)
+			{
+				// Total internal reflection fallback:
+				ray.Direction = ReflectionDir_GGX(-ray.Direction, surface.N, surface.roughness, rng.next_float2()).xyz;
+				ray.Origin += surface.facenormal * 0.001; // NOTE: TMin was not enough on AMD to avoid self intersection!!!
+			}
+			else
+			{
+				float roughnessBRDF = sqr(clamp(lerp(surface.roughness, 0.1, surface.material.GetCloak()), min_roughness, 1));
+				ray.Direction = lerp(R, sample_hemisphere_cos(R, rng), roughnessBRDF);
+				if (dot(ray.Direction, ray.Direction) <= 0.0001)
+				{
+					ray.Direction = R;
+				}
+				ray.Origin -= surface.facenormal * 0.001; // NOTE: TMin was not enough on AMD to avoid self intersection!!!
+			}
 			if (!is_water) // water will have depth based extinction instead of simple tint
 			{
 				energy *= lerp(surface.albedo, 1, surface.material.GetCloak()) / max(0.001, surface.transmission);
 			}
 			
 			// Add a new bounce iteration, otherwise the transparent effect can disappear:
-			bounce--;
+			if (extra_bounces < max_extra_bounces)
+			{
+				max_bounces++;
+				extra_bounces++;
+			}
 		}
 		else
 		{
