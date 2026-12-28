@@ -730,7 +730,7 @@ void EditorComponent::Load()
 	newEntityCombo.SetFixedDropWidth(200);
 	newEntityCombo.SetMaxVisibleItemCount(16);
 	newEntityCombo.AddItem("Transform " ICON_TRANSFORM, NEW_TRANSFORM);
-	newEntityCombo.AddItem("Create Empty Parent " ICON_HIERARCHY, NEW_EMPTY_PARENT);
+	newEntityCombo.AddItem("Parent " ICON_HIERARCHY, NEW_EMPTY_PARENT);
 	newEntityCombo.AddItem("Material " ICON_MATERIAL, NEW_MATERIAL);
 	newEntityCombo.AddItem("Point Light " ICON_POINTLIGHT, NEW_POINTLIGHT);
 	newEntityCombo.AddItem("Rectangle Light " ICON_RECTLIGHT, NEW_RECTLIGHT);
