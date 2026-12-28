@@ -19724,10 +19724,17 @@ void ComputeReprojectedDepthPyramid(
 	device->EventEnd(cmd);
 }
 
-void DrawQuadOverdrawHeatmap(const Texture& overdrawTexture, CommandList cmd)
+void DrawQuadOverdrawHeatmap(const Texture& overdrawTexture, const XMUINT2& outputResolution, CommandList cmd)
 {
 	device->EventBegin("Quad Overdraw Heatmap", cmd);
 	device->BindPipelineState(&PSO_quadoverdraw_debug, cmd);
+	PostProcess postprocess = {};
+	postprocess.resolution = outputResolution;
+	postprocess.resolution_rcp = XMFLOAT2(
+		outputResolution.x > 0 ? 1.0f / float(outputResolution.x) : 0.0f,
+		outputResolution.y > 0 ? 1.0f / float(outputResolution.y) : 0.0f
+	);
+	device->PushConstants(&postprocess, sizeof(postprocess), cmd);
 	device->BindResource(&overdrawTexture, 0, cmd);
 	device->Draw(3, 0, cmd);
 	device->EventEnd(cmd);

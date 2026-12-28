@@ -1945,7 +1945,7 @@ namespace wi
 
 		if (wi::renderer::GetQuadOverdrawDebugEnabled() && quadOverdrawTexture.IsValid())
 		{
-			wi::renderer::DrawQuadOverdrawHeatmap(quadOverdrawTexture, cmd);
+			wi::renderer::DrawQuadOverdrawHeatmap(quadOverdrawTexture, XMUINT2(GetPhysicalWidth(), GetPhysicalHeight()), cmd);
 		}
 
 		device->EventEnd(cmd);
