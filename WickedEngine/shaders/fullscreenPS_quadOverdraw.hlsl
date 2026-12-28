@@ -37,7 +37,12 @@ float3 overdraw_ramp(float count)
 
 float4 main(PSInput input) : SV_TARGET
 {
-	const uint2 pixel = uint2(input.pos.xy);
+	// Use the fullscreen UVs to sample the overdraw texture so the result fills the current
+	// viewport correctly even when it is offset (e.g. Editor 3D viewport) or scaled (resolutionScale):
+	uint width, height;
+	input_overdraw.GetDimensions(width, height);
+	const float2 uv = saturate(input.uv);
+	const uint2 pixel = min(uint2(uv * float2(width, height)), uint2(width - 1, height - 1));
 	const uint raw = input_overdraw.Load(int3(pixel, 0));
 
 	const bool wireframe = (raw & 0x80000000u) != 0u;
