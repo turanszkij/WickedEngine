@@ -433,7 +433,7 @@ void Translator::Update(const CameraComponent& camera, const XMFLOAT4& currentMo
 					if (axis_count == 1)
 					{
 						const XMVECTOR axis = XMVector3TransformNormal(XMVectorSet(dirs[0], dirs[1], dirs[2], 0), R);
-						const XMVECTOR wrong = XMVector3Cross(camera.GetAt(), axis);
+						const XMVECTOR wrong = XMVector3Cross(rayDir, axis);
 						planeNormal = XMVector3Cross(wrong, axis);
 					}
 					else if (axis_count == 2)
@@ -448,7 +448,7 @@ void Translator::Update(const CameraComponent& camera, const XMFLOAT4& currentMo
 				}
 
 				const XMVECTOR plane = XMLoadFloat4(&drag_plane);
-				if (XMVectorGetX(XMVectorAbs(XMVector3Dot(XMPlaneNormalize(plane), rayDir))) < 0.001f)
+				if (!(XMVectorGetX(XMVectorAbs(XMVector3Dot(XMPlaneNormalize(plane), rayDir))) >= 0.001f)) // negated so that NaN from a degenerate plane is also rejected
 				{
 					if (!dragging)
 					{
@@ -591,21 +591,21 @@ void Translator::Update(const CameraComponent& camera, const XMFLOAT4& currentMo
 				if (state == TRANSLATOR_X)
 				{
 					XMVECTOR axis = XMVector3TransformNormal(XMVectorSet(1, 0, 0, 0), localRotation);
-					XMVECTOR wrong = XMVector3Cross(camera.GetAt(), axis);
+					XMVECTOR wrong = XMVector3Cross(rayDir, axis);
 					planeNormal = XMVector3Cross(wrong, axis);
 					XMStoreFloat3(&this->axis, axis);
 				}
 				else if (state == TRANSLATOR_Y)
 				{
 					XMVECTOR axis = XMVector3TransformNormal(XMVectorSet(0, 1, 0, 0), localRotation);
-					XMVECTOR wrong = XMVector3Cross(camera.GetAt(), axis);
+					XMVECTOR wrong = XMVector3Cross(rayDir, axis);
 					planeNormal = XMVector3Cross(wrong, axis);
 					XMStoreFloat3(&this->axis, axis);
 				}
 				else if (state == TRANSLATOR_Z)
 				{
 					XMVECTOR axis = XMVector3TransformNormal(XMVectorSet(0, 0, 1, 0), localRotation);
-					XMVECTOR wrong = XMVector3Cross(camera.GetAt(), axis);
+					XMVECTOR wrong = XMVector3Cross(rayDir, axis);
 					planeNormal = XMVector3Cross(wrong, axis);
 					XMStoreFloat3(&this->axis, axis);
 				}
@@ -634,18 +634,19 @@ void Translator::Update(const CameraComponent& camera, const XMFLOAT4& currentMo
 				}
 				else
 				{
-					plane = XMPlaneFromPointNormal(pos, XMVector3Normalize(planeNormal));
+					planeNormal = XMVector3Normalize(planeNormal);
+					if (XMVectorGetX(XMVector3Dot(planeNormal, rayDir)) > 0)
+					{
+						planeNormal = -planeNormal; // always face the camera
+					}
+					plane = XMPlaneFromPointNormal(pos, planeNormal);
 				}
 
-				// Check if ray is nearly parallel to plane - only abort if not already dragging
-				if (XMVectorGetX(XMVectorAbs(XMVector3Dot(XMPlaneNormalize(plane), rayDir))) < 0.001f)
+				// The ray doesn't hit the front of the plane if it's parallel to it or the cursor is beyond the plane's horizon
+				const bool beyond_horizon = XMVectorGetX(XMVector3Dot(plane, rayDir)) > -0.001f;
+				if (beyond_horizon && !dragging)
 				{
-					if (!dragging)
-					{
-						state = TRANSLATOR_IDLE;
-						return;
-					}
-					// If already dragging, skip this frame's update but maintain state
+					state = TRANSLATOR_IDLE;
 					return;
 				}
 				XMVECTOR intersection = XMPlaneIntersectLine(plane, rayOrigin, rayOrigin + rayDir * camera.zFarP);
@@ -689,6 +690,21 @@ void Translator::Update(const CameraComponent& camera, const XMFLOAT4& currentMo
 				else
 				{
 					deltaV = intersection - intersectionPrev;
+				}
+
+				// In perspective, the object goes to infinity as the cursor approaches the horizon, and beyond that the intersection
+				//	flips to behind the camera. Limit the distance, and stay at that limit while the cursor is beyond the horizon
+				const float max_distance = dist * 400; // 20x the camera distance at drag start
+				if (beyond_horizon)
+				{
+					const bool single_axis = state == TRANSLATOR_X || state == TRANSLATOR_Y || state == TRANSLATOR_Z;
+					const XMVECTOR axisDir = XMLoadFloat3(&axis);
+					const XMVECTOR direction = single_axis ? axisDir * XMVector3Dot(axisDir, rayDir) : rayDir - plane * XMVector3Dot(plane, rayDir);
+					deltaV = XMVector3Normalize(XMVectorSetW(direction, 0)) * max_distance;
+				}
+				else
+				{
+					deltaV = XMVector3ClampLength(deltaV, 0, max_distance);
 				}
 
 				transform = transform_start;
