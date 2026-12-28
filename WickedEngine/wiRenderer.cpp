@@ -566,6 +566,7 @@ SHADERTYPE GetVSTYPE(RENDERPASS renderPass, bool tessellation, bool alphatest, b
 		realVS = VSTYPE_VOXELIZER;
 		break;
 	case RENDERPASS_QUADOVERDRAW:
+	case RENDERPASS_QUADOVERDRAW_WIRE:
 		realVS = VSTYPE_OBJECT_QUADOVERDRAW;
 		break;
 	case RENDERPASS_RAINBLOCKER:
@@ -682,6 +683,9 @@ SHADERTYPE GetPSTYPE(RENDERPASS renderPass, bool tessellation, bool alphatest, b
 		break;
 	case RENDERPASS_QUADOVERDRAW:
 		realPS = PSTYPE_OBJECT_QUADOVERDRAW;
+		break;
+	case RENDERPASS_QUADOVERDRAW_WIRE:
+		realPS = PSTYPE_OBJECT_QUADOVERDRAW_WIRE;
 		break;
 	default:
 		break;
@@ -1048,6 +1052,7 @@ void LoadShaders()
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_SHADOW_TRANSPARENT], "shadowPS_transparent.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_VOXELIZER], "objectPS_voxelizer.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_OBJECT_QUADOVERDRAW], "objectPS_quadOverdraw.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_OBJECT_QUADOVERDRAW_WIRE], "objectPS_quadOverdrawWire.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_QUADOVERDRAW_DEBUG], "fullscreenPS_quadOverdraw.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_FORCEFIELDVISUALIZER], "forceFieldVisualizerPS.cso"); });
 
@@ -1444,6 +1449,7 @@ void LoadShaders()
 		const bool impostorRequest =
 			args.jobIndex != RENDERPASS_VOXELIZE &&
 			args.jobIndex != RENDERPASS_QUADOVERDRAW &&
+			args.jobIndex != RENDERPASS_QUADOVERDRAW_WIRE &&
 			args.jobIndex != RENDERPASS_ENVMAPCAPTURE;
 		if (!impostorRequest)
 		{
@@ -2037,7 +2043,7 @@ void LoadShaders()
 								for (uint32_t alphatest = 0; alphatest <= 1; ++alphatest)
 								{
 									const bool transparency = blendMode != BLENDMODE_OPAQUE;
-									if ((renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY || renderPass == RENDERPASS_RAINBLOCKER || renderPass == RENDERPASS_VOXELIZE || renderPass == RENDERPASS_QUADOVERDRAW) && transparency)
+									if ((renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY || renderPass == RENDERPASS_RAINBLOCKER || renderPass == RENDERPASS_VOXELIZE || renderPass == RENDERPASS_QUADOVERDRAW || renderPass == RENDERPASS_QUADOVERDRAW_WIRE) && transparency)
 										continue;
 									if (cullMode == (uint32_t)CullMode::FRONT && !transparency)
 										continue;
@@ -2141,6 +2147,7 @@ void LoadShaders()
 										break;
 									case RENDERPASS_VOXELIZE:
 									case RENDERPASS_QUADOVERDRAW:
+									case RENDERPASS_QUADOVERDRAW_WIRE:
 										desc.dss = &depthStencils[DSSTYPE_DEPTHDISABLED];
 										break;
 									case RENDERPASS_PREPASS_DEPTHONLY:
@@ -2166,6 +2173,9 @@ void LoadShaders()
 										break;
 									case RENDERPASS_VOXELIZE:
 										desc.rs = &rasterizers[RSTYPE_VOXELIZE];
+										break;
+									case RENDERPASS_QUADOVERDRAW_WIRE:
+										desc.rs = &rasterizers[cullMode == (int)CullMode::NONE ? RSTYPE_WIRE_DOUBLESIDED : RSTYPE_WIRE];
 										break;
 									default:
 										switch ((CullMode)cullMode)
@@ -3325,6 +3335,7 @@ void RenderMeshes(
 				renderPass == RENDERPASS_MAIN ||
 				renderPass == RENDERPASS_VOXELIZE ||
 				renderPass == RENDERPASS_QUADOVERDRAW ||
+				renderPass == RENDERPASS_QUADOVERDRAW_WIRE ||
 				tessellatorRequested
 			);
 
@@ -3377,7 +3388,7 @@ void RenderMeshes(
 			const PipelineState* pso_backside = nullptr; // only when separate backside rendering is required (transparent doublesided)
 			const CustomShader* customShader = nullptr;
 			{
-				if (wireframe && renderPass != RENDERPASS_ENVMAPCAPTURE && renderPass != RENDERPASS_QUADOVERDRAW)
+				if (wireframe && renderPass != RENDERPASS_ENVMAPCAPTURE && renderPass != RENDERPASS_QUADOVERDRAW && renderPass != RENDERPASS_QUADOVERDRAW_WIRE)
 				{
 					switch (renderPass)
 					{
@@ -3405,7 +3416,7 @@ void RenderMeshes(
 						break;
 					}
 				}
-				else if (renderPass != RENDERPASS_QUADOVERDRAW && material.customShaderID >= 0 && (customShader = FindCustomShader(material.customShaderID)) != nullptr)
+				else if (renderPass != RENDERPASS_QUADOVERDRAW && renderPass != RENDERPASS_QUADOVERDRAW_WIRE && material.customShaderID >= 0 && (customShader = FindCustomShader(material.customShaderID)) != nullptr)
 				{
 					if (filterMask & customShader->filterMask)
 					{
@@ -3420,7 +3431,7 @@ void RenderMeshes(
 					{
 						variant.bits.shadertype = material.shaderType;
 					}
-					variant.bits.blendmode = (renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY || renderPass == RENDERPASS_RAINBLOCKER || renderPass == RENDERPASS_VOXELIZE || renderPass == RENDERPASS_QUADOVERDRAW) ? BLENDMODE_OPAQUE : material.GetBlendMode();
+					variant.bits.blendmode = (renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY || renderPass == RENDERPASS_RAINBLOCKER || renderPass == RENDERPASS_VOXELIZE || renderPass == RENDERPASS_QUADOVERDRAW || renderPass == RENDERPASS_QUADOVERDRAW_WIRE) ? BLENDMODE_OPAQUE : material.GetBlendMode();
 					variant.bits.cullmode = (mesh.IsDoubleSided() || material.IsDoubleSided() || (shadowRendering && mesh.IsDoubleSidedShadow())) ? (uint32_t)CullMode::NONE : (uint32_t)CullMode::BACK;
 					variant.bits.tessellation = tessellatorRequested;
 					variant.bits.alphatest = (renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY || renderPass == RENDERPASS_SHADOW) ? alphatestRequested : 0;

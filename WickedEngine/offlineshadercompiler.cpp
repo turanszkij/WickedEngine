@@ -269,6 +269,7 @@ wi::vector<ShaderEntry> shaders = {
 	{"oceanSurfaceSimplePS", wi::graphics::ShaderStage::PS },
 	{"objectPS_voxelizer", wi::graphics::ShaderStage::PS },
 	{"objectPS_quadOverdraw", wi::graphics::ShaderStage::PS },
+	{"objectPS_quadOverdrawWire", wi::graphics::ShaderStage::PS },
 	{"objectPS_hologram", wi::graphics::ShaderStage::PS },
 	{"objectPS_paintradius", wi::graphics::ShaderStage::PS },
 	{"objectPS_prepass", wi::graphics::ShaderStage::PS, wi::graphics::ShaderModel::SM_6_0, {{}, {"MESH_SHADER"}} },

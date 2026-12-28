@@ -1515,6 +1515,18 @@ namespace wi
 				);
 				device->RenderPassEnd(cmd);
 
+				// Wireframe overlay (like Unreal's quad overdraw view):
+				device->Barrier(GPUBarrier::Memory(&quadOverdrawTexture), cmd);
+				device->BindUAV(&quadOverdrawTexture, 0, cmd);
+				device->RenderPassBegin(nullptr, 0, cmd, RenderPassFlags::ALLOW_UAV_WRITES);
+				wi::renderer::DrawScene(
+					visibility_main,
+					RENDERPASS_QUADOVERDRAW_WIRE,
+					cmd,
+					wi::renderer::DRAWSCENE_OPAQUE | wi::renderer::DRAWSCENE_MAINCAMERA
+				);
+				device->RenderPassEnd(cmd);
+
 				device->Barrier(GPUBarrier::Image(&quadOverdrawTexture, ResourceState::UNORDERED_ACCESS, quadOverdrawTexture.desc.layout), cmd);
 				device->EventEnd(cmd);
 			}
