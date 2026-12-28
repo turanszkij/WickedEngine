@@ -633,6 +633,7 @@ namespace wi::renderer
 		wi::graphics::Texture texture_ao_smooth3;
 		wi::graphics::Texture texture_ao_merged4;
 		wi::graphics::Texture texture_ao_hq4;
+		wi::graphics::GPUBuffer aliasingAllocation;
 	};
 	void CreateMSAOResources(MSAOResources& res, XMUINT2 resolution);
 	void Postprocess_MSAO(

@@ -5355,12 +5355,16 @@ void UpdateRenderData(
 	const GPUBuffer* instanceBuffer = vis.scene->instanceBuffer[vis.scene->cpu_gpu_mapped_resource_index].IsValid() ? &vis.scene->instanceBuffer[vis.scene->cpu_gpu_mapped_resource_index] : &vis.scene->instanceUploadBuffer[vis.scene->cpu_gpu_mapped_resource_index];
 	PushBarrier(GPUBarrier::Buffer(instanceBuffer, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS));
 
-	PushBarrier(GPUBarrier::Image(&textures[TEXTYPE_3D_WIND], textures[TEXTYPE_3D_WIND].desc.layout, ResourceState::UNORDERED_ACCESS));
+	PushBarrier(GPUBarrier::Image(&textures[TEXTYPE_3D_WIND], ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS));
 	PushBarrier(GPUBarrier::Buffer(&buffers[BUFFERTYPE_INDIRECT_DEBUG_0], ResourceState::VERTEX_BUFFER | ResourceState::INDIRECT_ARGUMENT, ResourceState::COPY_SRC));
 	FlushBarriers(cmd);
 
-	device->ClearUAV(&textures[TEXTYPE_3D_WIND], 0, cmd);
-	PushBarrier(GPUBarrier::Memory());
+	const bool has_wind = vis.scene->weather.windDirection.x != 0 || vis.scene->weather.windDirection.y != 0 || vis.scene->weather.windDirection.z != 0;
+	if (!has_wind)
+	{
+		device->ClearUAV(&textures[TEXTYPE_3D_WIND], 0, cmd);
+		PushBarrier(GPUBarrier::Memory(&textures[TEXTYPE_3D_WIND]));
+	}
 
 	device->CopyBuffer(&indirectDebugStatsReadback[device->GetBufferIndex()], 0, &buffers[BUFFERTYPE_INDIRECT_DEBUG_0], 0, sizeof(IndirectDrawArgsInstanced), cmd);
 	indirectDebugStatsReadback_available[device->GetBufferIndex()] = true;
@@ -11270,10 +11274,12 @@ void RayTraceScene(
 	if (output_depth != nullptr)
 	{
 		device->BindUAV(output_depth, 3, cmd);
+		PushBarrier(GPUBarrier::Image(output_depth, output_depth->desc.layout, ResourceState::UNORDERED_ACCESS));
 	}
 	if (output_stencil != nullptr)
 	{
 		device->BindUAV(output_stencil, 4, cmd);
+		PushBarrier(GPUBarrier::Image(output_stencil, output_stencil->desc.layout, ResourceState::UNORDERED_ACCESS));
 	}
 	if (output_primitiveID != nullptr)
 	{
@@ -11331,7 +11337,7 @@ void RayTraceScene(
 	}
 	if (output_stencil != nullptr)
 	{
-		PushBarrier(GPUBarrier::Image(output_stencil, ResourceState::UNORDERED_ACCESS, output_depth->desc.layout));
+		PushBarrier(GPUBarrier::Image(output_stencil, ResourceState::UNORDERED_ACCESS, output_stencil->desc.layout));
 	}
 
 	PushBarrier(GPUBarrier::Image(&output, ResourceState::UNORDERED_ACCESS, output.desc.layout));
@@ -11545,7 +11551,7 @@ void RefreshLightmaps(const Scene& scene, CommandList cmd)
 						device->BindResource(&object.lightmap, 0, cmd);
 						device->BindUAV(&lightmap_color_tmp, 0, cmd);
 
-						device->Barrier(GPUBarrier::Image(&lightmap_color_tmp, lightmap_color_tmp.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
+						device->Barrier(GPUBarrier::Image(&lightmap_color_tmp, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS), cmd);
 
 						device->Dispatch((desc.width + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE, (desc.height + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE, 1, cmd);
 
@@ -11876,19 +11882,8 @@ void ComputeBloom(
 
 	{
 		GPUBarrier barriers[] = {
-			GPUBarrier::Image(&res.texture_bloom, res.texture_bloom.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_temp, res.texture_temp.desc.layout, ResourceState::UNORDERED_ACCESS),
-		};
-		device->Barrier(barriers, arraysize(barriers), cmd);
-	}
-
-	device->ClearUAV(&res.texture_bloom, 0, cmd);
-	device->ClearUAV(&res.texture_temp, 0, cmd);
-
-	{
-		GPUBarrier barriers[] = {
-			GPUBarrier::Memory(&res.texture_bloom),
-			GPUBarrier::Memory(&res.texture_temp),
+			GPUBarrier::Image(&res.texture_bloom, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_temp, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
 		};
 		device->Barrier(barriers, arraysize(barriers), cmd);
 	}
@@ -11978,8 +11973,7 @@ void ComputeShadingRateClassification(
 	};
 	device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
 
-	device->ClearUAV(&output, 0, cmd);
-	device->Barrier(GPUBarrier::Memory(&output), cmd);
+	device->Barrier(GPUBarrier::Image(&output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS), cmd);
 
 	// Whole threadgroup for each tile:
 	device->Dispatch(desc.width, desc.height, 1, cmd);
@@ -12096,9 +12090,7 @@ void Visibility_Prepare(
 		if (res.primitiveID_resolved)
 		{
 			device->BindUAV(res.primitiveID_resolved, 2, cmd);
-			device->Barrier(GPUBarrier::Image(res.primitiveID_resolved, res.primitiveID_resolved->desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
-			device->ClearUAV(res.primitiveID_resolved, 0, cmd);
-			device->Barrier(GPUBarrier::Memory(res.primitiveID_resolved), cmd);
+			device->Barrier(GPUBarrier::Image(res.primitiveID_resolved, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS), cmd);
 		}
 		else
 		{
@@ -12386,12 +12378,10 @@ void SurfelGI_Coverage(
 		GPUBarrier barriers[] = {
 			GPUBarrier::Buffer(&scene.surfelgi.statsBuffer, ResourceState::SHADER_RESOURCE_COMPUTE, ResourceState::UNORDERED_ACCESS),
 			GPUBarrier::Image(&res.result_halfres[hist_write], res.result_halfres[hist_write].desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.result, res.result.desc.layout, ResourceState::UNORDERED_ACCESS),
 		};
 		device->Barrier(barriers, arraysize(barriers), cmd);
 	}
 	device->ClearUAV(&res.result_halfres[hist_write], 0, cmd);
-	device->ClearUAV(&res.result, 0, cmd);
 	device->Barrier(cmd);
 
 
@@ -12430,7 +12420,6 @@ void SurfelGI_Coverage(
 		{
 			GPUBarrier barriers[] = {
 				GPUBarrier::Image(&res.result_halfres[hist_write], ResourceState::UNORDERED_ACCESS, res.result_halfres[hist_write].desc.layout),
-				GPUBarrier::Image(&res.result, ResourceState::UNORDERED_ACCESS, res.result.desc.layout),
 			};
 			device->Barrier(barriers, arraysize(barriers), cmd);
 		}
@@ -13057,14 +13046,8 @@ void Postprocess_Blur_Gaussian(
 	}
 	device->BindComputeShader(&shaders[cs], cmd);
 
-	PushBarrier(GPUBarrier::Image(&temp, temp.desc.layout, ResourceState::UNORDERED_ACCESS, mip_dst));
+	PushBarrier(GPUBarrier::Image(&temp, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS, mip_dst));
 	FlushBarriers(cmd);
-
-	if (mip_dst < 0)
-	{
-		device->ClearUAV(&temp, 0, cmd);
-		device->Barrier(GPUBarrier::Memory(&temp), cmd);
-	}
 
 	// Horizontal:
 	{
@@ -13097,14 +13080,8 @@ void Postprocess_Blur_Gaussian(
 	}
 
 	PushBarrier(GPUBarrier::Image(&temp, ResourceState::UNORDERED_ACCESS, temp.desc.layout, mip_dst));
-	PushBarrier(GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS, mip_dst));
+	PushBarrier(GPUBarrier::Image(&output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS, mip_dst));
 	FlushBarriers(cmd);
-
-	if (mip_dst < 0)
-	{
-		device->ClearUAV(&output, 0, cmd);
-		device->Barrier(GPUBarrier::Memory(&output), cmd);
-	}
 
 	// Vertical:
 	{
@@ -13177,14 +13154,8 @@ void Postprocess_Blur_Bilateral(
 	}
 	device->BindComputeShader(&shaders[cs], cmd);
 
-	PushBarrier(GPUBarrier::Image(&temp, temp.desc.layout, ResourceState::UNORDERED_ACCESS, mip_dst));
+	PushBarrier(GPUBarrier::Image(&temp, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS, mip_dst));
 	FlushBarriers(cmd);
-
-	if (mip_dst < 0)
-	{
-		device->ClearUAV(&temp, 0, cmd);
-		device->Barrier(GPUBarrier::Memory(&temp), cmd);
-	}
 
 	// Horizontal:
 	{
@@ -13218,14 +13189,8 @@ void Postprocess_Blur_Bilateral(
 	}
 
 	PushBarrier(GPUBarrier::Image(&temp, ResourceState::UNORDERED_ACCESS, temp.desc.layout, mip_dst));
-	PushBarrier(GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS, mip_dst));
+	PushBarrier(GPUBarrier::Image(&output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS, mip_dst));
 	FlushBarriers(cmd);
-
-	if (mip_dst < 0)
-	{
-		device->ClearUAV(&output, 0, cmd);
-		device->Barrier(GPUBarrier::Memory(&output), cmd);
-	}
 
 	// Vertical:
 	{
@@ -13307,13 +13272,11 @@ void Postprocess_SSAO(
 	{
 		GPUBarrier barriers[] = {
 			GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.temp, res.temp.desc.layout, ResourceState::UNORDERED_ACCESS),
 		};
 		device->Barrier(barriers, arraysize(barriers), cmd);
 	}
 
 	device->ClearUAV(&output, 0, cmd);
-	device->ClearUAV(&res.temp, 0, cmd);
 	device->Barrier(GPUBarrier::Memory(&output), cmd);
 
 	device->Dispatch(
@@ -13326,7 +13289,6 @@ void Postprocess_SSAO(
 	{
 		GPUBarrier barriers[] = {
 			GPUBarrier::Image(&output, ResourceState::UNORDERED_ACCESS, output.desc.layout),
-			GPUBarrier::Image(&res.temp, ResourceState::UNORDERED_ACCESS, res.temp.desc.layout),
 		};
 		device->Barrier(barriers, arraysize(barriers), cmd);
 	}
@@ -13469,16 +13431,47 @@ void CreateMSAOResources(MSAOResources& res, XMUINT2 resolution)
 	desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
 	desc.layout = ResourceState::SHADER_RESOURCE_COMPUTE;
 
+	TextureDesc desc_tiled1 = desc;
+	desc_tiled1.format = Format::R32_FLOAT; // banding with lower precision!
+	desc_tiled1.width = bufferWidth3;
+	desc_tiled1.height = bufferHeight3;
+	desc_tiled1.array_size = 16;
+
+	TextureDesc desc_tiled2 = desc_tiled1;
+	desc_tiled2.width = bufferWidth4;
+	desc_tiled2.height = bufferHeight4;
+
+	TextureDesc desc_tiled3 = desc_tiled1;
+	desc_tiled3.width = bufferWidth5;
+	desc_tiled3.height = bufferHeight5;
+
+	TextureDesc desc_smooth1 = desc;
+	desc_smooth1.format = Format::R8_UNORM;
+	desc_smooth1.array_size = 1;
+	desc_smooth1.width = bufferWidth1;
+	desc_smooth1.height = bufferHeight1;
+
+	TextureDesc desc_smooth2 = desc_smooth1;
+	desc_smooth2.width = bufferWidth2;
+	desc_smooth2.height = bufferHeight2;
+
+	TextureDesc desc_smooth3 = desc_smooth1;
+	desc_smooth3.width = bufferWidth3;
+	desc_smooth3.height = bufferHeight3;
+
+	auto aliasing_allocator = device->CreateAliasingAllocator();
+	const uint64_t alias_offset1 = aliasing_allocator.Add({ &desc_tiled1, &desc_smooth1 });
+	const uint64_t alias_offset2 = aliasing_allocator.Add({ &desc_tiled2, &desc_smooth2 });
+	const uint64_t alias_offset3 = aliasing_allocator.Add({ &desc_tiled3, &desc_smooth3 });
+	res.aliasingAllocation = aliasing_allocator.Commit();
+
 	desc.format = Format::R32_FLOAT; // banding with lower precision!
 	desc.array_size = 1;
 	desc.width = bufferWidth1;
 	desc.height = bufferHeight1;
 	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_downsize1);
 	device->SetName(&res.texture_lineardepth_downsize1, "msao.texture_lineardepth_downsize1");
-	desc.width = bufferWidth3;
-	desc.height = bufferHeight3;
-	desc.array_size = 16;
-	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_tiled1);
+	device->CreateTexture(&desc_tiled1, nullptr, &res.texture_lineardepth_tiled1, &res.aliasingAllocation, alias_offset1); // aliased!
 	device->SetName(&res.texture_lineardepth_tiled1, "msao.texture_lineardepth_tiled1");
 
 	desc.array_size = 1;
@@ -13486,10 +13479,7 @@ void CreateMSAOResources(MSAOResources& res, XMUINT2 resolution)
 	desc.height = bufferHeight2;
 	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_downsize2);
 	device->SetName(&res.texture_lineardepth_downsize2, "msao.texture_lineardepth_downsize2");
-	desc.width = bufferWidth4;
-	desc.height = bufferHeight4;
-	desc.array_size = 16;
-	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_tiled2);
+	device->CreateTexture(&desc_tiled2, nullptr, &res.texture_lineardepth_tiled2, &res.aliasingAllocation, alias_offset2); // aliased!
 	device->SetName(&res.texture_lineardepth_tiled2, "msao.texture_lineardepth_tiled2");
 
 	desc.array_size = 1;
@@ -13497,10 +13487,7 @@ void CreateMSAOResources(MSAOResources& res, XMUINT2 resolution)
 	desc.height = bufferHeight3;
 	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_downsize3);
 	device->SetName(&res.texture_lineardepth_downsize3, "msao.texture_lineardepth_downsize3");
-	desc.width = bufferWidth5;
-	desc.height = bufferHeight5;
-	desc.array_size = 16;
-	device->CreateTexture(&desc, nullptr, &res.texture_lineardepth_tiled3);
+	device->CreateTexture(&desc_tiled3, nullptr, &res.texture_lineardepth_tiled3, &res.aliasingAllocation, alias_offset3); // aliased!
 	device->SetName(&res.texture_lineardepth_tiled3, "msao.texture_lineardepth_tiled3");
 
 	desc.array_size = 1;
@@ -13522,7 +13509,7 @@ void CreateMSAOResources(MSAOResources& res, XMUINT2 resolution)
 	device->SetName(&res.texture_ao_merged1, "msao.texture_ao_merged1");
 	device->CreateTexture(&desc, nullptr, &res.texture_ao_hq1);
 	device->SetName(&res.texture_ao_hq1, "msao.texture_ao_hq1");
-	device->CreateTexture(&desc, nullptr, &res.texture_ao_smooth1);
+	device->CreateTexture(&desc_smooth1, nullptr, &res.texture_ao_smooth1, &res.aliasingAllocation, alias_offset1); // aliased!
 	device->SetName(&res.texture_ao_smooth1, "msao.texture_ao_smooth1");
 	desc.width = bufferWidth2;
 	desc.height = bufferHeight2;
@@ -13530,7 +13517,7 @@ void CreateMSAOResources(MSAOResources& res, XMUINT2 resolution)
 	device->SetName(&res.texture_ao_merged2, "msao.texture_ao_merged2");
 	device->CreateTexture(&desc, nullptr, &res.texture_ao_hq2);
 	device->SetName(&res.texture_ao_hq2, "msao.texture_ao_hq2");
-	device->CreateTexture(&desc, nullptr, &res.texture_ao_smooth2);
+	device->CreateTexture(&desc_smooth2, nullptr, &res.texture_ao_smooth2, &res.aliasingAllocation, alias_offset2); // aliased!
 	device->SetName(&res.texture_ao_smooth2, "msao.texture_ao_smooth2");
 	desc.width = bufferWidth3;
 	desc.height = bufferHeight3;
@@ -13538,7 +13525,7 @@ void CreateMSAOResources(MSAOResources& res, XMUINT2 resolution)
 	device->SetName(&res.texture_ao_merged3, "msao.texture_ao_merged3");
 	device->CreateTexture(&desc, nullptr, &res.texture_ao_hq3);
 	device->SetName(&res.texture_ao_hq3, "msao.texture_ao_hq3");
-	device->CreateTexture(&desc, nullptr, &res.texture_ao_smooth3);
+	device->CreateTexture(&desc_smooth3, nullptr, &res.texture_ao_smooth3, &res.aliasingAllocation, alias_offset3); // aliased!
 	device->SetName(&res.texture_ao_smooth3, "msao.texture_ao_smooth3");
 	desc.width = bufferWidth4;
 	desc.height = bufferHeight4;
@@ -13572,6 +13559,8 @@ void Postprocess_MSAO(
 
 		{
 			GPUBarrier barriers[] = {
+				GPUBarrier::Aliasing(&res.texture_ao_smooth1, &res.texture_lineardepth_tiled1),
+				GPUBarrier::Aliasing(&res.texture_ao_smooth2, &res.texture_lineardepth_tiled2),
 				GPUBarrier::Image(&res.texture_lineardepth_downsize1, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
 				GPUBarrier::Image(&res.texture_lineardepth_tiled1, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
 				GPUBarrier::Image(&res.texture_lineardepth_downsize2, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
@@ -13600,6 +13589,7 @@ void Postprocess_MSAO(
 
 		{
 			GPUBarrier barriers[] = {
+				GPUBarrier::Aliasing(&res.texture_ao_smooth3, &res.texture_lineardepth_tiled3),
 				GPUBarrier::Image(&res.texture_lineardepth_downsize1, ResourceState::UNORDERED_ACCESS, res.texture_lineardepth_downsize1.desc.layout),
 				GPUBarrier::Image(&res.texture_lineardepth_tiled1, ResourceState::UNORDERED_ACCESS, res.texture_lineardepth_tiled1.desc.layout),
 				GPUBarrier::Image(&res.texture_lineardepth_downsize2, ResourceState::UNORDERED_ACCESS, res.texture_lineardepth_downsize2.desc.layout),
@@ -13798,6 +13788,9 @@ void Postprocess_MSAO(
 
 	{
 		GPUBarrier barriers[] = {
+			GPUBarrier::Aliasing(&res.texture_lineardepth_tiled1, &res.texture_ao_smooth1),
+			GPUBarrier::Aliasing(&res.texture_lineardepth_tiled2, &res.texture_ao_smooth2),
+			GPUBarrier::Aliasing(&res.texture_lineardepth_tiled3, &res.texture_ao_smooth3),
 			GPUBarrier::Image(&res.texture_ao_merged4, ResourceState::UNORDERED_ACCESS, res.texture_ao_merged4.desc.layout),
 			GPUBarrier::Image(&res.texture_ao_hq4, ResourceState::UNORDERED_ACCESS, res.texture_ao_hq4.desc.layout),
 			GPUBarrier::Image(&res.texture_ao_merged3, ResourceState::UNORDERED_ACCESS, res.texture_ao_merged3.desc.layout),
@@ -14049,14 +14042,11 @@ void Postprocess_RTAO(
 
 	{
 		GPUBarrier barriers[] = {
-			GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS),
 			GPUBarrier::Image(&res.normals, res.normals.desc.layout, ResourceState::UNORDERED_ACCESS),
 			GPUBarrier::Buffer(&res.tiles, ResourceState::SHADER_RESOURCE_COMPUTE, ResourceState::UNORDERED_ACCESS),
 		};
 		device->Barrier(barriers, arraysize(barriers), cmd);
 	}
-
-	device->ClearUAV(&output, 0, cmd);
 
 	device->Dispatch(
 		(postprocess.resolution.x + 7) / 8,
@@ -14146,6 +14136,7 @@ void Postprocess_RTAO(
 			{
 				GPUBarrier barriers[] = {
 					GPUBarrier::Image(&res.scratch[1], res.scratch[1].desc.layout, ResourceState::UNORDERED_ACCESS),
+					GPUBarrier::Image(&res.denoised, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
 				};
 				device->Barrier(barriers, arraysize(barriers), cmd);
 			}
@@ -14221,7 +14212,7 @@ void Postprocess_RTAO(
 		{
 			GPUBarrier barriers[] = {
 				GPUBarrier::Image(&res.scratch[1], ResourceState::UNORDERED_ACCESS, res.scratch[1].desc.layout),
-				GPUBarrier::Image(&output, ResourceState::UNORDERED_ACCESS, output.desc.layout),
+				GPUBarrier::Image(&res.denoised, ResourceState::UNORDERED_ACCESS, res.denoised.desc.layout),
 			};
 			device->Barrier(barriers, arraysize(barriers), cmd);
 		}
@@ -14300,41 +14291,41 @@ void Postprocess_RTDiffuse(
 	{
 		GPUBarrier barriers[] = {
 			GPUBarrier::Image(&res.texture_rayIndirectDiffuse, res.texture_rayIndirectDiffuse.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_spatial, res.texture_spatial.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_spatial_variance, res.texture_spatial_variance.desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_temporal[temporal_output], res.texture_temporal[temporal_output].desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_temporal_variance[temporal_output], res.texture_temporal_variance[temporal_output].desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_temporal[temporal_history], res.texture_temporal[temporal_output].desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_temporal_variance[temporal_history], res.texture_temporal_variance[temporal_output].desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_spatial, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_spatial_variance, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_temporal[temporal_output], ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_temporal_variance[temporal_output], res.frame == 0 ? res.texture_temporal_variance[temporal_output].desc.layout : ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
 		};
 		device->Barrier(barriers, arraysize(barriers), cmd);
 	}
 
 	device->ClearUAV(&res.texture_rayIndirectDiffuse, 0, cmd);
-	device->ClearUAV(&res.texture_spatial, 0, cmd);
-	device->ClearUAV(&res.texture_spatial_variance, 0, cmd);
-	device->ClearUAV(&res.texture_temporal[temporal_output], 0, cmd);
-	device->ClearUAV(&res.texture_temporal_variance[temporal_output], 0, cmd);
 	if (res.frame == 0)
 	{
+		{
+			GPUBarrier barriers[] = {
+				GPUBarrier::Image(&res.texture_temporal[temporal_history], res.texture_temporal[temporal_history].desc.layout, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_temporal_variance[temporal_history], res.texture_temporal_variance[temporal_history].desc.layout, ResourceState::UNORDERED_ACCESS),
+			};
+			device->Barrier(barriers, arraysize(barriers), cmd);
+		}
+		device->ClearUAV(&res.texture_temporal_variance[temporal_output], 0, cmd);
 		device->ClearUAV(&res.texture_temporal[temporal_history], 0, cmd);
 		device->ClearUAV(&res.texture_temporal_variance[temporal_history], 0, cmd);
+		{
+			GPUBarrier barriers[] = {
+				GPUBarrier::Memory(&res.texture_rayIndirectDiffuse),
+				GPUBarrier::Memory(&res.texture_temporal_variance[temporal_output]),
+				GPUBarrier::Image(&res.texture_temporal[temporal_history], ResourceState::UNORDERED_ACCESS, res.texture_temporal[temporal_history].desc.layout),
+				GPUBarrier::Image(&res.texture_temporal_variance[temporal_history], ResourceState::UNORDERED_ACCESS, res.texture_temporal_variance[temporal_history].desc.layout),
+			};
+			device->Barrier(barriers, arraysize(barriers), cmd);
+		}
 	}
-	device->ClearUAV(&output, 0, cmd);
-
+	else
 	{
-		GPUBarrier barriers[] = {
-			GPUBarrier::Memory(&res.texture_rayIndirectDiffuse),
-			GPUBarrier::Memory(&res.texture_spatial),
-			GPUBarrier::Memory(&res.texture_spatial_variance),
-			GPUBarrier::Memory(&res.texture_temporal[temporal_output]),
-			GPUBarrier::Memory(&res.texture_temporal_variance[temporal_output]),
-			GPUBarrier::Image(&res.texture_temporal[temporal_history], ResourceState::UNORDERED_ACCESS, res.texture_temporal[temporal_output].desc.layout),
-			GPUBarrier::Image(&res.texture_temporal_variance[temporal_history], ResourceState::UNORDERED_ACCESS, res.texture_temporal_variance[temporal_output].desc.layout),
-			GPUBarrier::Memory(&output),
-		};
-		device->Barrier(barriers, arraysize(barriers), cmd);
+		device->Barrier(GPUBarrier::Memory(&res.texture_rayIndirectDiffuse), cmd);
 	}
 
 	BindCommonResources(cmd);
@@ -15015,12 +15006,15 @@ void Postprocess_RTReflection(
 
 	{
 		GPUBarrier barriers[] = {
+			GPUBarrier::Image(&res.texture_rayIndirectSpecular, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_rayDirectionPDF, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_rayLengths, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
 			GPUBarrier::Image(&res.texture_resolve, res.texture_resolve.desc.layout, ResourceState::UNORDERED_ACCESS),
 			GPUBarrier::Image(&res.texture_resolve_variance, res.texture_resolve_variance.desc.layout, ResourceState::UNORDERED_ACCESS),
 			GPUBarrier::Image(&res.texture_resolve_reprojectionDepth, res.texture_resolve_reprojectionDepth.desc.layout, ResourceState::UNORDERED_ACCESS),
 			GPUBarrier::Image(&res.texture_temporal[temporal_output], res.texture_temporal[temporal_output].desc.layout, ResourceState::UNORDERED_ACCESS),
 			GPUBarrier::Image(&res.texture_temporal_variance[temporal_output], res.texture_temporal_variance[temporal_output].desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
 		};
 		device->Barrier(barriers, arraysize(barriers), cmd);
 	}
@@ -15052,8 +15046,6 @@ void Postprocess_RTReflection(
 		}
 	}
 
-	device->ClearUAV(&output, 0, cmd);
-
 	PostProcess postprocess;
 	postprocess.resolution.x = res.texture_rayIndirectSpecular.desc.width;
 	postprocess.resolution.y = res.texture_rayIndirectSpecular.desc.height;
@@ -15083,15 +15075,6 @@ void Postprocess_RTReflection(
 			&res.texture_rayLengths
 		};
 		device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
-
-		{
-			GPUBarrier barriers[] = {
-				GPUBarrier::Image(&res.texture_rayIndirectSpecular, res.texture_rayIndirectSpecular.desc.layout, ResourceState::UNORDERED_ACCESS),
-				GPUBarrier::Image(&res.texture_rayDirectionPDF, res.texture_rayDirectionPDF.desc.layout, ResourceState::UNORDERED_ACCESS),
-				GPUBarrier::Image(&res.texture_rayLengths, res.texture_rayLengths.desc.layout, ResourceState::UNORDERED_ACCESS),
-			};
-			device->Barrier(barriers, arraysize(barriers), cmd);
-		}
 
 #ifdef RTREFLECTION_WITH_RAYTRACING_PIPELINE
 		size_t shaderIdentifierSize = device->GetShaderIdentifierSize();
@@ -15217,7 +15200,6 @@ void Postprocess_RTReflection(
 			GPUBarrier barriers[] = {
 				GPUBarrier::Image(&res.texture_temporal[temporal_output], ResourceState::UNORDERED_ACCESS, res.texture_temporal[temporal_output].desc.layout),
 				GPUBarrier::Image(&res.texture_temporal_variance[temporal_output], ResourceState::UNORDERED_ACCESS, res.texture_temporal_variance[temporal_output].desc.layout),
-				GPUBarrier::Memory(&output),
 			};
 			device->Barrier(barriers, arraysize(barriers), cmd);
 		}
@@ -15388,7 +15370,7 @@ void Postprocess_SSR(
 			GPUBarrier::Image(&res.texture_resolve_reprojectionDepth, res.texture_resolve_reprojectionDepth.desc.layout, ResourceState::UNORDERED_ACCESS),
 			GPUBarrier::Image(&res.texture_temporal[temporal_output], res.texture_temporal[temporal_output].desc.layout, ResourceState::UNORDERED_ACCESS),
 			GPUBarrier::Image(&res.texture_temporal_variance[temporal_output], res.texture_temporal_variance[temporal_output].desc.layout, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
 		};
 		device->Barrier(barriers, arraysize(barriers), cmd);
 	}
@@ -15423,8 +15405,6 @@ void Postprocess_SSR(
 			device->Barrier(barriers, arraysize(barriers), cmd);
 		}
 	}
-
-	device->ClearUAV(&output, 0, cmd);
 
 	PostprocessTileStatistics tile_stats = {};
 	tile_stats.dispatch_earlyexit.ThreadGroupCountX = 0; // shader atomic
@@ -15727,7 +15707,6 @@ void Postprocess_SSR(
 			GPUBarrier barriers[] = {
 				GPUBarrier::Image(&res.texture_temporal[temporal_output], ResourceState::UNORDERED_ACCESS, res.texture_temporal[temporal_output].desc.layout),
 				GPUBarrier::Image(&res.texture_temporal_variance[temporal_output], ResourceState::UNORDERED_ACCESS, res.texture_temporal_variance[temporal_output].desc.layout),
-				GPUBarrier::Memory(&output),
 			};
 			device->Barrier(barriers, arraysize(barriers), cmd);
 		}
@@ -16294,7 +16273,7 @@ void Postprocess_ScreenSpaceShadow(
 
 	{
 		GPUBarrier barriers[] = {
-			GPUBarrier::Image(&res.lowres, res.lowres.desc.layout, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.lowres, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
 			GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS),
 		};
 		device->Barrier(barriers, arraysize(barriers), cmd);
@@ -16389,10 +16368,7 @@ void Postprocess_LightShafts(
 	};
 	device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
 
-	device->Barrier(GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
-
-	device->ClearUAV(&output, 0, cmd);
-	device->Barrier(GPUBarrier::Memory(&output), cmd);
+	device->Barrier(GPUBarrier::Image(&output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS), cmd);
 
 	device->Dispatch(
 		(desc.width + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE,
@@ -17529,10 +17505,7 @@ void Postprocess_FXAA(
 	};
 	device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
 
-	device->Barrier(GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
-
-	device->ClearUAV(&output, 0, cmd);
-	device->Barrier(GPUBarrier::Memory(&output), cmd);
+	device->Barrier(GPUBarrier::Image(&output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS), cmd);
 
 	device->Dispatch(
 		(desc.width + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE,
@@ -17619,10 +17592,7 @@ void Postprocess_TemporalAA(
 	};
 	device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
 
-	device->Barrier(GPUBarrier::Image(output, output->GetDesc().layout, ResourceState::UNORDERED_ACCESS), cmd);
-
-	device->ClearUAV(output, 0, cmd);
-	device->Barrier(GPUBarrier::Memory(output), cmd);
+	device->Barrier(GPUBarrier::Image(output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS), cmd);
 
 	device->Dispatch(
 		(desc.width + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE,
@@ -17664,10 +17634,7 @@ void Postprocess_Sharpen(
 	};
 	device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
 
-	device->Barrier(GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
-
-	device->ClearUAV(&output, 0, cmd);
-	device->Barrier(GPUBarrier::Memory(&output), cmd);
+	device->Barrier(GPUBarrier::Image(&output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS), cmd);
 
 	device->Dispatch(
 		(desc.width + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE,
@@ -17712,10 +17679,7 @@ void Postprocess_CRT(
 	};
 	device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
 
-	device->Barrier(GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
-
-	device->ClearUAV(&output, 0, cmd);
-	device->Barrier(GPUBarrier::Memory(&output), cmd);
+	device->Barrier(GPUBarrier::Image(&output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS), cmd);
 
 	device->Dispatch(
 		(desc.width + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE,
@@ -17753,12 +17717,10 @@ void Postprocess_Tonemap(
 		return;
 	}
 
+	ScopedGPUProfiling("Tonemap", cmd);
 	device->EventBegin("Postprocess_Tonemap", cmd);
 
-	device->Barrier(GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
-
-	device->ClearUAV(&output, 0, cmd);
-	device->Barrier(GPUBarrier::Memory(&output), cmd);
+	device->Barrier(GPUBarrier::Image(&output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS), cmd);
 
 	device->BindComputeShader(&shaders[CSTYPE_POSTPROCESS_TONEMAP], cmd);
 
@@ -17882,15 +17844,11 @@ void Postprocess_FSR(
 
 		{
 			GPUBarrier barriers[] = {
-				GPUBarrier::Image(&temp, temp.desc.layout, ResourceState::UNORDERED_ACCESS),
-				GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&temp, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
 			};
 			device->Barrier(barriers, arraysize(barriers), cmd);
 		}
-
-		device->ClearUAV(&temp, 0, cmd);
-		device->ClearUAV(&output, 0, cmd);
-		device->Barrier(cmd);
 
 		device->Dispatch((desc.width + 15) / 16, (desc.height + 15) / 16, 1, cmd);
 
@@ -18640,10 +18598,7 @@ void Postprocess_Chromatic_Aberration(
 	};
 	device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
 
-	device->Barrier(GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
-
-	device->ClearUAV(&output, 0, cmd);
-	device->Barrier(GPUBarrier::Memory(&output), cmd);
+	device->Barrier(GPUBarrier::Image(&output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS), cmd);
 
 	device->Dispatch(
 		(desc.width + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE,
@@ -18747,10 +18702,7 @@ void Postprocess_Upsample_Bilateral(
 		};
 		device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
 
-		device->Barrier(GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
-
-		device->ClearUAV(&output, 0, cmd);
-		device->Barrier(GPUBarrier::Memory(&output), cmd);
+		device->Barrier(GPUBarrier::Image(&output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS), cmd);
 
 		device->Dispatch(
 			(desc.width + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE,
@@ -18941,10 +18893,7 @@ void Postprocess_Underwater(
 	};
 	device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
 
-	device->Barrier(GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
-
-	device->ClearUAV(&output, 0, cmd);
-	device->Barrier(GPUBarrier::Memory(&output), cmd);
+	device->Barrier(GPUBarrier::Image(&output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS), cmd);
 
 	device->Dispatch(
 		(desc.width + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE,
@@ -19180,10 +19129,10 @@ void Postprocess_Custom(
 	};
 	device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
 
+	device->Barrier(GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
+
 	device->ClearUAV(&output, 0, cmd);
 	device->Barrier(GPUBarrier::Memory(&output), cmd);
-
-	device->Barrier(GPUBarrier::Image(&output, output.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
 
 	device->Dispatch(
 		(desc.width + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE,
@@ -19575,13 +19524,10 @@ void ComputeReprojectedDepthPyramid(
 
 	{
 		GPUBarrier barriers[] = {
-			GPUBarrier::Image(&output_depth_pyramid, output_depth_pyramid.desc.layout, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&output_depth_pyramid, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
 		};
 		device->Barrier(barriers, arraysize(barriers), cmd);
 	}
-
-	device->ClearUAV(&output_depth_pyramid, 0, cmd);
-	device->Barrier(GPUBarrier::Memory(&output_depth_pyramid), cmd);
 
 	device->BindResource(&input_depth, 0, cmd);
 	device->BindResource(&input_velocity, 1, cmd);

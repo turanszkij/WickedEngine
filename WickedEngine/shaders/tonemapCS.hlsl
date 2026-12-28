@@ -97,7 +97,14 @@ void main(uint3 DTid : SV_DispatchThreadID)
 	float2 uv = (DTid.xy + 0.5) * tonemap_push.resolution_rcp;
 	
 	if(!GetCamera().is_uv_inside_scissor(uv)) // Note: uv scissoring is used because this supports upscaled resolution (FSR 2)
+	{
+		[branch]
+		if (tonemap_push.texture_output >= 0)
+		{
+			bindless_rwtextures[descriptor_index(tonemap_push.texture_output)][DTid.xy] = 0;
+		}
 		return;
+	}
 	
 	half4 exposure_brightness_contrast_saturation = unpack_half4(tonemap_push.exposure_brightness_contrast_saturation);
 	half exposure = exposure_brightness_contrast_saturation.x;
