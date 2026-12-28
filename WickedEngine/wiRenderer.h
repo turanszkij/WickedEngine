@@ -1211,6 +1211,9 @@ namespace wi::renderer
 
 	void DrawWaterRipples(const Visibility& vis, wi::graphics::CommandList cmd);
 
+	// Draws the quad overdraw heatmap overlay from an R32_UINT overdraw count texture (fullscreen, premultiplied blend)
+	void DrawQuadOverdrawHeatmap(const wi::graphics::Texture& overdrawTexture, wi::graphics::CommandList cmd);
+
 
 	void DrawWaveEffect(const XMFLOAT4& color, wi::graphics::CommandList cmd);
 
@@ -1258,6 +1261,8 @@ namespace wi::renderer
 	void SetToDrawVoxelHelper(bool value, int clipmap_level);
 	void SetDebugLightCulling(bool enabled);
 	bool GetDebugLightCulling();
+	void SetQuadOverdrawDebugEnabled(bool enabled);
+	bool GetQuadOverdrawDebugEnabled();
 	void SetAdvancedLightCulling(bool enabled);
 	bool GetAdvancedLightCulling();
 	void SetVariableRateShadingClassification(bool enabled);

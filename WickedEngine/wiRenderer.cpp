@@ -125,6 +125,7 @@ bool variableRateShadingClassification = false;
 bool variableRateShadingClassificationDebug = false;
 float GameSpeed = 1;
 bool debugLightCulling = false;
+bool quadOverdrawDebug = false;
 bool occlusionCulling = true;
 bool temporalAA = false;
 bool temporalAADEBUG = false;
@@ -564,6 +565,9 @@ SHADERTYPE GetVSTYPE(RENDERPASS renderPass, bool tessellation, bool alphatest, b
 	case RENDERPASS_VOXELIZE:
 		realVS = VSTYPE_VOXELIZER;
 		break;
+	case RENDERPASS_QUADOVERDRAW:
+		realVS = VSTYPE_OBJECT_QUADOVERDRAW;
+		break;
 	case RENDERPASS_RAINBLOCKER:
 		realVS = VSTYPE_SHADOW;
 		break;
@@ -676,6 +680,9 @@ SHADERTYPE GetPSTYPE(RENDERPASS renderPass, bool tessellation, bool alphatest, b
 	case RENDERPASS_VOXELIZE:
 		realPS = PSTYPE_VOXELIZER;
 		break;
+	case RENDERPASS_QUADOVERDRAW:
+		realPS = PSTYPE_OBJECT_QUADOVERDRAW;
+		break;
 	default:
 		break;
 	}
@@ -708,6 +715,7 @@ PipelineState PSO_copyStencilBit[8];
 PipelineState PSO_copyStencilBit_MSAA[8];
 PipelineState PSO_extractStencilBit[8];
 PipelineState PSO_waveeffect;
+PipelineState PSO_quadoverdraw_debug;
 PipelineState PSO_mesh_blend_resolve;
 
 RaytracingPipelineState RTPSO_reflection;
@@ -940,6 +948,10 @@ void LoadShaders()
 		});
 
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) {
+		LoadShader(ShaderStage::VS, shaders[VSTYPE_OBJECT_QUADOVERDRAW], "objectVS_quadOverdraw.cso");
+		});
+
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) {
 		LoadShader(ShaderStage::VS, shaders[VSTYPE_OBJECT_COMMON], "objectVS_common.cso");
 		});
 
@@ -1035,6 +1047,8 @@ void LoadShaders()
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_SHADOW_ALPHATEST], "shadowPS_alphatest.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_SHADOW_TRANSPARENT], "shadowPS_transparent.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_VOXELIZER], "objectPS_voxelizer.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_OBJECT_QUADOVERDRAW], "objectPS_quadOverdraw.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_QUADOVERDRAW_DEBUG], "fullscreenPS_quadOverdraw.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_FORCEFIELDVISUALIZER], "forceFieldVisualizerPS.cso"); });
 
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_RAYTRACE_DEBUGBVH], "raytrace_debugbvhPS.cso"); });
@@ -1429,6 +1443,7 @@ void LoadShaders()
 	wi::jobsystem::Dispatch(ctx, RENDERPASS_COUNT, 1, [](wi::jobsystem::JobArgs args) {
 		const bool impostorRequest =
 			args.jobIndex != RENDERPASS_VOXELIZE &&
+			args.jobIndex != RENDERPASS_QUADOVERDRAW &&
 			args.jobIndex != RENDERPASS_ENVMAPCAPTURE;
 		if (!impostorRequest)
 		{
@@ -1715,6 +1730,16 @@ void LoadShaders()
 		desc.rs = &rasterizers[RSTYPE_DOUBLESIDED];
 		desc.dss = &depthStencils[DSSTYPE_DEPTHDISABLED];
 		device->CreatePipelineState(&desc, &PSO_waveeffect);
+	});
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) {
+		PipelineStateDesc desc;
+
+		desc.vs = &shaders[VSTYPE_POSTPROCESS];
+		desc.ps = &shaders[PSTYPE_QUADOVERDRAW_DEBUG];
+		desc.bs = &blendStates[BSTYPE_PREMULTIPLIED];
+		desc.rs = &rasterizers[RSTYPE_DOUBLESIDED];
+		desc.dss = &depthStencils[DSSTYPE_DEPTHDISABLED];
+		device->CreatePipelineState(&desc, &PSO_quadoverdraw_debug);
 	});
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) {
 		PipelineStateDesc desc;
@@ -2012,7 +2037,7 @@ void LoadShaders()
 								for (uint32_t alphatest = 0; alphatest <= 1; ++alphatest)
 								{
 									const bool transparency = blendMode != BLENDMODE_OPAQUE;
-									if ((renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY || renderPass == RENDERPASS_RAINBLOCKER || renderPass == RENDERPASS_VOXELIZE) && transparency)
+									if ((renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY || renderPass == RENDERPASS_RAINBLOCKER || renderPass == RENDERPASS_VOXELIZE || renderPass == RENDERPASS_QUADOVERDRAW) && transparency)
 										continue;
 									if (cullMode == (uint32_t)CullMode::FRONT && !transparency)
 										continue;
@@ -2115,6 +2140,7 @@ void LoadShaders()
 										desc.dss = &depthStencils[DSSTYPE_ENVMAP];
 										break;
 									case RENDERPASS_VOXELIZE:
+									case RENDERPASS_QUADOVERDRAW:
 										desc.dss = &depthStencils[DSSTYPE_DEPTHDISABLED];
 										break;
 									case RENDERPASS_PREPASS_DEPTHONLY:
@@ -3298,6 +3324,7 @@ void RenderMeshes(
 				renderPass == RENDERPASS_PREPASS_DEPTHONLY ||
 				renderPass == RENDERPASS_MAIN ||
 				renderPass == RENDERPASS_VOXELIZE ||
+				renderPass == RENDERPASS_QUADOVERDRAW ||
 				tessellatorRequested
 			);
 
@@ -3350,7 +3377,7 @@ void RenderMeshes(
 			const PipelineState* pso_backside = nullptr; // only when separate backside rendering is required (transparent doublesided)
 			const CustomShader* customShader = nullptr;
 			{
-				if (wireframe && renderPass != RENDERPASS_ENVMAPCAPTURE)
+				if (wireframe && renderPass != RENDERPASS_ENVMAPCAPTURE && renderPass != RENDERPASS_QUADOVERDRAW)
 				{
 					switch (renderPass)
 					{
@@ -3378,7 +3405,7 @@ void RenderMeshes(
 						break;
 					}
 				}
-				else if (material.customShaderID >= 0 && (customShader = FindCustomShader(material.customShaderID)) != nullptr)
+				else if (renderPass != RENDERPASS_QUADOVERDRAW && material.customShaderID >= 0 && (customShader = FindCustomShader(material.customShaderID)) != nullptr)
 				{
 					if (filterMask & customShader->filterMask)
 					{
@@ -3393,7 +3420,7 @@ void RenderMeshes(
 					{
 						variant.bits.shadertype = material.shaderType;
 					}
-					variant.bits.blendmode = (renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY || renderPass == RENDERPASS_RAINBLOCKER || renderPass == RENDERPASS_VOXELIZE) ? BLENDMODE_OPAQUE : material.GetBlendMode();
+					variant.bits.blendmode = (renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY || renderPass == RENDERPASS_RAINBLOCKER || renderPass == RENDERPASS_VOXELIZE || renderPass == RENDERPASS_QUADOVERDRAW) ? BLENDMODE_OPAQUE : material.GetBlendMode();
 					variant.bits.cullmode = (mesh.IsDoubleSided() || material.IsDoubleSided() || (shadowRendering && mesh.IsDoubleSidedShadow())) ? (uint32_t)CullMode::NONE : (uint32_t)CullMode::BACK;
 					variant.bits.tessellation = tessellatorRequested;
 					variant.bits.alphatest = (renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY || renderPass == RENDERPASS_SHADOW) ? alphatestRequested : 0;
@@ -19686,6 +19713,15 @@ void ComputeReprojectedDepthPyramid(
 	device->EventEnd(cmd);
 }
 
+void DrawQuadOverdrawHeatmap(const Texture& overdrawTexture, CommandList cmd)
+{
+	device->EventBegin("Quad Overdraw Heatmap", cmd);
+	device->BindPipelineState(&PSO_quadoverdraw_debug, cmd);
+	device->BindResource(&overdrawTexture, 0, cmd);
+	device->Draw(3, 0, cmd);
+	device->EventEnd(cmd);
+}
+
 void DrawWaveEffect(const XMFLOAT4& color, CommandList cmd)
 {
 	device->EventBegin("DrawWaveEffect", cmd);
@@ -19922,6 +19958,8 @@ bool GetToDrawVoxelHelper() { return VXGI_DEBUG; }
 void SetToDrawVoxelHelper(bool value, int clipmap_level) { VXGI_DEBUG = value; VXGI_DEBUG_CLIPMAP = clipmap_level; }
 void SetDebugLightCulling(bool enabled) { debugLightCulling = enabled; }
 bool GetDebugLightCulling() { return debugLightCulling; }
+void SetQuadOverdrawDebugEnabled(bool enabled) { quadOverdrawDebug = enabled; }
+bool GetQuadOverdrawDebugEnabled() { return quadOverdrawDebug; }
 void SetAdvancedLightCulling(bool enabled) { advancedLightCulling = enabled; }
 bool GetAdvancedLightCulling() { return advancedLightCulling; }
 void SetVariableRateShadingClassification(bool enabled) { variableRateShadingClassification = enabled; }
