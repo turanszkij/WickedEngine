@@ -129,18 +129,10 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 	}
 
 	[branch]
-	if (!surface.IsGIApplied() && (GetFrame().options & OPTION_BIT_SURFELGI_ENABLED))
+	if (!surface.IsGIApplied() && (GetFrame().options & OPTION_BIT_SURFELGI_ENABLED) && camera.texture_surfelgi_index >= 0)
 	{
-		if (camera.texture_surfelgi_index >= 0 && surfel_cellvalid(surfel_cell(surface.P, 0)))
-		{
-			lighting.indirect.diffuse = bindless_textures_half4[descriptor_index(camera.texture_surfelgi_index)][surface.pixel].rgb;
-			surface.SetGIApplied(true);
-		}
-		else if (camera.texture_surfelgi_index < 0 && GetScene().surfelgi.buffer >= 0)
-		{
-			lighting.indirect.diffuse = SampleSurfelGI(surface.P, surface.N);
-			surface.SetGIApplied(true);
-		}
+		lighting.indirect.diffuse = bindless_textures_half4[descriptor_index(camera.texture_surfelgi_index)][surface.pixel].rgb;
+		surface.SetGIApplied(true);
 	}
 
 	[branch]
