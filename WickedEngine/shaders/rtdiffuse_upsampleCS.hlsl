@@ -108,17 +108,15 @@ void main(uint2 DTid : SV_DispatchThreadID)
 	{
 		const float2 uv = (DTid + 0.5) * GetCamera().internal_resolution_rcp;
 		const float3 P = GetCamera().screen_to_world(uv, depth, viewDepth);
-		float4 sum = float4(local, 1);
+		float4 sum = float4(local, 1) * 0.5;
 		// Paired, fixed positions avoid introducing additional temporal noise.
 		static const int2 offsets[] = {
-			int2(2, 1), int2(-1, 2), int2(3, -2), int2(2, 3),
-			int2(5, 1), int2(-1, 5), int2(4, 5), int2(-5, 4),
-			int2(7, -2), int2(2, 7), int2(8, 3), int2(-3, 8),
-			int2(9, -6), int2(6, 9), int2(11, 1), int2(-1, 11),
-			int2(3, -11), int2(11, 3), int2(9, 9), int2(-9, 9)
+			int2(2, 1), int2(-1, 2), int2(4, -3), int2(3, 4),
+			int2(7, 1), int2(-1, 7), int2(6, -7), int2(7, 6),
+			int2(11, -3), int2(3, 11)
 		};
 		[loop]
-		for (int i = 0; i < 40; ++i)
+		for (int i = 0; i < 20; ++i)
 		{
 			int2 delta = offsets[i >> 1] * ((i & 1) == 0 ? 1 : -1);
 			int2 tap = int2(DTid / scale) + delta;

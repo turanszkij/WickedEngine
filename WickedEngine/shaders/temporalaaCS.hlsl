@@ -50,7 +50,8 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uint3
 	float3 mean = 0, second = 0, current = 0, adjacent = 0;
 	const float2 jitter = GetCamera().temporalaa_jitter * float2(0.5, -0.5) * postprocess.resolution;
 	float3 centered = 0;
-	float neighborPeak = 0;
+	const float3 lumaWeights = float3(0.2126, 0.7152, 0.0722);
+	float neighborPeak = 0, secondPeak = 0;
 	float bestDepth = 1;
 	float farthestDepth = 0;
 	const int2 pixel_local = TILE_BORDER + GTid.xy;
@@ -78,7 +79,11 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uint3
 			current = color;
 		}
 		else
-			neighborPeak = max(neighborPeak, dot(color, float3(0.2126, 0.7152, 0.0722)));
+		{
+			float luma = dot(color, lumaWeights);
+			secondPeak = max(secondPeak, min(neighborPeak, luma));
+			neighborPeak = max(neighborPeak, luma);
+		}
 
 		const half depth = neighbor.w;
 		farthestDepth = max(farthestDepth, depth);
@@ -98,7 +103,11 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uint3
 	// Limit cubic ringing around HDR highlights with the linear estimate.
 	float3 linearHistory = input_history.SampleLevel(sampler_linear_clamp, prevUV, 0).rgb;
 	float3 cubic = SampleTextureCatmullRom(input_history, sampler_linear_clamp, prevUV).rgb;
-	float3 history = tonemap(lerp(linearHistory, clamp(cubic, linearHistory * 0.75, linearHistory * 1.25), 0.65));
+	// Avoid sharpening noise in smooth gradients or ringing across silhouettes.
+	float range = dot(neighborhoodMax - neighborhoodMin, lumaWeights);
+	float contrastRange = range / (0.05 + dot(mean / 9, lumaWeights));
+	float detailWeight = moving * smoothstep(0.08, 0.35, contrastRange) * (1 - smoothstep(1.0, 2.0, contrastRange));
+	float3 history = tonemap(lerp(linearHistory, clamp(cubic, linearHistory * 0.75, linearHistory * 1.25), 0.58 + 0.25 * detailWeight));
 	if (speed < 0.001)
 		history = tonemap(input_history[DTid.xy].rgb);
 
@@ -121,7 +130,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uint3
 	// can move over a stationary surface with no motion vector.
 	float3 relativeChange = abs(current - history) / max(max(current, history), 0.001);
 	float change = smoothstep(0.015, 0.05, dot(relativeChange, float3(0.25, 0.5, 0.25)));
-	float response = lerp(lerp(0.019, lerp(0.07, 0.2, change), flatness), 0.072, moving);
+	float response = lerp(lerp(0.019, lerp(0.07, 0.2, change), flatness), 0.060 + 0.018 * detailWeight * (1 - flatness), moving);
 	float depth = texture_depth[DTid.xy];
 	if (depth > 0)
 	{
@@ -167,17 +176,23 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uint3
 	// A specular point can have no matching velocity on a transparent
 	// surface. Reduce its reconstruction weight only if neither the
 	// neighborhood nor reprojected history supports the peak.
-	float peak = dot(current, float3(0.2126, 0.7152, 0.0722));
-	float support = max(neighborPeak, dot(history, float3(0.2126, 0.7152, 0.0722)));
-	float isolated = smoothstep(0.01, 0.06, peak - 2 * support);
+	float peak = dot(current, lumaWeights);
+	// A pair of bright samples may come from the same unresolved
+	// highlight. Use the second neighbor if history cannot confirm it.
+	float support = max(secondPeak, dot(history, lumaWeights));
+	// Test the excess relative to local radiance. An absolute threshold
+	// lets single-sample highlights survive on dark surfaces.
+	float isolated = saturate(1 - (1.2 * support + 0.00035) / max(peak, 1e-6));
 
 	// A short spatial footprint limits aliasing on newly exposed edges.
 	float3 reconstructed = lerp(lerp(current, adjacent * 0.25, 0.3), centered, moving);
-	current = lerp(current, reconstructed, max(response, 0.5 * moving));
+	current = lerp(current, reconstructed, max(response, moving * lerp(0.66, 0.45, detailWeight)));
 	// Compensate for subpixel reconstruction within the measured bounds.
 	float3 detail = current - adjacent * 0.25;
 	current = clamp(current + detail * (0.125 * (1 - response)), neighborhoodMin, neighborhoodMax);
-	current = lerp(current, mean, isolated * moving);
+	// Limit the whole sample rather than clipping color channels.
+	// Retain a small contribution to let persistent points converge.
+	current *= 1 - isolated * 0.95;
 	float3 resolved = lerp(history, current, response);
 	// Do not lose changes smaller than one step of R11G11B10 history.
 	float3 value = clamp(inverse_tonemap(resolved), 0, 64512.0);

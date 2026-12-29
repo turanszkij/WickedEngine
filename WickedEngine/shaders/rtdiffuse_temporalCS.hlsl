@@ -15,18 +15,21 @@ RWTexture2D<uint> output_metadata : register(u1);
 // following the surface as the camera moves.
 float3 SeedDiffuseHistory(uint2 coord, float3 P, float3 N, float z, float3 current)
 {
-	float4 sum = float4(current, 1);
+	// Cover the same disk with a sparse spiral. Scale the center weight
+	// with the sample density so the first noisy ray cannot dominate.
+	const uint count = 32;
+	float4 sum = float4(current, 1) * 0.3;
 	// Rotate the sampling pattern between frames and adjacent pixels.
 	float2 direction;
 	float angle = frac(texture_bluenoise[coord % 128].w + GetFrame().blue_noise_phase);
 	sincos(2 * PI * angle, direction.y, direction.x);
 	[loop]
-	for (uint i = 0; i < 112; ++i)
+	for (uint i = 0; i < count; ++i)
 	{
-		float r = sqrt(i + 1.0);
+		float r = sqrt((i + 0.5) / count);
 		direction = float2(-0.73736888 * direction.x - 0.67549029 * direction.y,
 			0.67549029 * direction.x - 0.73736888 * direction.y);
-		int2 tap = int2(coord) + int2(round(direction * (r * 6.5)));
+		int2 tap = int2(coord) + int2(round(direction * (r * 68.0)));
 		if (any(uint2(tap) >= postprocess.resolution))
 			continue;
 		uint2 pixel = DiffuseSamplePixel(tap, rtdiffuse_downscalefactor, rtdiffuse_frame);
@@ -41,7 +44,7 @@ float3 SeedDiffuseHistory(uint2 coord, float3 P, float3 N, float z, float3 curre
 		// Allow normal map variation on the same plane but reject nearby layers.
 		float w = exp2(-sqr(plane / max(0.005 * z, 1e-5))) * saturate(10 * dot(n, N) - 9);
 		w *= saturate(1 - 4 * dot(v, v) / max(z * z, 1e-8));
-		w = w * w * exp2(-0.011 * i);
+		w = w * w * exp2(-1.25 * r * r);
 		sum += float4(texture_color_current[tap].rgb, 1) * w;
 	}
 	return sum.rgb / sum.a;

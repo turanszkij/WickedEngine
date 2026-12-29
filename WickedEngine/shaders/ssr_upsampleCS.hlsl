@@ -47,10 +47,10 @@ void main(uint2 pixel : SV_DispatchThreadID)
 		float variance = texture_variance[pixel];
 		static const int2 offsets[] = {
 			int2(3, 0), int2(0, 3), int2(3, 3), int2(-3, 3),
-			int2(6, 1), int2(-1, 6), int2(5, -4), int2(4, 5)
+			int2(6, 1), int2(-1, 6)
 		};
 		[loop]
-		for (int i = 0; i < 16; ++i)
+		for (int i = 0; i < 12; ++i)
 		{
 			int2 tap = int2(pixel) + offsets[i >> 1] * ((i & 1) == 0 ? 1 : -1);
 			if (any(uint2(tap) >= postprocess.resolution))
