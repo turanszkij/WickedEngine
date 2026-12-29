@@ -243,6 +243,24 @@ namespace wi::lua::renderer
 		}
 		return 0;
 	}
+	int SetQuadOverdrawDebug(lua_State* L)
+	{
+		int argc = wi::lua::SGetArgCount(L);
+		if (argc > 0)
+		{
+			wi::renderer::SetQuadOverdrawDebugEnabled(wi::lua::SGetBool(L, 1));
+		}
+		else
+		{
+			wi::lua::SError(L, "SetQuadOverdrawDebug(bool enabled) not enough arguments!");
+		}
+		return 0;
+	}
+	int GetQuadOverdrawDebug(lua_State* L)
+	{
+		wi::lua::SSetBool(L, wi::renderer::GetQuadOverdrawDebugEnabled());
+		return 1;
+	}
 	int SetOcclusionCullingEnabled(lua_State* L)
 	{
 		int argc = wi::lua::SGetArgCount(L);
@@ -1098,6 +1116,8 @@ namespace wi::lua::renderer
 			wi::lua::RegisterFunc("SetVSyncEnabled", SetVSyncEnabled);
 			wi::lua::RegisterFunc("SetResolution", SetResolution);
 			wi::lua::RegisterFunc("SetDebugLightCulling", SetDebugLightCulling);
+			wi::lua::RegisterFunc("SetQuadOverdrawDebug", SetQuadOverdrawDebug);
+			wi::lua::RegisterFunc("GetQuadOverdrawDebug", GetQuadOverdrawDebug);
 			wi::lua::RegisterFunc("SetOcclusionCullingEnabled", SetOcclusionCullingEnabled);
 			wi::lua::RegisterFunc("SetTemporalAAEnabled", SetTemporalAAEnabled);
 			wi::lua::RegisterFunc("SetRaytracedShadowsEnabled", SetRaytracedShadowsEnabled);
