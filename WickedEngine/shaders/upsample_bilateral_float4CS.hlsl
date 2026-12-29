@@ -46,7 +46,6 @@ void main(uint3 DTid : SV_DispatchThreadID)
 #endif // USE_PIXELSHADER
 
 	const float threshold = postprocess.params0.x;
-	const uint lowres_depthchain_mip = uint(postprocess.params0.w);
 	const float2 lowres_size = postprocess.params1.xy;
 	const float2 lowres_texel_size = postprocess.params1.zw;
 
@@ -138,27 +137,31 @@ void main(uint3 DTid : SV_DispatchThreadID)
 	UPSAMPLE_FORMAT color = 0;
 	half sum = 0;
 
-	int2 lowres_pixel = int2(float2(pixel) * postprocess.params0.w);
-
 	for(uint i = 0; i < 4; ++i)
 	{
 		const float2 sample_uv = uv + offsets[i] * lowres_texel_size;
 		const float4 zzzz = compute_lineardepth(input_depth_low.GatherRed(sampler_linear_clamp, sample_uv));
 		const half4 wwww = max(0.001, 1 - saturate(abs(zzzz - lineardepth_highres) * threshold));
 		const half4 rrrr = input.GatherRed(sampler_linear_clamp, sample_uv);
+#ifndef UPSAMPLE_FLOAT1
 		const half4 gggg = input.GatherGreen(sampler_linear_clamp, sample_uv);
 		const half4 bbbb = input.GatherBlue(sampler_linear_clamp, sample_uv);
 		const half4 aaaa = input.GatherAlpha(sampler_linear_clamp, sample_uv);
+#endif // UPSAMPLE_FLOAT1
 		
 		float2 sam_pixel = sample_uv * lowres_size + (-0.5 + 1.0 / 512.0); // (1.0 / 512.0) correction is described here: https://www.reedbeta.com/blog/texture-gathers-and-coordinate-precision/
 		half2 sam_pixel_frac = frac(sam_pixel);
 
+#ifdef UPSAMPLE_FLOAT1
+		color += bilinear(rrrr * wwww, sam_pixel_frac);
+#else
 		color += (UPSAMPLE_FORMAT)half4(
 			bilinear(rrrr * wwww, sam_pixel_frac),
 			bilinear(gggg * wwww, sam_pixel_frac),
 			bilinear(bbbb * wwww, sam_pixel_frac),
 			bilinear(aaaa * wwww, sam_pixel_frac)
 		);
+#endif // UPSAMPLE_FLOAT1
 		
 		half weight = bilinear(wwww, sam_pixel_frac);
 		sum += weight;

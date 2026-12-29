@@ -10383,17 +10383,6 @@ void CreateVXGIResources(VXGIResources& res, XMUINT2 resolution)
 	TextureDesc desc;
 	desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
 
-	// Full-resolution outputs (bilateral-upsampled, sampled during shading):
-	desc.width = resolution.x;
-	desc.height = resolution.y;
-	desc.format = Format::R11G11B10_FLOAT;
-	device->CreateTexture(&desc, nullptr, &res.diffuse);
-	device->SetName(&res.diffuse, "vxgi.diffuse");
-
-	desc.format = Format::R16G16B16A16_FLOAT;
-	device->CreateTexture(&desc, nullptr, &res.specular);
-	device->SetName(&res.specular, "vxgi.specular");
-
 	// Half-resolution cone-trace targets (the expensive tracing happens here):
 	desc.width = std::max(1u, (resolution.x + 1u) / 2u);
 	desc.height = std::max(1u, (resolution.y + 1u) / 2u);
@@ -10440,7 +10429,40 @@ void VXGI_Voxelize(
 		}
 	}
 
-	if (!renderQueue.empty())
+	if (scene.vxgi.pre_clear && scene.vxgi.radiance.IsValid())
+	{
+		device->EventBegin("Pre Clear", cmd);
+		{
+			GPUBarrier barriers[] = {
+				GPUBarrier::Image(&scene.vxgi.render_atomic, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&scene.vxgi.prev_radiance, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&scene.vxgi.radiance, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&scene.vxgi.sdf, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&scene.vxgi.sdf_temp, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
+			};
+			device->Barrier(barriers, arraysize(barriers), cmd);
+		}
+		device->ClearUAV(&scene.vxgi.prev_radiance, 0, cmd);
+		device->ClearUAV(&scene.vxgi.radiance, 0, cmd);
+		device->ClearUAV(&scene.vxgi.sdf, 0, cmd);
+		device->ClearUAV(&scene.vxgi.sdf_temp, 0, cmd);
+		device->ClearUAV(&scene.vxgi.render_atomic, 0, cmd);
+		scene.vxgi.pre_clear = false;
+
+		{
+			GPUBarrier barriers[] = {
+				GPUBarrier::Image(&scene.vxgi.render_atomic, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
+				GPUBarrier::Image(&scene.vxgi.prev_radiance, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
+				GPUBarrier::Image(&scene.vxgi.radiance, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
+				GPUBarrier::Image(&scene.vxgi.sdf, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
+				GPUBarrier::Image(&scene.vxgi.sdf_temp, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
+			};
+			device->Barrier(barriers, arraysize(barriers), cmd);
+		}
+		device->EventEnd(cmd);
+	}
+
+	if (!renderQueue.empty() && scene.vxgi.radiance.IsValid())
 	{
 		BindCommonResources(cmd);
 
@@ -10449,35 +10471,6 @@ void VXGI_Voxelize(
 		cb.clipmap_index = scene.vxgi.clipmap_to_update;
 		device->BindDynamicConstantBuffer(cb, CBSLOT_RENDERER_VOXELIZER, cmd);
 
-		if (scene.vxgi.pre_clear)
-		{
-			device->EventBegin("Pre Clear", cmd);
-			{
-				GPUBarrier barriers[] = {
-					GPUBarrier::Image(&scene.vxgi.render_atomic, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
-					GPUBarrier::Image(&scene.vxgi.prev_radiance, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
-					GPUBarrier::Image(&scene.vxgi.radiance, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
-					GPUBarrier::Image(&scene.vxgi.sdf, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
-					GPUBarrier::Image(&scene.vxgi.sdf_temp, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
-				};
-				device->Barrier(barriers, arraysize(barriers), cmd);
-			}
-			device->ClearUAV(&scene.vxgi.prev_radiance, 0, cmd);
-			device->ClearUAV(&scene.vxgi.radiance, 0, cmd);
-			device->ClearUAV(&scene.vxgi.sdf, 0, cmd);
-			device->ClearUAV(&scene.vxgi.sdf_temp, 0, cmd);
-			device->ClearUAV(&scene.vxgi.render_atomic, 0, cmd);
-			scene.vxgi.pre_clear = false;
-
-			{
-				GPUBarrier barriers[] = {
-					GPUBarrier::Memory(&scene.vxgi.render_atomic),
-				};
-				device->Barrier(barriers, arraysize(barriers), cmd);
-			}
-			device->EventEnd(cmd);
-		}
-		else
 		{
 			{
 				GPUBarrier barriers[] = {
@@ -10504,6 +10497,7 @@ void VXGI_Voxelize(
 			{
 				GPUBarrier barriers[] = {
 					GPUBarrier::Memory(&scene.vxgi.render_atomic),
+					GPUBarrier::Image(&scene.vxgi.prev_radiance, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
 					GPUBarrier::Image(&scene.vxgi.radiance, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
 				};
 				device->Barrier(barriers, arraysize(barriers), cmd);
@@ -10533,7 +10527,6 @@ void VXGI_Voxelize(
 			{
 				GPUBarrier barriers[] = {
 					GPUBarrier::Image(&scene.vxgi.render_atomic, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
-					GPUBarrier::Image(&scene.vxgi.prev_radiance, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
 				};
 				device->Barrier(barriers, arraysize(barriers), cmd);
 			}
@@ -10610,10 +10603,19 @@ void VXGI_Resolve(
 	const VXGIResources& res,
 	const Scene& scene,
 	const Texture& depth,
+	const Texture* output_diffuse,
+	const Texture* output_specular,
 	CommandList cmd
 )
 {
 	if (!GetVXGIEnabled() || !scene.vxgi.radiance.IsValid())
+	{
+		return;
+	}
+
+	const bool do_diffuse = output_diffuse != nullptr && output_diffuse->IsValid();
+	const bool do_specular = VXGI_REFLECTIONS_ENABLED && output_specular != nullptr && output_specular->IsValid();
+	if (!do_diffuse && !do_specular)
 	{
 		return;
 	}
@@ -10657,6 +10659,7 @@ void VXGI_Resolve(
 		device->Barrier(barriers, arraysize(barriers), cmd);
 	}
 
+	if (do_diffuse)
 	{
 		device->EventBegin("Diffuse", cmd);
 		device->BindComputeShader(&shaders[CSTYPE_VXGI_RESOLVE_DIFFUSE], cmd);
@@ -10674,7 +10677,7 @@ void VXGI_Resolve(
 		device->EventEnd(cmd);
 	}
 
-	if(VXGI_REFLECTIONS_ENABLED)
+	if (do_specular)
 	{
 		device->EventBegin("Specular", cmd);
 		device->BindComputeShader(&shaders[CSTYPE_VXGI_RESOLVE_SPECULAR], cmd);
@@ -10704,10 +10707,13 @@ void VXGI_Resolve(
 	// so it does not bleed indirect light across depth discontinuities):
 	{
 		device->EventBegin("Upsample", cmd);
-		Postprocess_Upsample_Bilateral(res.diffuse_half, depth, res.diffuse, cmd);
-		if (VXGI_REFLECTIONS_ENABLED)
+		if (do_diffuse)
 		{
-			Postprocess_Upsample_Bilateral(res.specular_half, depth, res.specular, cmd);
+			Postprocess_Upsample_Bilateral(res.diffuse_half, depth, *output_diffuse, cmd);
+		}
+		if (do_specular)
+		{
+			Postprocess_Upsample_Bilateral(res.specular_half, depth, *output_specular, cmd);
 		}
 		device->EventEnd(cmd);
 	}
@@ -11891,14 +11897,10 @@ void BindCameraCB(
 	shadercam.texture_refraction_index = camera.texture_refraction_index;
 	shadercam.texture_waterriples_index = camera.texture_waterriples_index;
 	shadercam.texture_ao_index = camera.texture_ao_index;
-	shadercam.texture_ssr_index = camera.texture_ssr_index;
-	shadercam.texture_ssgi_index = camera.texture_ssgi_index;
 	shadercam.texture_rtshadow_index = camera.texture_rtshadow_index;
-	shadercam.texture_rtdiffuse_index = camera.texture_rtdiffuse_index;
-	shadercam.texture_surfelgi_index = camera.texture_surfelgi_index;
+	shadercam.texture_gi_diffuse_index = camera.texture_gi_diffuse_index;
+	shadercam.texture_gi_specular_index = camera.texture_gi_specular_index;
 	shadercam.texture_depth_index_prev = camera_previous.texture_depth_index;
-	shadercam.texture_vxgi_diffuse_index = camera.texture_vxgi_diffuse_index;
-	shadercam.texture_vxgi_specular_index = camera.texture_vxgi_specular_index;
 	shadercam.texture_reprojected_depth_index = camera.texture_reprojected_depth_index;
 
 	device->BindDynamicConstantBuffer(cb, CBSLOT_RENDERER_CAMERA, cmd);
@@ -12474,10 +12476,6 @@ void CreateSurfelGIResources(SurfelGIResources& res, XMUINT2 resolution)
 	device->SetName(&res.result_halfres_denoise[0], "surfelgi.result_halfres_denoise[0]");
 	device->CreateTexture(&desc, nullptr, &res.result_halfres_denoise[1]);
 	device->SetName(&res.result_halfres_denoise[1], "surfelgi.result_halfres_denoise[1]");
-	desc.width = resolution.x;
-	desc.height = resolution.y;
-	device->CreateTexture(&desc, nullptr, &res.result);
-	device->SetName(&res.result, "surfelgi.result");
 
 	// Freshly allocated textures are uninitialised; frame 0 clears the temporal
 	// history before it is first read (see SurfelGI_Coverage).
@@ -12487,6 +12485,7 @@ void SurfelGI_Coverage(
 	const SurfelGIResources& res,
 	const Scene& scene,
 	const wi::graphics::Texture& depth,
+	const wi::graphics::Texture& output,
 	const Texture& debugUAV,
 	CommandList cmd
 )
@@ -12646,7 +12645,7 @@ void SurfelGI_Coverage(
 	Postprocess_Upsample_Bilateral(
 		*final_gi,
 		depth,
-		res.result,
+		output,
 		cmd,
 		false,
 		2
@@ -14154,6 +14153,7 @@ void Postprocess_RTAO(
 			std::swap(x.image.layout_before, x.image.layout_after);
 		}
 		device->Barrier(barriers, arraysize(barriers), cmd);
+		device->Barrier(GPUBarrier::Buffer(&res.metadata, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE_COMPUTE), cmd);
 	}
 
 	BindCommonResources(cmd);
@@ -14410,7 +14410,8 @@ void Postprocess_RTDiffuse(
 	const Scene& scene,
 	const Texture& output,
 	CommandList cmd,
-	float range
+	float range,
+	const Texture* surfelgi_result
 )
 {
 	if (!device->CheckCapability(GraphicsDeviceCapability::RAYTRACING))
@@ -14435,7 +14436,6 @@ void Postprocess_RTDiffuse(
 			GPUBarrier::Image(&res.texture_spatial_variance, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
 			GPUBarrier::Image(&res.texture_temporal[temporal_output], ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
 			GPUBarrier::Image(&res.texture_temporal_variance[temporal_output], res.frame == 0 ? res.texture_temporal_variance[temporal_output].desc.layout : ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
 		};
 		device->Barrier(barriers, arraysize(barriers), cmd);
 	}
@@ -14483,6 +14483,8 @@ void Postprocess_RTDiffuse(
 	// contributes little to low-frequency diffuse GI):
 	uint8_t instanceInclusionMask = raytracing_inclusion_mask_diffuse;
 	std::memcpy(&postprocess.params1.x, &instanceInclusionMask, sizeof(instanceInclusionMask));
+	int surfelgi_descriptor = (surfelgi_result != nullptr && surfelgi_result->IsValid()) ? device->GetDescriptorIndex(surfelgi_result, SubresourceType::SRV) : -1;
+	std::memcpy(&postprocess.params1.y, &surfelgi_descriptor, sizeof(surfelgi_descriptor));
 
 	{
 		device->EventBegin("RTDiffuse - ray trace", cmd);
@@ -14599,6 +14601,12 @@ void Postprocess_RTDiffuse(
 	// Bilateral blur pass:
 	{
 		device->EventBegin("RTDiffuse - upsample", cmd);
+		{
+			GPUBarrier barriers[] = {
+				GPUBarrier::Image(&output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			};
+			device->Barrier(barriers, arraysize(barriers), cmd);
+		}
 		device->BindComputeShader(&shaders[CSTYPE_POSTPROCESS_RTDIFFUSE_UPSAMPLE], cmd);
 
 		device->PushConstants(&postprocess, sizeof(postprocess), cmd);
@@ -14706,7 +14714,8 @@ void Postprocess_SSGI(
 	const Texture& input_normal,
 	const Texture& output,
 	CommandList cmd,
-	float depthRejection
+	float depthRejection,
+	bool complement
 )
 {
 	device->EventBegin("Postprocess_SSGI", cmd);
@@ -14733,7 +14742,6 @@ void Postprocess_SSGI(
 		device->ClearUAV(&res.texture_normal_mips, 0, cmd);
 	}
 	device->ClearUAV(&res.texture_diffuse_mips, 0, cmd);
-	device->ClearUAV(&output, 0, cmd);
 
 	{
 		GPUBarrier barriers[] = {
@@ -14938,6 +14946,7 @@ void Postprocess_SSGI(
 			postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
 			postprocess.params0.x = 3; // range
 			postprocess.params0.y = 2; // spread
+			postprocess.params0.z = 0; // complement existing output
 			postprocess.params1.x = float(desc.width >> 3);
 			postprocess.params1.y = float(desc.height >> 3);
 			postprocess.params1.z = 1.0f / postprocess.params1.x;
@@ -14975,6 +14984,7 @@ void Postprocess_SSGI(
 			postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
 			postprocess.params0.x = 2; // range
 			postprocess.params0.y = 3; // spread
+			postprocess.params0.z = 0; // complement existing output
 			postprocess.params1.x = float(desc.width >> 2);
 			postprocess.params1.y = float(desc.height >> 2);
 			postprocess.params1.z = 1.0f / postprocess.params1.x;
@@ -15014,6 +15024,7 @@ void Postprocess_SSGI(
 			postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
 			postprocess.params0.x = 1; // range
 			postprocess.params0.y = 2; // spread
+			postprocess.params0.z = 0; // complement existing output
 			postprocess.params1.x = float(desc.width >> 1);
 			postprocess.params1.y = float(desc.height >> 1);
 			postprocess.params1.z = 1.0f / postprocess.params1.x;
@@ -15051,6 +15062,7 @@ void Postprocess_SSGI(
 			postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
 			postprocess.params0.x = 1; // range
 			postprocess.params0.y = 1; // spread
+			postprocess.params0.z = complement ? 0.0f : 1.0f; // 1 = standalone (base ambient/DDGI + SSGI), 0 = complement existing GI
 			const TextureDesc& desc2 = res.texture_diffuse_mips.desc;
 			postprocess.params1.x = float(desc2.width);
 			postprocess.params1.y = float(desc2.height);
@@ -16000,6 +16012,8 @@ void Postprocess_RTShadow(
 			GPUBarrier::Image(&res.moments[3][1], res.moments[3][1].desc.layout, ResourceState::UNORDERED_ACCESS),
 		};
 		device->Barrier(barriers, arraysize(barriers), cmd);
+		device->Barrier(GPUBarrier::Buffer(&res.metadata, ResourceState::SHADER_RESOURCE_COMPUTE, ResourceState::UNORDERED_ACCESS), cmd);
+		device->ClearUAV(&res.metadata, 0, cmd);
 		device->ClearUAV(&res.temporal[0], 0, cmd);
 		device->ClearUAV(&res.temporal[1], 0, cmd);
 		device->ClearUAV(&res.denoised, 0, cmd);
@@ -16024,6 +16038,7 @@ void Postprocess_RTShadow(
 			std::swap(x.image.layout_before, x.image.layout_after);
 		}
 		device->Barrier(barriers, arraysize(barriers), cmd);
+		device->Barrier(GPUBarrier::Buffer(&res.metadata, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE_COMPUTE), cmd);
 	}
 
 	BindCommonResources(cmd);
@@ -16129,6 +16144,10 @@ void Postprocess_RTShadow(
 				1,
 				cmd
 			);
+			if (i < 3)
+			{
+				device->Barrier(GPUBarrier::Memory(&res.metadata), cmd);
+			}
 		}
 
 		{
@@ -16242,10 +16261,10 @@ void Postprocess_RTShadow(
 					GPUBarrier::Image(&res.scratch[1][0], ResourceState::UNORDERED_ACCESS, res.scratch[1][0].desc.layout),
 					GPUBarrier::Image(&res.scratch[2][0], ResourceState::UNORDERED_ACCESS, res.scratch[2][0].desc.layout),
 					GPUBarrier::Image(&res.scratch[3][0], ResourceState::UNORDERED_ACCESS, res.scratch[3][0].desc.layout),
-					GPUBarrier::Image(&res.scratch[0][1], res.scratch[0][0].desc.layout, ResourceState::UNORDERED_ACCESS),
-					GPUBarrier::Image(&res.scratch[1][1], res.scratch[1][0].desc.layout, ResourceState::UNORDERED_ACCESS),
-					GPUBarrier::Image(&res.scratch[2][1], res.scratch[2][0].desc.layout, ResourceState::UNORDERED_ACCESS),
-					GPUBarrier::Image(&res.scratch[3][1], res.scratch[3][0].desc.layout, ResourceState::UNORDERED_ACCESS),
+					GPUBarrier::Image(&res.scratch[0][1], res.scratch[0][1].desc.layout, ResourceState::UNORDERED_ACCESS),
+					GPUBarrier::Image(&res.scratch[1][1], res.scratch[1][1].desc.layout, ResourceState::UNORDERED_ACCESS),
+					GPUBarrier::Image(&res.scratch[2][1], res.scratch[2][1].desc.layout, ResourceState::UNORDERED_ACCESS),
+					GPUBarrier::Image(&res.scratch[3][1], res.scratch[3][1].desc.layout, ResourceState::UNORDERED_ACCESS),
 				};
 				device->Barrier(barriers, arraysize(barriers), cmd);
 			}
@@ -16271,6 +16290,10 @@ void Postprocess_RTShadow(
 					1,
 					cmd
 				);
+				if (i < 3)
+				{
+					device->Barrier(GPUBarrier::Memory(&res.denoised), cmd);
+				}
 			}
 		}
 

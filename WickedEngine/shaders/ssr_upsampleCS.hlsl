@@ -58,6 +58,8 @@ void main(uint3 DTid : SV_DispatchThreadID)
 			const int2 direction = d < 1 ? int2(1, 0) : int2(0, 1);
 			for (int r = -effectiveRadius; r <= effectiveRadius; r++)
 			{
+				if (d == 1 && r == 0)
+					continue;
 				const int2 sampleCoord = DTid.xy + (direction * r); // Left to right diameter directionally
 
 				if (all(and(sampleCoord >= int2(0, 0), sampleCoord < (int2) postprocess.resolution)))
@@ -100,5 +102,5 @@ void main(uint3 DTid : SV_DispatchThreadID)
 		outputColor = result;
 	}
 
-	output[DTid.xy] = outputColor;
+	output[DTid.xy] = float4(outputColor.rgb * outputColor.a, outputColor.a);
 }

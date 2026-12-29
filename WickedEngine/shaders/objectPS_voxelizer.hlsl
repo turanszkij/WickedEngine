@@ -36,33 +36,6 @@ Texture3D<float4> input_previous_radiance : register(t0);
 
 [[vk::image_format("r32ui")]] RWTexture3D<uint> output_atomic : register(u0);
 
-void VoxelAtomicAverage(inout RWTexture3D<uint> output, in uint3 dest, in float4 color)
-{
-	float4 addingColor = float4(color.rgb, 1);
-	uint newValue = PackVoxelColor(float4(addingColor.rgb, 1.0 / MAX_VOXEL_ALPHA));
-	uint expectedValue = 0;
-	uint actualValue;
-
-	InterlockedCompareExchange(output[dest], expectedValue, newValue, actualValue);
-	while (actualValue != expectedValue)
-	{
-		expectedValue = actualValue;
-
-		color = UnpackVoxelColor(actualValue);
-		color.a *= MAX_VOXEL_ALPHA;
-
-		color.rgb *= color.a;
-
-		color += addingColor;
-
-		color.rgb /= color.a;
-
-		color.a /= MAX_VOXEL_ALPHA;
-		newValue = PackVoxelColor(color);
-
-		InterlockedCompareExchange(output[dest], expectedValue, newValue, actualValue);
-	}
-}
 
 // Note: centroid interpolation is used to avoid floating voxels in some cases
 struct PSInput
@@ -212,25 +185,6 @@ void main(PSInput input)
 
 	float3 aniso_direction = N;
 
-#if 0
-	// This voxelization is faster but less accurate:
-	uint face_offset = cubemap_to_uv(aniso_direction).z * GetFrame().vxgi.resolution;
-	float4 baseColor_direction = baseColor;
-	float3 selfRadiance_direction = self_radiance;
-	float2 normal_direction = encode_oct(N) * 0.5 + 0.5;
-	InterlockedAdd(output_atomic[writecoord + uint3(face_offset, 0, VOXELIZATION_CHANNEL_BASECOLOR_R)], PackVoxelChannel(baseColor_direction.r));
-	InterlockedAdd(output_atomic[writecoord + uint3(face_offset, 0, VOXELIZATION_CHANNEL_BASECOLOR_G)], PackVoxelChannel(baseColor_direction.g));
-	InterlockedAdd(output_atomic[writecoord + uint3(face_offset, 0, VOXELIZATION_CHANNEL_BASECOLOR_B)], PackVoxelChannel(baseColor_direction.b));
-	InterlockedAdd(output_atomic[writecoord + uint3(face_offset, 0, VOXELIZATION_CHANNEL_BASECOLOR_A)], PackVoxelChannel(baseColor_direction.a));
-	InterlockedAdd(output_atomic[writecoord + uint3(face_offset, 0, VOXELIZATION_CHANNEL_SELFRADIANCE_R)], PackVoxelChannel(selfRadiance_direction.r));
-	InterlockedAdd(output_atomic[writecoord + uint3(face_offset, 0, VOXELIZATION_CHANNEL_SELFRADIANCE_G)], PackVoxelChannel(selfRadiance_direction.g));
-	InterlockedAdd(output_atomic[writecoord + uint3(face_offset, 0, VOXELIZATION_CHANNEL_SELFRADIANCE_B)], PackVoxelChannel(selfRadiance_direction.b));
-	InterlockedAdd(output_atomic[writecoord + uint3(face_offset, 0, VOXELIZATION_CHANNEL_NORMAL_R)], PackVoxelChannel(normal_direction.r));
-	InterlockedAdd(output_atomic[writecoord + uint3(face_offset, 0, VOXELIZATION_CHANNEL_NORMAL_G)], PackVoxelChannel(normal_direction.g));
-	InterlockedAdd(output_atomic[writecoord + uint3(face_offset, 0, VOXELIZATION_CHANNEL_FRAGMENT_COUNTER)], 1);
-
-#else
-	// This is slower but more accurate voxelization, by weighted voxel writes into multiple directions:
 	float3 face_offsets = float3(
 		aniso_direction.x > 0 ? 0 : 1,
 		aniso_direction.y > 0 ? 2 : 3,
@@ -286,48 +240,4 @@ void main(PSInput input)
 		InterlockedAdd(output_atomic[writecoord + uint3(face_offsets.z, 0, VOXELIZATION_CHANNEL_NORMAL_G)], PackVoxelChannel(normal_direction.g));
 		InterlockedAdd(output_atomic[writecoord + uint3(face_offsets.z, 0, VOXELIZATION_CHANNEL_FRAGMENT_COUNTER)], 1);
 	}
-#endif
-
-
-//#if 0
-//	uint face_offset = cubemap_to_uv(aniso_direction).z * GetFrame().vxgi.resolution;
-//	VoxelAtomicAverage(output_radiance, writecoord + uint3(face_offset, 0, 0), color);
-//	VoxelAtomicAverage(output_opacity, writecoord + uint3(face_offset, 0, 0), color.aaaa);
-//#else
-//	float3 face_offsets = float3(
-//		aniso_direction.x > 0 ? 0 : 1,
-//		aniso_direction.y > 0 ? 2 : 3,
-//		aniso_direction.z > 0 ? 4 : 5
-//		) * GetFrame().vxgi.resolution;
-//	float3 direction_weights = abs(N);
-//	VoxelAtomicAverage(output_radiance, writecoord + uint3(face_offsets.x, 0, 0), color * direction_weights.x);
-//	VoxelAtomicAverage(output_radiance, writecoord + uint3(face_offsets.y, 0, 0), color * direction_weights.y);
-//	VoxelAtomicAverage(output_radiance, writecoord + uint3(face_offsets.z, 0, 0), color * direction_weights.z);
-//	VoxelAtomicAverage(output_opacity, writecoord + uint3(face_offsets.x, 0, 0), color.aaaa * direction_weights.x);
-//	VoxelAtomicAverage(output_opacity, writecoord + uint3(face_offsets.y, 0, 0), color.aaaa * direction_weights.y);
-//	VoxelAtomicAverage(output_opacity, writecoord + uint3(face_offsets.z, 0, 0), color.aaaa * direction_weights.z);
-//#endif
-
-	//bool done = false;
-	//while (!done)
-	//{
-	//	// acquire lock:
-	//	uint locked;
-	//	InterlockedCompareExchange(lock[writecoord], 0, 1, locked);
-	//	if (locked == 0)
-	//	{
-	//		float4 average = output_albedo[writecoord];
-	//		float3 average_normal = output_normal[writecoord];
-
-	//		average.a += 1;
-	//		average.rgb += color.rgb;
-	//		average_normal.rgb += N * 0.5 + 0.5;
-
-	//		output_albedo[writecoord] = average;
-	//		output_normal[writecoord] = average_normal;
-
-	//		InterlockedExchange(lock[writecoord], 0, locked);
-	//		done = true;
-	//	}
-	//}
 }

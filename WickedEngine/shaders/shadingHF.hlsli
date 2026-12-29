@@ -122,38 +122,10 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 
 #ifndef TRANSPARENT
 	[branch]
-	if (!surface.IsGIApplied() && camera.texture_rtdiffuse_index >= 0)
+	if (!surface.IsGIApplied() && camera.texture_gi_diffuse_index >= 0)
 	{
-		lighting.indirect.diffuse = bindless_textures_half4[descriptor_index(camera.texture_rtdiffuse_index)][surface.pixel].rgb;
+		lighting.indirect.diffuse = bindless_textures_half4[descriptor_index(camera.texture_gi_diffuse_index)][surface.pixel].rgb;
 		surface.SetGIApplied(true);
-	}
-
-	[branch]
-	if (!surface.IsGIApplied() && (GetFrame().options & OPTION_BIT_SURFELGI_ENABLED))
-	{
-		if (camera.texture_surfelgi_index >= 0 && surfel_cellvalid(surfel_cell(surface.P, 0)))
-		{
-			lighting.indirect.diffuse = bindless_textures_half4[descriptor_index(camera.texture_surfelgi_index)][surface.pixel].rgb;
-			surface.SetGIApplied(true);
-		}
-		else if (camera.texture_surfelgi_index < 0 && GetScene().surfelgi.buffer >= 0)
-		{
-			lighting.indirect.diffuse = SampleSurfelGI(surface.P, surface.N);
-			surface.SetGIApplied(true);
-		}
-	}
-
-	[branch]
-	if (!surface.IsGIApplied() && camera.texture_vxgi_diffuse_index >= 0)
-	{
-		lighting.indirect.diffuse = bindless_textures_half4[descriptor_index(camera.texture_vxgi_diffuse_index)][surface.pixel].rgb;
-		surface.SetGIApplied(true);
-	}
-	[branch]
-	if (camera.texture_vxgi_specular_index >= 0)
-	{
-		half4 vxgi_specular = bindless_textures_half4[descriptor_index(camera.texture_vxgi_specular_index)][surface.pixel];
-		lighting.indirect.specular = vxgi_specular.rgb * surface.F + lighting.indirect.specular * (1 - vxgi_specular.a);
 	}
 #endif // TRANSPARENT
 
@@ -181,6 +153,30 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 		surface_to_light.create(surface, surface.dominant_lightdir);
 		lighting.indirect.specular += max(0, BRDF_GetSpecular(surface, surface_to_light) * (float3)surface.dominant_lightcolor); // casting dominant_lightcolor to float3 fixes DDGI color overblown in DX12 when sky is black, I don't know why!
 	}
+
+#ifndef TRANSPARENT
+#ifndef PREPASS
+#ifndef WATER
+#ifndef ENVMAPRENDERING
+#ifndef CARTOON
+	[branch]
+	if (camera.texture_ao_index >= 0)
+	{
+		surface.occlusion *= bindless_textures_half4[descriptor_index(camera.texture_ao_index)].SampleLevel(sampler_linear_clamp, (surface.pixel + 0.5) * camera.internal_resolution_rcp, 0).r;
+	}
+#ifndef DISABLE_ENVMAPS
+	[branch]
+	if (camera.texture_gi_specular_index >= 0)
+	{
+		half4 gi_specular = bindless_textures_half4[descriptor_index(camera.texture_gi_specular_index)][surface.pixel];
+		lighting.indirect.specular = gi_specular.rgb * surface.F + lighting.indirect.specular * (1 - gi_specular.a);
+	}
+#endif // DISABLE_ENVMAPS
+#endif // CARTOON
+#endif // ENVMAPRENDERING
+#endif // WATER
+#endif // PREPASS
+#endif // TRANSPARENT
 	
 	[branch]
 	if (!directional_lights().empty())
@@ -210,6 +206,11 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 		}
 	}
 
+#if defined(SHADOW_MASK_ENABLED) && !defined(TRANSPARENT)
+	const bool use_shadow_mask = surface.IsReceiveShadow() && (GetFrame().options & OPTION_BIT_SHADOW_MASK) && (camera.options & SHADERCAMERA_OPTION_USE_SHADOW_MASK) && camera.texture_rtshadow_index >= 0;
+	const uint lights_first_item = lights().first_item();
+#endif // SHADOW_MASK_ENABLED && !TRANSPARENT
+
 	[branch]
 	if (!spotlights().empty())
 	{
@@ -218,38 +219,43 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 		for (uint bucket = iterator.first_bucket(); bucket <= iterator.last_bucket(); ++bucket)
 		{
 			uint bucket_bits = load_entitytile(camera, flatTileIndex + bucket);
-			bucket_bits = iterator.mask_entity(bucket, bucket_bits);
-			
+
 #ifndef SURFACE_LOAD_QUAD_DERIVATIVES
 			// Bucket scalarizer - Siggraph 2017 - Improved Culling [Michal Drobot]:
 			bucket_bits = WaveReadLaneFirst(WaveActiveBitOr(bucket_bits));
 #endif // SURFACE_LOAD_QUAD_DERIVATIVES
+
+			bucket_bits = iterator.mask_entity(bucket, bucket_bits);
 
 			[loop]
 			while (bucket_bits != 0)
 			{
 				// Retrieve global entity index from local bucket, then remove bit from local bucket:
 				const uint bucket_bit_index = firstbitlow(bucket_bits);
-				bucket_bits ^= 1u << bucket_bit_index;
-				
+				bucket_bits &= bucket_bits - 1;
+
 				const uint entity_index = bucket * 32 + bucket_bit_index;
 				ShaderEntity light = load_entity(entity_index);
+
+				if ((light.layerMask & surface.layerMask) == 0)
+					continue;
 
 				half shadow_mask = 1;
 #if defined(SHADOW_MASK_ENABLED) && !defined(TRANSPARENT)
 				[branch]
-				if (light.IsCastingShadow() && (GetFrame().options & OPTION_BIT_SHADOW_MASK) && (camera.options & SHADERCAMERA_OPTION_USE_SHADOW_MASK) && camera.texture_rtshadow_index >= 0)
+				if (use_shadow_mask && light.IsCastingShadow())
 				{
-					uint shadow_index = entity_index - lights().first_item();
+					const uint shadow_index = entity_index - lights_first_item;
 					if (shadow_index < 16)
 					{
 						shadow_mask = bindless_textures2DArray_half4[descriptor_index(camera.texture_rtshadow_index)][uint3(surface.pixel, shadow_index)].r;
+						if (shadow_mask <= 0.001 && surface.sss.a <= 1)
+							continue;
 					}
 				}
 #endif // SHADOW_MASK_ENABLED && !TRANSPARENT
 
 				light_spot(light, surface, lighting, shadow_mask);
-
 			}
 		}
 	}
@@ -262,42 +268,48 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 		for (uint bucket = iterator.first_bucket(); bucket <= iterator.last_bucket(); ++bucket)
 		{
 			uint bucket_bits = load_entitytile(camera, flatTileIndex + bucket);
-			bucket_bits = iterator.mask_entity(bucket, bucket_bits);
-			
+
 #ifndef SURFACE_LOAD_QUAD_DERIVATIVES
 			// Bucket scalarizer - Siggraph 2017 - Improved Culling [Michal Drobot]:
 			bucket_bits = WaveReadLaneFirst(WaveActiveBitOr(bucket_bits));
 #endif // SURFACE_LOAD_QUAD_DERIVATIVES
+
+			bucket_bits = iterator.mask_entity(bucket, bucket_bits);
 
 			[loop]
 			while (bucket_bits != 0)
 			{
 				// Retrieve global entity index from local bucket, then remove bit from local bucket:
 				const uint bucket_bit_index = firstbitlow(bucket_bits);
-				bucket_bits ^= 1u << bucket_bit_index;
-				
+				bucket_bits &= bucket_bits - 1;
+
 				const uint entity_index = bucket * 32 + bucket_bit_index;
 				ShaderEntity light = load_entity(entity_index);
+
+				if ((light.layerMask & surface.layerMask) == 0)
+					continue;
 
 				half shadow_mask = 1;
 #if defined(SHADOW_MASK_ENABLED) && !defined(TRANSPARENT)
 				[branch]
-				if (light.IsCastingShadow() && (GetFrame().options & OPTION_BIT_SHADOW_MASK) && (camera.options & SHADERCAMERA_OPTION_USE_SHADOW_MASK) && camera.texture_rtshadow_index >= 0)
+				if (use_shadow_mask && light.IsCastingShadow())
 				{
-					uint shadow_index = entity_index - lights().first_item();
+					const uint shadow_index = entity_index - lights_first_item;
 					if (shadow_index < 16)
 					{
 						shadow_mask = bindless_textures2DArray_half4[descriptor_index(camera.texture_rtshadow_index)][uint3(surface.pixel, shadow_index)].r;
+						if (shadow_mask <= 0.001 && surface.sss.a <= 1)
+							continue;
 					}
 				}
 #endif // SHADOW_MASK_ENABLED && !TRANSPARENT
 
 				light_point(light, surface, lighting, shadow_mask);
-
 			}
 		}
 	}
 
+#ifndef DISABLE_AREA_LIGHTS
 	[branch]
 	if (!rectlights().empty())
 	{
@@ -306,41 +318,47 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 		for (uint bucket = iterator.first_bucket(); bucket <= iterator.last_bucket(); ++bucket)
 		{
 			uint bucket_bits = load_entitytile(camera, flatTileIndex + bucket);
-			bucket_bits = iterator.mask_entity(bucket, bucket_bits);
-			
+
 #ifndef SURFACE_LOAD_QUAD_DERIVATIVES
 			// Bucket scalarizer - Siggraph 2017 - Improved Culling [Michal Drobot]:
 			bucket_bits = WaveReadLaneFirst(WaveActiveBitOr(bucket_bits));
 #endif // SURFACE_LOAD_QUAD_DERIVATIVES
+
+			bucket_bits = iterator.mask_entity(bucket, bucket_bits);
 
 			[loop]
 			while (bucket_bits != 0)
 			{
 				// Retrieve global entity index from local bucket, then remove bit from local bucket:
 				const uint bucket_bit_index = firstbitlow(bucket_bits);
-				bucket_bits ^= 1u << bucket_bit_index;
-				
+				bucket_bits &= bucket_bits - 1;
+
 				const uint entity_index = bucket * 32 + bucket_bit_index;
 				ShaderEntity light = load_entity(entity_index);
+
+				if ((light.layerMask & surface.layerMask) == 0)
+					continue;
 
 				half shadow_mask = 1;
 #if defined(SHADOW_MASK_ENABLED) && !defined(TRANSPARENT)
 				[branch]
-				if (light.IsCastingShadow() && (GetFrame().options & OPTION_BIT_SHADOW_MASK) && (camera.options & SHADERCAMERA_OPTION_USE_SHADOW_MASK) && camera.texture_rtshadow_index >= 0)
+				if (use_shadow_mask && light.IsCastingShadow())
 				{
-					uint shadow_index = entity_index - lights().first_item();
+					const uint shadow_index = entity_index - lights_first_item;
 					if (shadow_index < 16)
 					{
 						shadow_mask = bindless_textures2DArray_half4[descriptor_index(camera.texture_rtshadow_index)][uint3(surface.pixel, shadow_index)].r;
+						if (shadow_mask <= 0.001 && surface.sss.a <= 1)
+							continue;
 					}
 				}
 #endif // SHADOW_MASK_ENABLED && !TRANSPARENT
 
 				light_rect(light, surface, lighting, shadow_mask);
-
 			}
 		}
 	}
+#endif // DISABLE_AREA_LIGHTS
 
 	// Capsule shadows and capsule reflection blockers:
 	[branch]

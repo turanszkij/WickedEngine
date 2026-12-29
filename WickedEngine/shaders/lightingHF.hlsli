@@ -42,7 +42,7 @@ inline void ApplyLighting(in Surface surface, in Lighting lighting, inout half4 
 		return;
 	}
 
-	half3 diffuse = lighting.direct.diffuse / PI + lighting.indirect.diffuse * GetGIBoost() * (1 - surface.F) * surface.occlusion + surface.ssgi;
+	half3 diffuse = lighting.direct.diffuse / PI + lighting.indirect.diffuse * GetGIBoost() * (1 - surface.F) * surface.occlusion;
 	half3 specular = lighting.direct.specular + lighting.indirect.specular * surface.occlusion; // reminder: cannot apply surface.F for whole indirect specular, because multiple layers have separate fresnels (sheen, clearcoat)
 	color.rgb = lerp(surface.albedo * diffuse, surface.refraction.rgb * (1 - surface.F), surface.refraction.a);
 	color.rgb += specular;
@@ -232,33 +232,34 @@ inline void light_point(in ShaderEntity light, in Surface surface, inout Lightin
 	lighting.direct.diffuse = mad(light_color * shadow_diffuse, BRDF_GetDiffuse(surface, surface_to_light), lighting.direct.diffuse);
 
 #ifndef DISABLE_AREA_LIGHTS
-	if (light.GetLength() > 0)
-	{
-		// Specular representative point on line:
-		float3 P0 = light.position - light.GetDirection() * light.GetLength() * 0.5;
-		float3 P1 = light.position + light.GetDirection() * light.GetLength() * 0.5;
-		float3 L0 = P0 - surface.P;
-		float3 L1 = P1 - surface.P;
-		float3 Ld = L1 - L0;
-		float RdotLd = dot(surface.R, Ld);
-		float t = dot(surface.R, L0) * RdotLd - dot(L0, Ld);
-		t /= dot(Ld, Ld) - RdotLd * RdotLd;
-		Lunnormalized = (L0 + saturate(t) * Ld);
-	}
-	else
-	{
-		Lunnormalized = light.position - surface.P;
-	}
-	if(light.GetRadius() > 0)
-	{
-		// Specular representative point on sphere:
-		float3 centerToRay = mad(dot(Lunnormalized, surface.R), surface.R, -Lunnormalized);
-		Lunnormalized = mad(centerToRay, saturate(light.GetRadius() / length(centerToRay)), Lunnormalized);
-		// Energy conservation for radius:
-		light_color /= max(1, sphere_volume(light.GetRadius()));
-	}
+	[branch]
 	if (light.GetLength() > 0 || light.GetRadius() > 0)
 	{
+		if (light.GetLength() > 0)
+		{
+			// Specular representative point on line:
+			float3 P0 = light.position - light.GetDirection() * light.GetLength() * 0.5;
+			float3 P1 = light.position + light.GetDirection() * light.GetLength() * 0.5;
+			float3 L0 = P0 - surface.P;
+			float3 L1 = P1 - surface.P;
+			float3 Ld = L1 - L0;
+			float RdotLd = dot(surface.R, Ld);
+			float t = dot(surface.R, L0) * RdotLd - dot(L0, Ld);
+			t /= dot(Ld, Ld) - RdotLd * RdotLd;
+			Lunnormalized = (L0 + saturate(t) * Ld);
+		}
+		else
+		{
+			Lunnormalized = LunnormalizedShadow;
+		}
+		if (light.GetRadius() > 0)
+		{
+			// Specular representative point on sphere:
+			float3 centerToRay = mad(dot(Lunnormalized, surface.R), surface.R, -Lunnormalized);
+			Lunnormalized = mad(centerToRay, saturate(light.GetRadius() / length(centerToRay)), Lunnormalized);
+			// Energy conservation for radius:
+			light_color /= max(1, sphere_volume(light.GetRadius()));
+		}
 		L = normalize(Lunnormalized);
 		surface_to_light.create(surface, L); // recompute all surface-light vectors
 	}
@@ -298,17 +299,17 @@ inline void light_spot(in ShaderEntity light, in Surface surface, inout Lighting
 	const half dist_rcp = rsqrt(dist2);
 	highp float3 L = Lunnormalized * dist_rcp;
 
-	SurfaceToLight surface_to_light;
-	surface_to_light.create(surface, L);
-		
-	if (!any(surface_to_light.NdotL_sss))
-		return; // facing away from light
-			
 	const half spot_factor = dot(L, light.GetDirection());
 	const half spot_cutoff = light.GetConeAngleCos();
-			
+
 	if (spot_factor < spot_cutoff)
 		return; // outside spotlight cone
+
+	SurfaceToLight surface_to_light;
+	surface_to_light.create(surface, L);
+
+	if (!any(surface_to_light.NdotL_sss))
+		return; // facing away from light
 
 	half3 light_color = light.GetColor().rgb;
 	half3 shadow = shadow_mask;
@@ -352,10 +353,10 @@ inline void light_spot(in ShaderEntity light, in Surface surface, inout Lighting
 	lighting.direct.diffuse = mad(light_color * shadow_diffuse, BRDF_GetDiffuse(surface, surface_to_light), lighting.direct.diffuse);
 
 #ifndef DISABLE_AREA_LIGHTS
+	[branch]
 	if (light.GetRadius() > 0)
 	{
 		// Specular representative point on sphere:
-		Lunnormalized = light.position - surface.P;
 		float3 centerToRay = mad(dot(Lunnormalized, surface.R), surface.R, -Lunnormalized);
 		Lunnormalized = mad(centerToRay, saturate(light.GetRadius() / length(centerToRay)), Lunnormalized);
 		L = normalize(Lunnormalized);
@@ -385,16 +386,13 @@ inline void light_rect(in ShaderEntity light, in Surface surface, inout Lighting
 	const half3 right = rotate_vector(half3(1, 0, 0), quaternion);
 	const half3 up = rotate_vector(half3(0, 1, 0), quaternion);
 	const half3 forward = cross(up, right);
+
+	if (dot(surface.P - light.position, forward) <= 0)
+		return; // behind light
+
 	const half light_length = max(0.01, light.GetLength());
 	const half light_height = max(0.01, light.GetHeight());
 	const half light_area = light_length * light_height;
-	const float3 p0 = light.position - right * light_length * 0.5 + up * light_height * 0.5;
-	const float3 p1 = light.position + right * light_length * 0.5 + up * light_height * 0.5;
-	const float3 p2 = light.position + right * light_length * 0.5 - up * light_height * 0.5;
-	const float3 p3 = light.position - right * light_length * 0.5 - up * light_height * 0.5;
-	
-	if (dot(surface.P - light.position, forward) <= 0)
-		return; // behind light
 
 	// Determine closest point on rectangle to surface position:
 	const float3 closest_point_on_plane_to_surface = point_on_plane(surface.P, light.position, forward);
@@ -420,6 +418,10 @@ inline void light_rect(in ShaderEntity light, in Surface surface, inout Lighting
 	
 	// Solid angle based on the Frostbite presentation: Moving Frostbite to Physically Based Rendering by Sebastien Lagarde, Charles de Rousiers, Siggraph 2014
 	//	https://media.contentapi.ea.com/content/dam/eacom/frostbite/files/course-notes-moving-frostbite-to-pbr-v2.pdf
+	const float3 p0 = light.position - right * light_length * 0.5 + up * light_height * 0.5;
+	const float3 p1 = light.position + right * light_length * 0.5 + up * light_height * 0.5;
+	const float3 p2 = light.position + right * light_length * 0.5 - up * light_height * 0.5;
+	const float3 p3 = light.position - right * light_length * 0.5 - up * light_height * 0.5;
 	const float3 v0 = normalize(p0 - surface.P);
 	const float3 v1 = normalize(p1 - surface.P);
 	const float3 v2 = normalize(p2 - surface.P);

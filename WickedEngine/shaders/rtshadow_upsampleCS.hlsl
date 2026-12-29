@@ -29,17 +29,19 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uint3
 	const uint2 tileIndex = uint2(floor(pixel / TILED_CULLING_BLOCKSIZE));
 	const uint flatTileIndex = flatten2D(tileIndex, camera.entity_culling_tilecount.xy) * SHADER_ENTITY_TILE_BUCKET_COUNT;
 	
-	const float2 lowres_size = postprocess.params1.xy;
-	const float2 lowres_texel_size = postprocess.params1.zw;
+	const float2 lowres_size = postprocess.params0.xy;
+	const float2 lowres_texel_size = postprocess.params0.zw;
 	
-	float2 sam_pixel = uv * lowres_size + (-0.5 + 1.0 / 512.0); // (1.0 / 512.0) correction is described here: https://www.reedbeta.com/blog/texture-gathers-and-coordinate-precision/
+	float2 sam_pixel = uv * lowres_size - 0.5;
 	float2 sam_pixel_frac = frac(sam_pixel);
 
-	// Gather pattern:
-	uint2 pixel0 = DTid.xy / 2 + uint2(0, 1);
-	uint2 pixel1 = DTid.xy / 2 + uint2(1, 1);
-	uint2 pixel2 = DTid.xy / 2 + uint2(0, 0);
-	uint2 pixel3 = DTid.xy / 2 + uint2(1, 0);
+	// Gather pattern for bilinear:
+	int2 base_pixel = int2(floor(sam_pixel));
+	int2 max_pixel = int2(lowres_size) - 1;
+	uint2 pixel0 = clamp(base_pixel + int2(0, 1), 0, max_pixel);
+	uint2 pixel1 = clamp(base_pixel + int2(1, 1), 0, max_pixel);
+	uint2 pixel2 = clamp(base_pixel + int2(1, 0), 0, max_pixel);
+	uint2 pixel3 = clamp(base_pixel + int2(0, 0), 0, max_pixel);
 	uint4 shadow_mask0 = input[pixel0];
 	uint4 shadow_mask1 = input[pixel1];
 	uint4 shadow_mask2 = input[pixel2];

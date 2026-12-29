@@ -39,7 +39,7 @@ void main(uint3 DTid : SV_DispatchThreadID)
 	float sigma = radius * BILATERAL_SIGMA;
 	int effectiveRadius = min(sigma * 2.0, radius);
 
-	//if (variance > varianceExitThreshold && effectiveRadius > 0)
+	if (variance > varianceExitThreshold && effectiveRadius > 0)
 	{
 		float2 uv = (DTid.xy + 0.5f) * postprocess.resolution_rcp;
 		float3 P = reconstruct_position(uv, depth);
@@ -52,6 +52,8 @@ void main(uint3 DTid : SV_DispatchThreadID)
 			const int2 direction = d < 1 ? int2(1, 0) : int2(0, 1);
 			for (int r = -effectiveRadius; r <= effectiveRadius; r++)
 			{
+				if (d == 1 && r == 0)
+					continue;
 				const int2 sampleCoord = DTid.xy + (direction * r); // Left to right diameter directionally
 
 				if (all(and(sampleCoord >= int2(0, 0), sampleCoord < (int2) postprocess.resolution)))

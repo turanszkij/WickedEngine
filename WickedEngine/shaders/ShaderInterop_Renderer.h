@@ -1494,32 +1494,27 @@ struct alignas(16) ShaderCamera
 
 	uint sample_count;
 	uint visibility_tilecount_flat;
-	int texture_rtdiffuse_index;
 	int texture_primitiveID_index;
-
 	int texture_depth_index;
+
 	int texture_velocity_index;
 	int texture_normal_roughness_index;
-	int padding1;
-
 	int texture_reflection_index;
 	int texture_reflection_depth_index;
+
 	int texture_refraction_index;
 	int texture_waterriples_index;
-
 	int texture_ao_index;
-	int texture_ssr_index;
-	int texture_ssgi_index;
 	int texture_rtshadow_index;
 
-	int texture_surfelgi_index;
+	int texture_gi_diffuse_index;
+	int texture_gi_specular_index;
 	int texture_depth_index_prev;
-	int texture_vxgi_diffuse_index;
-	int texture_vxgi_specular_index;
+	int texture_reprojected_depth_index;
 
 	float2 focal;
-	int texture_reprojected_depth_index;
 	uint options;
+	uint padding1;
 
 #ifdef __cplusplus
 	constexpr void init()
@@ -1571,23 +1566,20 @@ struct alignas(16) ShaderCamera
 		visibility_tilecount = {};
 		visibility_tilecount_flat = {};
 
-		texture_rtdiffuse_index = -1;
 		texture_primitiveID_index = -1;
 		texture_depth_index = -1;
 		texture_velocity_index = -1;
 		texture_normal_roughness_index = -1;
 		buffer_entitytiles_index = -1;
 		texture_reflection_index = -1;
+		texture_reflection_depth_index = -1;
 		texture_refraction_index = -1;
 		texture_waterriples_index = -1;
 		texture_ao_index = -1;
-		texture_ssr_index = -1;
-		texture_ssgi_index = -1;
 		texture_rtshadow_index = -1;
-		texture_surfelgi_index = -1;
+		texture_gi_diffuse_index = -1;
+		texture_gi_specular_index = -1;
 		texture_depth_index_prev = -1;
-		texture_vxgi_diffuse_index = -1;
-		texture_vxgi_specular_index = -1;
 		texture_reprojected_depth_index = -1;
 
 		options = 0;

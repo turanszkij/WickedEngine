@@ -60,9 +60,9 @@ void main(uint3 DTid : SV_DispatchThreadID)
 				// + emissive) was precomputed at voxelization time, so here we
 				//   only add the indirect bounce (albedo * indirect).
 				float3 P = GetFrame().vxgi.clipmap_to_world((DTid + 0.5) * GetFrame().vxgi.resolution_rcp, clipmap);
-				half4 trace = ConeTraceDiffuse(input_previous_radiance, P, N);
+				half4 trace = ConeTraceDiffuse(input_previous_radiance, P, N, g_xVoxelizer.clipmap_index);
 				half3 indirect = trace.rgb + GetAmbient(N) * (1 - trace.a);
-				radiance.rgb = baseColor.rgb * indirect + selfRadiance;
+				radiance.rgb = baseColor.rgb * indirect * 0.95 + selfRadiance;
 			}
 
 			if (radiance.a > 0)

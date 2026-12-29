@@ -1556,14 +1556,10 @@ namespace wi::scene
 		int texture_refraction_index = -1;
 		int texture_waterriples_index = -1;
 		int texture_ao_index = -1;
-		int texture_ssr_index = -1;
-		int texture_ssgi_index = -1;
 		int texture_rtshadow_index = -1;
-		int texture_rtdiffuse_index = -1;
-		int texture_surfelgi_index = -1;
+		int texture_gi_diffuse_index = -1;
+		int texture_gi_specular_index = -1;
 		int buffer_entitytiles_index = -1;
-		int texture_vxgi_diffuse_index = -1;
-		int texture_vxgi_specular_index = -1;
 		int texture_reprojected_depth_index = -1;
 		uint shadercamera_options = SHADERCAMERA_OPTION_NONE;
 
