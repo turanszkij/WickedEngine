@@ -28,9 +28,11 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint groupIn
 	}
 	
 	const uint lane_count_per_wave = WaveGetLaneCount();
+	// All active lanes must participate in the reduction before the
+	// first lane publishes it. A wave can be wider than this group.
+	float wave_max_inconsistency = WaveActiveMax(inconsistency);
 	if(WaveIsFirstLane())
 	{
-		float wave_max_inconsistency = WaveActiveMax(inconsistency);
 		shared_inconsistency[groupIndex / lane_count_per_wave] = wave_max_inconsistency;
 	}
 
@@ -38,7 +40,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint groupIn
 
 	if(groupIndex == 0)
 	{
-		const uint wave_count_per_group = THREADCOUNT / lane_count_per_wave;
+		const uint wave_count_per_group = (THREADCOUNT + lane_count_per_wave - 1) / lane_count_per_wave;
 		float max_inconsistency = inconsistency;
 		for(uint i = 0; i < wave_count_per_group; ++i)
 		{

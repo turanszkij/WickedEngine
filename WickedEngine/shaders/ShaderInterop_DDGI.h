@@ -102,7 +102,7 @@ inline float ddgi_max_distance()
 inline uint3 ddgi_base_probe_coord(float3 P)
 {
 	float3 normalized_pos = (P - GetScene().ddgi.grid_min) * GetScene().ddgi.grid_extents_rcp;
-	return floor(normalized_pos * (GetScene().ddgi.grid_dimensions - 1));
+	return floor(saturate(normalized_pos) * (GetScene().ddgi.grid_dimensions - 1));
 }
 inline uint3 ddgi_probe_coord(uint probeIndex)
 {
@@ -150,7 +150,7 @@ half3 ddgi_sample_irradiance(in float3 P, in half3 N, inout half3 out_dominant_l
 	const min16uint3 base_grid_coord = ddgi_base_probe_coord(P);
 	const float3 reference_probe_pos = ddgi_probe_position_rest(base_grid_coord); // taking the rest pose!
 
-	half sum_weight = 0;
+	float sum_weight = 0;
 
 	// Note: the quality seems to be a lot better when weighting the whole SH instead of
 	//	blending irradiance, specular and dld separately
@@ -185,17 +185,10 @@ half3 ddgi_sample_irradiance(in float3 P, in half3 N, inout half3 out_dominant_l
 		half3 probe_to_point = P - probe_pos + N * 0.001;
 		half3 dir = normalize(-probe_to_point);
 
-		// Compute the trilinear weights based on the grid cell vertex to smoothly
-		// transition between probes. Avoid ever going entirely to zero because that
-		// will cause problems at the border probes. This isn't really a lerp. 
+		// Compute the trilinear weights from the unrelocated grid cell.
 		// We're using 1-a when offset = 0 and a when offset = 1.
 		half3 trilinear = lerp(1.0 - alpha, alpha, half3(offset));
 		half weight = 1.0;
-
-		// Clamp all of the multiplies. We can't let the weight go to zero because then it would be 
-		// possible for *all* weights to be equally low and get normalized
-		// up to 1/n. We want to distinguish between weights that are 
-		// low because of different factors.
 
 		// Smooth backface test
 		{
@@ -211,8 +204,7 @@ half3 ddgi_sample_irradiance(in float3 P, in half3 N, inout half3 out_dominant_l
 			// NPR work.
 			// weight *= max(0.0001, dot(trueDirectionToProbe, wsN));
 
-			// The small offset at the end reduces the "going to zero" impact
-			// where this is really close to exactly opposite
+			// A smooth backface term can retain indirect light on small details.
 			weight *= lerp(saturate(dot(dir, N)), sqr(max(0.0001, (dot(true_direction_to_probe, N) + 1.0) * 0.5)) + 0.2, (half)GetScene().ddgi.smooth_backface);
 		}
 
@@ -229,11 +221,11 @@ half3 ddgi_sample_irradiance(in float3 P, in half3 N, inout half3 out_dominant_l
 			//float2 temp = textureLod(depth_texture, tex_coord, 0.0f).rg;
 			half2 temp = bindless_textures_half4[descriptor_index(GetScene().ddgi.depth_texture)].SampleLevel(sampler_linear_clamp, tex_coord, 0).xy;
 			half mean = temp.x;
-			half variance = abs(sqr(temp.x) - temp.y);
+			float variance = max(0.0, float(temp.y) - sqr(float(temp.x)));
 
 			// http://www.punkuser.net/vsm/vsm_paper.pdf; equation 5
 			// Need the max in the denominator because biasing can cause a negative displacement
-			half chebyshev_weight = variance / (variance + sqr(max(dist_to_probe - mean, 0.0)));
+			float chebyshev_weight = variance / max(1e-8, variance + sqr(max(float(dist_to_probe) - mean, 0.0)));
 
 			// Increase contrast in the weight 
 			chebyshev_weight = max(pow(chebyshev_weight, 3), 0.0);
@@ -241,11 +233,6 @@ half3 ddgi_sample_irradiance(in float3 P, in half3 N, inout half3 out_dominant_l
 			weight *= (dist_to_probe <= mean) ? 1.0 : chebyshev_weight;
 		}
 #endif
-
-		// Avoid zero weight
-		weight = max(0.01, weight);
-
-		half3 irradiance_dir = N;
 
 		// A tiny bit of light is really visible due to log perception, so
 		// crush tiny weights but keep the curve continuous. This must be done
@@ -264,7 +251,10 @@ half3 ddgi_sample_irradiance(in float3 P, in half3 N, inout half3 out_dominant_l
 
 	if (sum_weight > 0)
 	{
-		sum_sh = SH::Multiply(sum_sh, rcp(sum_weight));
+		// Normalizing a cage of occluded probes to unit weight leaks light
+		// through walls. Preserve attenuation below the contribution of
+		// one weakly visible corner after the cubic weight reduction.
+		sum_sh = SH::Multiply(sum_sh, rcp(max(sum_weight, 0.0025)));
 
 		// Evaluate the diffuse irradiance in full (float) precision.
 		//
