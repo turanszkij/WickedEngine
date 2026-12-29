@@ -1288,7 +1288,6 @@ void Example_ImGuiRenderer::Update(float dt)
 		//debug_textures.push_back(active_render->depthBuffer_Reflection); debug_texture_name.push_back("depthBuffer_Reflection"); //not visible
 		//debug_textures.push_back(active_render->debugUAV); debug_texture_name.push_back("debugUAV");
 		//debug_textures.push_back(active_render->rtVelocity); debug_texture_name.push_back("rtVelocity"); //not visible
-		debug_textures.push_back(active_render->rtSSR); debug_texture_name.push_back("rtSSR");
 		debug_textures.push_back(active_render->rtAO); debug_texture_name.push_back("rtAO");
 		debug_textures.push_back(active_render->rtShadow); debug_texture_name.push_back("rtShadow");
 
