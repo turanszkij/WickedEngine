@@ -488,6 +488,12 @@
     <FxCompile Include="$(MSBuildThisFileDirectory)objectPS_voxelizer.hlsl">
       <Filter>PS</Filter>
     </FxCompile>
+    <FxCompile Include="$(MSBuildThisFileDirectory)objectPS_quadOverdraw.hlsl">
+      <Filter>PS</Filter>
+    </FxCompile>
+    <FxCompile Include="$(MSBuildThisFileDirectory)fullscreenPS_quadOverdraw.hlsl">
+      <Filter>PS</Filter>
+    </FxCompile>
     <FxCompile Include="$(MSBuildThisFileDirectory)objectPS_hologram.hlsl">
       <Filter>PS</Filter>
     </FxCompile>

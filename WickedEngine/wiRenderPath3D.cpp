@@ -57,6 +57,7 @@ namespace wi
 		reprojectedDepth = {};
 
 		debugUAV = {};
+		quadOverdrawTexture = {};
 		tiledLightResources = {};
 		tiledLightResources_planarReflection = {};
 		luminanceResources = {};
@@ -850,6 +851,33 @@ namespace wi
 		ocean_behind_clouds = ocean_visible && scene->weather.IsVolumetricClouds() && camera->Eye.y > scene->weather.volumetricCloudParameters.cloudStartHeight;
 
 		RenderPath2D::PreRender();
+
+		// The quad overdraw target is only allocated while the debug view is enabled:
+		if (wi::renderer::GetQuadOverdrawDebugEnabled())
+		{
+			if (!quadOverdrawTexture.IsValid())
+			{
+				GraphicsDevice* device = wi::graphics::GetDevice();
+				const XMUINT2 internalResolution = GetInternalResolution();
+				TextureDesc desc;
+				desc.width = std::max(1u, (internalResolution.x + 1) / 2); // one texel per 2x2 pixel quad
+				desc.height = std::max(1u, (internalResolution.y + 1) / 2);
+				desc.mip_levels = 1;
+				desc.array_size = 1;
+				desc.format = Format::R32_UINT;
+				desc.sample_count = 1;
+				desc.usage = Usage::DEFAULT;
+				desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
+				desc.layout = ResourceState::SHADER_RESOURCE;
+
+				device->CreateTexture(&desc, nullptr, &quadOverdrawTexture);
+				device->SetName(&quadOverdrawTexture, "renderpath3D.quadOverdrawTexture");
+			}
+		}
+		else if (quadOverdrawTexture.IsValid())
+		{
+			quadOverdrawTexture = {};
+		}
 	}
 
 	void RenderPath3D::Render() const
@@ -1488,6 +1516,39 @@ namespace wi
 				cmd
 			);
 
+			if (wi::renderer::GetQuadOverdrawDebugEnabled() && quadOverdrawTexture.IsValid())
+			{
+				device->EventBegin("Quad Overdraw", cmd);
+
+				device->Barrier(GPUBarrier::Image(&quadOverdrawTexture, quadOverdrawTexture.desc.layout, ResourceState::UNORDERED_ACCESS), cmd);
+				device->ClearUAV(&quadOverdrawTexture, 0, cmd);
+				device->Barrier(GPUBarrier::Memory(&quadOverdrawTexture), cmd);
+
+				// Render at half resolution: one target pixel corresponds to a 2x2 screen pixel quad:
+				Viewport vp_overdraw;
+				vp_overdraw.width = (float)quadOverdrawTexture.GetDesc().width;
+				vp_overdraw.height = (float)quadOverdrawTexture.GetDesc().height;
+				device->BindViewports(1, &vp_overdraw, cmd);
+
+				wi::graphics::Rect scissor_overdraw;
+				scissor_overdraw.right = (int32_t)quadOverdrawTexture.GetDesc().width;
+				scissor_overdraw.bottom = (int32_t)quadOverdrawTexture.GetDesc().height;
+				device->BindScissorRects(1, &scissor_overdraw, cmd);
+
+				device->BindUAV(&quadOverdrawTexture, 0, cmd);
+				device->RenderPassBegin(nullptr, 0, cmd, RenderPassFlags::ALLOW_UAV_WRITES);
+				wi::renderer::DrawScene(
+					visibility_main,
+					RENDERPASS_QUADOVERDRAW,
+					cmd,
+					wi::renderer::DRAWSCENE_OPAQUE | wi::renderer::DRAWSCENE_MAINCAMERA | wi::renderer::DRAWSCENE_TESSELLATION
+				);
+				device->RenderPassEnd(cmd);
+
+				device->Barrier(GPUBarrier::Image(&quadOverdrawTexture, ResourceState::UNORDERED_ACCESS, quadOverdrawTexture.desc.layout), cmd);
+				device->EventEnd(cmd);
+			}
+
 			if (getRaytracedReflectionEnabled() && rtSpecularGI.IsValid())
 			{
 				wi::renderer::Postprocess_RTReflection(
@@ -1894,6 +1955,12 @@ namespace wi
 		fx.enableFullScreen();
 
 		wi::image::Draw(&GetRenderResult3D(), fx, cmd);
+
+		if (wi::renderer::GetQuadOverdrawDebugEnabled() && quadOverdrawTexture.IsValid())
+		{
+			// Draw before the shared debugUAV overlays so VRS/light culling/etc. debug views still show on top:
+			wi::renderer::DrawQuadOverdrawHeatmap(quadOverdrawTexture, cmd);
+		}
 
 		if (
 			wi::renderer::GetDebugLightCulling() ||

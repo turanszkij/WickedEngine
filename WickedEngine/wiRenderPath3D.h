@@ -145,6 +145,7 @@ namespace wi
 		uint64_t offset_rtWaterRipple = 0;
 
 		wi::graphics::Texture debugUAV; // debug UAV can be used by some shaders...
+		wi::graphics::Texture quadOverdrawTexture; // R32_UINT per-2x2-quad overdraw count (allocated only while debug view is enabled)
 		wi::renderer::TiledLightResources tiledLightResources;
 		wi::renderer::TiledLightResources tiledLightResources_planarReflection;
 		wi::renderer::LuminanceResources luminanceResources;
