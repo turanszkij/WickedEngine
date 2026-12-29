@@ -6,31 +6,6 @@
 
 static const float VXGI_CLIPMAP_COUNT_RCP = rcp((float)VXGI_CLIPMAP_COUNT);
 
-// Brightness correction for the diffuse cone trace.
-//
-// The step-size scaling in SampleVoxelClipMap (sam *= step_dist / voxelSize)
-// multiplies the sampled radiance by a factor that is >= 2 for the diffuse
-// trace (stepSize == 1 and the cone diameter starts at 2 * voxelSize). That
-// made VXGI diffuse GI roughly 2x brighter than DDGI / Surfel.
-//
-// This is applied to the FINAL ConeTraceDiffuse result rather than inside the
-// per-sample compositing on purpose: ConeTraceDiffuse also drives the recursive
-// voxel radiance feedback (vxgi_temporalCS), and altering the compositing there
-// destabilises that loop (runaway accumulation to white). Scaling the final
-// result can only reduce the feedback-loop gain, so it cannot destabilise a
-// loop that was already stable at full strength.
-static const half VXGI_DIFFUSE_INTENSITY = 0.5;
-
-// Brightness correction for the specular cone trace.
-//
-// ConeTraceSpecular traces with stepSize == vxgi.stepsize (default 1), so it is
-// subject to the same >= 2x step-size over-brightness as the diffuse trace (see
-// VXGI_DIFFUSE_INTENSITY). It is applied to the final ConeTraceSpecular result
-// for the same reason and keeps reflections consistent with the diffuse GI.
-// Unlike the diffuse trace, the specular trace does not feed the voxel radiance
-// back into itself, so this is display-only.
-static const half VXGI_SPECULAR_INTENSITY = 0.5;
-
 // Roughness above which the specular cone trace is skipped entirely.
 //
 // At high roughness the reflection cone is very wide, so its contribution is
@@ -82,6 +57,10 @@ inline half4 SampleVoxelClipMap(in Texture3D<half4> voxels, in float3 P, in uint
 
 	// correction:
 	sam *= step_dist / clipmap.voxelSize;
+	if (sam.a > 1)
+	{
+		sam /= sam.a;
+	}
 
 	return sam;
 }
@@ -92,12 +71,12 @@ inline half4 SampleVoxelClipMap(in Texture3D<half4> voxels, in float3 P, in uint
 // coneDirection:	world-space cone direction in the direction to perform the trace
 // coneAperture:	cone width
 // precomputed_direction : avoid 3x anisotropic weight sampling, and instead directly use a slice that has precomputed cone direction weighted data
-inline half4 ConeTrace(in Texture3D<half4> voxels, in float3 P, in float3 N, in float3 coneDirection, in float coneAperture, in float stepSize, bool use_sdf = false, uint precomputed_direction = 0)
+inline half4 ConeTrace(in Texture3D<half4> voxels, in float3 P, in float3 N, in float3 coneDirection, in float coneAperture, in float stepSize, bool use_sdf = false, uint precomputed_direction = 0, uint start_clipmap = 0)
 {
 	half3 color = 0;
 	half alpha = 0;
 
-	uint clipmap_index0 = 0;
+	uint clipmap_index0 = start_clipmap;
 	VoxelClipMap clipmap0 = GetFrame().vxgi.clipmaps[clipmap_index0];
 	const float voxelSize0 = clipmap0.voxelSize * 2; // full extent
 	const float voxelSize0_rcp = rcp(voxelSize0);
@@ -124,7 +103,7 @@ inline half4 ConeTrace(in Texture3D<half4> voxels, in float3 P, in float3 N, in 
 		float3 p0 = startPos + coneDirection * dist;
 
 		float diameter = max(voxelSize0, coneCoefficient * dist);
-		float lod = clamp(log2(diameter * voxelSize0_rcp), clipmap_index0, VXGI_CLIPMAP_COUNT - 1);
+		float lod = clamp(start_clipmap + log2(diameter * voxelSize0_rcp), clipmap_index0, VXGI_CLIPMAP_COUNT - 1);
 
 		float clipmap_index = floor(lod);
 		float clipmap_blend = frac(lod);
@@ -174,7 +153,7 @@ inline half4 ConeTrace(in Texture3D<half4> voxels, in float3 P, in float3 N, in 
 // voxels:			3D Texture containing voxel scene with direct diffuse lighting (or direct + secondary indirect bounce)
 // P:				world-space position of receiving surface
 // N:				world-space normal vector of receiving surface
-inline half4 ConeTraceDiffuse(in Texture3D<half4> voxels, in float3 P, in float3 N)
+inline half4 ConeTraceDiffuse(in Texture3D<half4> voxels, in float3 P, in float3 N, uint start_clipmap = 0)
 {
 	half4 amount = 0;
 
@@ -186,12 +165,12 @@ inline half4 ConeTraceDiffuse(in Texture3D<half4> voxels, in float3 P, in float3
 		if (cosTheta <= 0)
 			continue;
 		const uint precomputed_direction = 6 + i; // optimization, avoids sampling 3 times aniso weights
-		amount += ConeTrace(voxels, P, N, coneDirection, DIFFUSE_CONE_APERTURE, 1, false, precomputed_direction) * cosTheta;
+		amount += ConeTrace(voxels, P, N, coneDirection, DIFFUSE_CONE_APERTURE, 1, false, precomputed_direction, start_clipmap) * cosTheta;
 		sum += cosTheta;
 	}
 	amount /= sum;
 
-	amount.rgb = max(0, amount.rgb) * VXGI_DIFFUSE_INTENSITY;
+	amount.rgb = max(0, amount.rgb);
 	amount.a = saturate(amount.a);
 
 	return amount;
@@ -210,7 +189,7 @@ inline half4 ConeTraceSpecular(in Texture3D<half4> voxels, in float3 P, in float
 	P += coneDirection * (dither(pixel + GetTemporalAASampleRotation()) - 0.5) * GetFrame().vxgi.stepsize;
 
 	half4 amount = ConeTrace(voxels, P, N, coneDirection, aperture, GetFrame().vxgi.stepsize, true);
-	amount.rgb = max(0, amount.rgb) * VXGI_SPECULAR_INTENSITY;
+	amount.rgb = max(0, amount.rgb);
 	amount.a = saturate(amount.a);
 
 	return amount;
