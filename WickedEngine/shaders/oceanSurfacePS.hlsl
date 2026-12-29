@@ -242,7 +242,10 @@ float4 main(PSIn input) : SV_TARGET
 		}
 		foam *= 2;
 		foam = saturate(foam);
-		surface.albedo = lerp(surface.albedo, 0.6, foam);
+		// ApplyLighting blends in refraction, so only opaque water shares the diffuse term with foam.
+		const float opaque_water = (1 - foam) * (1 - surface.refraction.a);
+		const float foam_weight = (GetFrame().options & OPTION_BIT_FORCE_UNLIT) ? foam : foam / max(foam + opaque_water, 1e-6);
+		surface.albedo = lerp(surface.albedo, 0.6, foam_weight);
 		surface.refraction.a *= 1 - foam;
 		surface.refraction.a = saturate(surface.refraction.a + saturate(exp(-water_depth_diff * 4)));
 	}
