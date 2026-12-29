@@ -48,6 +48,7 @@
     <None Include="$(MSBuildThisFileDirectory)SH_Lite.hlsli" />
     <None Include="$(MSBuildThisFileDirectory)skyAtmosphere.hlsli" />
     <None Include="$(MSBuildThisFileDirectory)skyHF.hlsli" />
+    <None Include="$(MSBuildThisFileDirectory)rtdiffuseHF.hlsli" />
     <None Include="$(MSBuildThisFileDirectory)stochasticSSRHF.hlsli" />
     <None Include="$(MSBuildThisFileDirectory)surfaceHF.hlsli" />
     <None Include="$(MSBuildThisFileDirectory)uvsphere.hlsli" />
@@ -696,6 +697,10 @@
       <ShaderModel Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">4.0</ShaderModel>
     </FxCompile>
     <FxCompile Include="$(MSBuildThisFileDirectory)rtdiffuseCS.hlsl">
+      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Compute</ShaderType>
+      <ShaderModel Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">4.0</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="$(MSBuildThisFileDirectory)rtdiffuse_lightsCS.hlsl">
       <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Compute</ShaderType>
       <ShaderModel Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">4.0</ShaderModel>
     </FxCompile>

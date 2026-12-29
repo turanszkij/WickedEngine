@@ -1,125 +1,98 @@
-#include "globals.hlsli"
-#include "brdf.hlsli"
-#include "stochasticSSRHF.hlsli"
-#include "ShaderInterop_Postprocess.h"
+#include "rtdiffuseHF.hlsli"
 
 PUSHCONSTANT(postprocess, PostProcess);
 
 Texture2D<float4> texture_rayIndirectDiffuse : register(t0);
-
 RWTexture2D<float4> texture_resolve : register(u0);
 RWTexture2D<float> texture_resolve_variance : register(u1);
 
-static const float resolveSpatialSize = 8.0;
-static const uint resolveSpatialReconstructionCount = 4.0f;
-
-// Weighted incremental variance
-// https://en.wikipedia.org/wiki/Algorithms_for_calculating_variance
-void GetWeightedVariance(float4 sampleColor, float weight, float weightSum, inout float mean, inout float S)
-{
-	float luminance = Luminance(sampleColor.rgb);
-	float oldMean = mean;
-	mean += weight / weightSum * (luminance - oldMean);
-	S += weight * (luminance - oldMean) * (luminance - mean);
-}
-
-// modified from 'globals.hlsli' with random shift
-//	idx	: iteration index
-//	num	: number of iterations in total
-//  random : 16 bit random sequence
-inline float2 hammersley2d_random(uint idx, uint num, uint2 random)
-{
-	uint bits = idx;
-	bits = (bits << 16u) | (bits >> 16u);
-	bits = ((bits & 0x55555555u) << 1u) | ((bits & 0xAAAAAAAAu) >> 1u);
-	bits = ((bits & 0x33333333u) << 2u) | ((bits & 0xCCCCCCCCu) >> 2u);
-	bits = ((bits & 0x0F0F0F0Fu) << 4u) | ((bits & 0xF0F0F0F0u) >> 4u);
-	bits = ((bits & 0x00FF00FFu) << 8u) | ((bits & 0xFF00FF00u) >> 8u);
-	const float radicalInverse_VdC = float(bits ^ random.y) * 2.3283064365386963e-10; // / 0x100000000
-
-	// ... & 0xffff) / (1 << 16): limit to 65536 then range 0 - 1
-	return float2(frac(float(idx) / float(num) + float(random.x & 0xffff) / (1 << 16)), radicalInverse_VdC); // frac since we only want range [0; 1[
-}
-
-uint baseHash(uint3 p)
-{
-	p = 1103515245u * ((p.xyz >> 1u) ^ (p.yzx));
-	uint h32 = 1103515245u * ((p.x ^ p.z) ^ (p.y >> 3u));
-	return h32 ^ (h32 >> 16);
-}
-
-// Great quality hash with 3D input
-// based on: https://www.shadertoy.com/view/Xt3cDn
-uint3 hash33(uint3 x)
-{
-	uint n = baseHash(x);
-	return uint3(n, n * 16807u, n * 48271u); //see: http://random.mat.sbg.ac.at/results/karl/server/node4.html
-}
+// Load the tile and a two-texel border once for the 5x5 filter.
+static const uint tileWidth = POSTPROCESS_BLOCKSIZE + 4;
+groupshared float4 tileColor[tileWidth * tileWidth];
+groupshared float4 tileSurface[tileWidth * tileWidth];
 
 [numthreads(POSTPROCESS_BLOCKSIZE, POSTPROCESS_BLOCKSIZE, 1)]
-void main(uint3 DTid : SV_DispatchThreadID)
+void main(uint2 DTid : SV_DispatchThreadID, uint2 GTid : SV_GroupThreadID, uint index : SV_GroupIndex)
 {
-	const uint2 tracingCoord = DTid.xy;
-
-	const float depth = texture_depth[DTid.xy * rtdiffuse_downscalefactor];
-
-	const float farplane = GetCamera().z_far;
-	const float lineardepth = texture_lineardepth[DTid.xy * rtdiffuse_downscalefactor] * farplane;
-
-	// Everthing in world space:
-	const float3 N = decode_normal(texture_normal_roughness[DTid.xy * rtdiffuse_downscalefactor]);
-
-	float4 result = 0.0f;
-	float weightSum = 0.0f;
-
-	float mean = 0.0f;
-	float S = 0.0f;
-
-	float closestRayLength = 0.0f;
-
-	const uint sampleCount = resolveSpatialReconstructionCount;
-	const uint2 random = hash33(uint3(DTid.xy, GetFrame().frame_count)).xy;
-
-	for (int i = 0; i < sampleCount; i++)
+	const int2 origin = int2(DTid - GTid) - 2;
+	for (uint i = index; i < tileWidth * tileWidth; i += POSTPROCESS_BLOCKSIZE * POSTPROCESS_BLOCKSIZE)
 	{
-		float2 offset = (hammersley2d_random(i, sampleCount, random) - 0.5) * resolveSpatialSize;
-
-		int2 neighborTracingCoord = tracingCoord + offset;
-		int2 neighborCoord = neighborTracingCoord * rtdiffuse_downscalefactor;
-
-		float neighbor_lineardepth = texture_lineardepth[neighborCoord] * farplane;
-		if (neighbor_lineardepth < farplane)
+		int2 coord = origin + int2(i % tileWidth, i / tileWidth);
+		tileColor[i] = 0;
+		tileSurface[i] = 0;
+		if (all(uint2(coord) < postprocess.resolution))
 		{
-			float weight = 1;
-			// Relative depth difference (zero weight at 10%), so that a surface seen at a grazing
-			// angle far away is not rejected just because its depth changes by meters per pixel:
-			weight *= 1 - saturate(abs(lineardepth - neighbor_lineardepth) / lineardepth * 10);
+			uint2 pixel = DiffuseSamplePixel(coord, rtdiffuse_downscalefactor, rtdiffuse_frame);
+			float depth = texture_depth[pixel];
+			tileSurface[i] = float4(decode_normal(texture_normal_roughness[pixel]), depth == 0 ? 0 : compute_lineardepth(depth));
+			float3 color = texture_rayIndirectDiffuse[coord].rgb;
+			tileColor[i] = float4(color, Luminance(color));
+		}
+	}
+	GroupMemoryBarrierWithGroupSync();
+	if (any(DTid >= postprocess.resolution))
+		return;
 
-			float4 sampleColor = texture_rayIndirectDiffuse[neighborTracingCoord];
-			sampleColor.rgb *= rcp(1 + Luminance(sampleColor.rgb));
+	const uint center = (GTid.y + 2) * tileWidth + GTid.x + 2;
+	const float4 surface = tileSurface[center];
+	if (surface.w == 0)
+	{
+		texture_resolve[DTid] = 0;
+		texture_resolve_variance[DTid] = 0;
+		return;
+	}
 
-			result += sampleColor * weight;
+	// Compare the largest sample to independent support on the same
+	// surface. A reciprocal average biases bright and saturated lighting.
+	float weights[25];
+	float support = 0;
+	float highest = 0;
+	float second = 0;
+	float weightSum = 0;
+	[unroll]
+	for (int y = -2; y <= 2; ++y)
+	{
+		[unroll]
+		for (int x = -2; x <= 2; ++x)
+		{
+			uint i = center + y * tileWidth + x;
+			float4 neighbor = tileSurface[i];
+			float weight = DiffuseGeometryWeight(surface.xyz, surface.w, neighbor.xyz, neighbor.w);
+			weight *= exp2(-0.4 * (x * x + y * y));
+			if (x == 0 && y == 0)
+				weight = 1;
+			weights[12 + y * 5 + x] = weight;
+			float value = weight > 0.05 ? tileColor[i].w : 0;
+			support += sqrt(value) * weight;
+			second = max(second, min(highest, value));
+			highest = max(highest, value);
 			weightSum += weight;
-
-			GetWeightedVariance(sampleColor, weight, weightSum, mean, S);
 		}
 	}
 
-	if (weightSum > 0)
+	// Limit isolated HDR hits before they can inflate the temporal variance.
+	// Uniform illumination passes through unchanged, even above white.
+	float rootMean = support / weightSum;
+	float supportedPeak = 6 * sqr(rootMean) + 2 * second * smoothstep(0.1, 0.5, rootMean);
+	float limit = max(0.025, min(4 * second, supportedPeak));
+	// Thin surfaces can have only one matching tap. Bound the raw hit until
+	// additional samples can distinguish highlights from outliers.
+	// Confidence fades continuously as the support shrinks.
+	limit = lerp(min(max(0.025, highest), 0.125), limit, smoothstep(1, 2, weightSum));
+	float3 sum = 0;
+	float moment2 = 0;
+	[unroll]
+	for (int j = 0; j < 25; ++j)
 	{
-		result /= weightSum;
-		result.rgb *= rcp(1 - Luminance(result.rgb));
+		uint i = center + (j / 5 - 2) * tileWidth + (j % 5 - 2);
+		float3 color = tileColor[i].rgb;
+		float peak = tileColor[i].w;
+		color *= limit / max(limit, peak);
+		sum += color * weights[j];
+		moment2 += sqr(Luminance(color)) * weights[j];
 	}
-	else
-	{
-		// No neighbor passed the depth test: keep this pixel's own ray result instead of 0/0
-		result = texture_rayIndirectDiffuse[tracingCoord];
-		weightSum = 1;
-	}
-
-	// Population variance
-	float resolveVariance = S / weightSum;
-
-	texture_resolve[DTid.xy] = max(result, 0.00001f);
-	texture_resolve_variance[DTid.xy] = resolveVariance;
+	float3 mean = sum / weightSum;
+	float variance = max(0, moment2 / weightSum - sqr(Luminance(mean)));
+	texture_resolve[DTid] = float4(mean, 1);
+	texture_resolve_variance[DTid] = min(variance, 65504.0);
 }

@@ -1,224 +1,156 @@
-#include "globals.hlsli"
-#include "stochasticSSRHF.hlsli"
-#include "ShaderInterop_Postprocess.h"
+#include "rtdiffuseHF.hlsli"
 
 PUSHCONSTANT(postprocess, PostProcess);
 
 Texture2D<float4> texture_color_current : register(t0);
 Texture2D<float4> texture_color_history : register(t1);
 Texture2D<float> texture_variance_current : register(t2);
-Texture2D<float> texture_variance_history : register(t3);
+Texture2D<uint> texture_metadata_history : register(t3);
 
 RWTexture2D<float4> output_color : register(u0);
-RWTexture2D<float> output_variance : register(u1);
+RWTexture2D<uint> output_metadata : register(u1);
 
-static const float temporalResponse = 0.98;
-static const float temporalScale = 0.9;
-static const float disocclusionDepthWeight = 1.0f;
-static const float disocclusionThreshold = 0.89f;
-static const float varianceTemporalResponse = 0.6f;
-
-float2 CalculateReprojectionBuffer(float2 uv, float depth)
+// Seed an uncovered surface from this frame's spatial estimates before it
+// enters history. A later blur cannot prevent a noisy first frame from
+// following the surface as the camera moves.
+float3 SeedDiffuseHistory(uint2 coord, float3 P, float3 N, float z, float3 current)
 {
-	float2 screenPosition = uv_to_clipspace(uv);
-
-	float4 thisClip = float4(screenPosition, depth, 1);
-
-	float4 prevClip = mul(GetCamera().inverse_view_projection, thisClip);
-	prevClip = mul(GetCamera().previous_view_projection, prevClip);
-
-	float2 prevScreen = prevClip.xy / prevClip.w;
-
-	float2 screenVelocity = screenPosition - prevScreen;
-	float2 prevScreenPosition = screenPosition - screenVelocity;
-
-	return clipspace_to_uv(prevScreenPosition);
-}
-
-float GetDisocclusion(float depth, float depthHistory)
-{
-	float lineardepthCurrent = compute_lineardepth(depth);
-	float lineardepthHistory = compute_lineardepth(depthHistory);
-
-	float disocclusion = 1.0
-		//* exp(-abs(1.0 - max(0.0, dot(normal, normalHistory))) * disocclusionNormalWeight) // Potential normal check if necessary
-		* exp(-abs(lineardepthHistory - lineardepthCurrent) / lineardepthCurrent * disocclusionDepthWeight);
-
-	return disocclusion;
-}
-
-float4 SamplePreviousColor(float2 prevUV, float2 size, float depth, out float disocclusion, out float2 prevUVSample)
-{
-	prevUVSample = prevUV;
-
-	float4 previousColor = texture_color_history.SampleLevel(sampler_linear_clamp, prevUVSample, 0);
-	float previousDepth = texture_depth_history.SampleLevel(sampler_point_clamp, prevUVSample, 0);
-
-	disocclusion = GetDisocclusion(depth, previousDepth);
-	if (disocclusion > disocclusionThreshold) // Good enough
+	float4 sum = float4(current, 1);
+	// Rotate the sampling pattern between frames and adjacent pixels.
+	float2 direction;
+	float angle = frac(texture_bluenoise[coord % 128].w + GetFrame().blue_noise_phase);
+	sincos(2 * PI * angle, direction.y, direction.x);
+	[loop]
+	for (uint i = 0; i < 112; ++i)
 	{
-		return previousColor;
+		float r = sqrt(i + 1.0);
+		direction = float2(-0.73736888 * direction.x - 0.67549029 * direction.y,
+			0.67549029 * direction.x - 0.73736888 * direction.y);
+		int2 tap = int2(coord) + int2(round(direction * (r * 6.5)));
+		if (any(uint2(tap) >= postprocess.resolution))
+			continue;
+		uint2 pixel = DiffuseSamplePixel(tap, rtdiffuse_downscalefactor, rtdiffuse_frame);
+		float depth = texture_depth[pixel];
+		if (depth == 0)
+			continue;
+		float3 n = decode_normal(texture_normal_roughness[pixel].xy);
+		float2 uv = (pixel + 0.5) * GetCamera().internal_resolution_rcp;
+		float3 Q = GetCamera().screen_to_world(uv, depth, compute_lineardepth(depth));
+		float3 v = Q - P;
+		float plane = max(abs(dot(v, N)), abs(dot(v, n)));
+		// Allow normal map variation on the same plane but reject nearby layers.
+		float w = exp2(-sqr(plane / max(0.005 * z, 1e-5))) * saturate(10 * dot(n, N) - 9);
+		w *= saturate(1 - 4 * dot(v, v) / max(z * z, 1e-8));
+		w = w * w * exp2(-0.011 * i);
+		sum += float4(texture_color_current[tap].rgb, 1) * w;
+	}
+	return sum.rgb / sum.a;
+}
+
+[numthreads(POSTPROCESS_BLOCKSIZE, POSTPROCESS_BLOCKSIZE, 1)]
+void main(uint2 DTid : SV_DispatchThreadID)
+{
+	if (any(DTid >= postprocess.resolution))
+		return;
+
+	const uint2 pixel = DiffuseSamplePixel(DTid, rtdiffuse_downscalefactor, rtdiffuse_frame);
+	const float depth = texture_depth[pixel];
+	if (depth == 0)
+	{
+		output_color[DTid] = 0;
+		output_metadata[DTid] = 0;
+		return;
 	}
 
-	// Try to find the closest sample in the vicinity if we are not convinced of a disocclusion
-	if (disocclusion < disocclusionThreshold)
+	const float2 normal = texture_normal_roughness[pixel].xy;
+	const float3 N = decode_normal(normal);
+	const float viewDepth = compute_lineardepth(depth);
+	float3 current = texture_color_current[DTid].rgb;
+	float variance = texture_variance_current[DTid];
+	float4 history = 0;
+	float confidence = 0;
+	float response = 1;
+	uint age = 1;
+
+	// Velocity excludes projection jitter. Accumulate at the block center so
+	// rotating the sample pattern does not blur static history every frame.
+	const float2 motion = texture_velocity[pixel] * GetInternalResolution() / rtdiffuse_downscalefactor;
+	const float2 prevCoord = float2(DTid) + motion;
+	const float2 uv = (pixel + 0.5) * GetCamera().internal_resolution_rcp;
+	const float3 P = GetCamera().screen_to_world(uv, depth, viewDepth);
+	const float prevDepth = mul(GetCamera().previous_view, float4(P, 1)).z;
+
+	if (rtdiffuse_frame > 0 && prevDepth > 0 && all(prevCoord >= -0.5) && all(prevCoord < postprocess.resolution - 0.5))
 	{
-		float2 closestUV = prevUVSample;
-		float2 dudv = rcp(size);
-
-		const int searchRadius = 1;
-		for (int y = -searchRadius; y <= searchRadius; y++)
+		// Validate each tap before interpolation. A single foreground texel
+		// must not contaminate the background when a silhouette moves.
+		const int2 base = int2(floor(prevCoord));
+		const float2 fraction = frac(prevCoord);
+		float historyAge = 0;
+		float weightSum = 0;
+		[unroll]
+		for (uint i = 0; i < 4; ++i)
 		{
-			for (int x = -searchRadius; x <= searchRadius; x++)
+			int2 offset = int2(i & 1, i >> 1);
+			int2 coord = base + offset;
+			float2 weights = lerp(1 - fraction, fraction, float2(offset));
+			float weight = weights.x * weights.y;
+			if (weight > 0 && all(uint2(coord) < postprocess.resolution))
 			{
-				int2 offset = int2(x, y);
-				float2 sampleUV = prevUVSample + offset * dudv;
-
-				float samplePreviousDepth = texture_depth_history.SampleLevel(sampler_point_clamp, sampleUV, 0);
-
-				float weight = GetDisocclusion(depth, samplePreviousDepth);
-				if (weight > disocclusion)
+				uint meta = texture_metadata_history[coord];
+				uint count = meta >> 28;
+				if (count > 0)
 				{
-					disocclusion = weight;
-					closestUV = sampleUV;
-					prevUVSample = closestUV;
+					weight *= DiffuseGeometryWeight(N, prevDepth, DiffuseHistoryNormal(meta), DiffuseHistoryDepth(meta));
+					history += texture_color_history[coord] * weight;
+					historyAge += count * weight;
+					weightSum += weight;
 				}
 			}
 		}
 
-		previousColor = texture_color_history.SampleLevel(sampler_linear_clamp, prevUVSample, 0);
-	}
-
-	// Bilinear interpolation on fallback - near edges
-	if (disocclusion < disocclusionThreshold)
-	{
-		float2 weight = frac(prevUVSample * size + 0.5);
-
-		// Bilinear weights
-		float weights[4] =
+		if (weightSum > 0.05)
 		{
-			(1 - weight.x) * (1 - weight.y),
-			weight.x * (1 - weight.y),
-			(1 - weight.x) * weight.y,
-			weight.x * weight.y
-		};
+			history /= weightSum;
+			historyAge /= weightSum;
 
-		float4 previousColorResult = 0;
-		float previousDepthResult = 0;
-		float weightSum = 0;
+			// Limit lag during motion or partial disocclusion. Allow a wider
+			// range in noisy areas than on uniformly lit surfaces.
+			float motionWeight = saturate(length(motion) * 0.25);
+			confidence = saturate(weightSum * 3);
+			age += uint(round(min(historyAge, lerp(14.0, 13.0, motionWeight)) * confidence));
 
-		uint2 prevCoord = uint2(size * prevUVSample - 0.5);
-		uint2 offsets[4] = { uint2(0, 0), uint2(1, 0), uint2(0, 1), uint2(1, 1) };
-
-		for (uint i = 0; i < 4; i++)
-		{
-			uint2 sampleCoord = prevCoord + offsets[i];
-
-			previousColorResult += weights[i] * texture_color_history[sampleCoord];
-			previousDepthResult += weights[i] * texture_depth_history[sampleCoord];
-
-			weightSum += weights[i];
-		}
-
-		previousColorResult /= max(weightSum, 0.00001);
-		previousDepthResult /= max(weightSum, 0.00001);
-
-		previousColor = previousColorResult;
-		disocclusion = GetDisocclusion(depth, previousDepthResult);
-	}
-
-	disocclusion = disocclusion < disocclusionThreshold ? 0.0 : disocclusion;
-	return previousColor;
-}
-
-[numthreads(POSTPROCESS_BLOCKSIZE, POSTPROCESS_BLOCKSIZE, 1)]
-void main(uint3 Gid : SV_GroupID, uint3 GTid : SV_GroupThreadID, uint3 DTid : SV_DispatchThreadID)
-{
-	if ((uint) rtdiffuse_frame == 0)
-	{
-		float4 color = texture_color_current[DTid.xy];
-		output_color[DTid.xy] = color;
-		return;
-	}
-
-	const float depth = texture_depth[DTid.xy * rtdiffuse_downscalefactor];
-
-	// Welford's online algorithm:
-	//  https://en.wikipedia.org/wiki/Algorithms_for_calculating_variance
-
-	float4 m1 = 0.0;
-	float4 m2 = 0.0;
-	for (int x = -1; x <= 1; x++)
-	{
-		for (int y = -1; y <= 1; y++)
-		{
-			int2 offset = int2(x, y);
-			int2 coord = DTid.xy + offset;
-
-			float4 sampleColor = texture_color_current[coord];
-
-			m1 += sampleColor;
-			m2 += sampleColor * sampleColor;
+			// Reduce the residual noise of fully converged surfaces without
+			// extending history on newly exposed or moving geometry.
+			response = rcp(float(age));
+			// Blend into long history gradually. A one-frame fluctuation
+			// in age should not multiply the fresh contribution by seven.
+			float settled = smoothstep(7.0, 15.0, float(age)) * (1 - 0.25 * motionWeight);
+			response = lerp(response, 1.0 / 96.0, settled);
+			variance = lerp(history.a, variance, response);
 		}
 	}
 
-	float4 mean = m1 / 9.0;
-	float4 variance = (m2 / 9.0) - (mean * mean);
-	float4 stddev = sqrt(max(variance, 0.0f));
-
-	float2 velocity = texture_velocity[DTid.xy * rtdiffuse_downscalefactor];
-
-	float2 uv = (DTid.xy + 0.5f) * postprocess.resolution_rcp;
-
-	float2 prevUVVelocity = uv + velocity;
-	float2 prevUVReflectionHit = CalculateReprojectionBuffer(uv, depth);
-
-	float4 previousColorVelocity = texture_color_history.SampleLevel(sampler_linear_clamp, prevUVVelocity, 0);
-	float4 previousColorReflectionHit = texture_color_history.SampleLevel(sampler_linear_clamp, prevUVReflectionHit, 0);
-
-	float previousDistanceVelocity = abs(Luminance(previousColorVelocity.rgb) - Luminance(mean.rgb));
-	float previousDistanceReflectionHit = abs(Luminance(previousColorReflectionHit.rgb) - Luminance(mean.rgb));
-
-	float2 prevUV = previousDistanceVelocity < previousDistanceReflectionHit ? prevUVVelocity : prevUVReflectionHit;
-
-	float disocclusion = 0.0;
-	float2 prevUVSample = 0.0;
-	float4 previousColor = SamplePreviousColor(prevUV, postprocess.resolution, depth, disocclusion, prevUVSample);
-
-	float4 currentColor = texture_color_current[DTid.xy];
-	float4 resultColor = currentColor;
-
-	// Disocclusion fallback: color
-	if (disocclusion > disocclusionThreshold && is_saturated(prevUVSample))
+	// Include only new radiance. Repeatedly spreading reprojected
+	// history would erase contact shadows and leave moving trails.
+	[branch]
+	if (age < 10)
 	{
-		// Color box clamp
-		float4 colorMin = mean - temporalScale * stddev;
-		float4 colorMax = mean + temporalScale * stddev;
-		previousColor = clamp(previousColor, colorMin, colorMax);
-
-		resultColor = lerp(currentColor, previousColor, temporalResponse);
+		float3 seed = SeedDiffuseHistory(DTid, P, N, viewDepth, current);
+		current = lerp(seed, current, smoothstep(3.0, 10.0, float(age)));
 	}
-#if 0 // Debug
-	else
+	if (age > 1)
 	{
-		resultColor = float4(1, 0, 0, 1);
+		float sigma = sqrt(variance);
+		float extent = 1.5 * sigma + 0.1 * Luminance(current) + 0.005;
+		// One noisy sample should not reset a well-supported history.
+		// Clip along the innovation vector. Independent channel limits
+		// shift the chromaticity of a saturated sample.
+		float3 delta = history.rgb - current;
+		float3 bounded = current + delta * saturate(extent / max(1e-6, max(abs(delta.r), max(abs(delta.g), abs(delta.b)))));
+		history.rgb = lerp(bounded, history.rgb, 0.9375 * confidence);
+		current = lerp(history.rgb, current, response);
 	}
-#endif
-
-	float currentVariance = texture_variance_current[DTid.xy];
-	float varianceResponse = varianceTemporalResponse;
-
-	// Disocclusion fallback: variance
-	if (disocclusion < disocclusionThreshold || !is_saturated(prevUVSample))
-	{
-		// Apply white for variance on occlusion. This helps to hide artifacts from temporal
-		varianceResponse = 0.0f;
-		currentVariance = 1.0f;
-	}
-
-	float previousVariance = texture_variance_history.SampleLevel(sampler_linear_clamp, prevUVSample, 0);
-	float resultVariance = lerp(currentVariance, previousVariance, varianceResponse);
-
-	output_color[DTid.xy] = max(0, resultColor);
-	output_variance[DTid.xy] = max(0, resultVariance);
+	output_color[DTid] = float4(current, variance);
+	output_metadata[DTid] = PackDiffuseHistory(viewDepth, normal, age);
 }

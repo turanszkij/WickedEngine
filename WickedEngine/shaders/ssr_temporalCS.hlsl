@@ -13,136 +13,35 @@ Texture2D<float> texture_reprojectionDepth : register(t4);
 RWTexture2D<float4> output_color : register(u0);
 RWTexture2D<float> output_variance : register(u1);
 
-static const float temporalResponse = 0.95;
-static const float temporalScale = 2.0;
-static const float disocclusionDepthWeight = 1.0f;
-static const float disocclusionThreshold = 0.9f;
-static const float varianceTemporalResponse = 0.9f;
-
-float2 CalculateReprojectionBuffer(float2 uv, float depth)
+// Reproject the virtual position behind a glossy surface, fading to
+// surface motion for rough reflections. Motion vectors exclude TAA jitter.
+float2 ReflectionMotion(float2 uv, float depth, float2 fallback)
 {
-	float2 screenPosition = uv_to_clipspace(uv);
-
-	float4 thisClip = float4(screenPosition, depth, 1);
-
-	float4 prevClip = mul(GetCamera().inverse_view_projection, thisClip);
-	prevClip = mul(GetCamera().previous_view_projection, prevClip);
-
-	float2 prevScreen = prevClip.xy / prevClip.w;
-
-	float2 screenVelocity = screenPosition - prevScreen;
-	float2 prevScreenPosition = screenPosition - screenVelocity;
-
-	return clipspace_to_uv(prevScreenPosition);
-}
-
-float GetDisocclusion(float depth, float depthHistory)
-{
-	float lineardepthCurrent = compute_lineardepth(depth);
-	float lineardepthHistory = compute_lineardepth(depthHistory);
-
-	float disocclusion = 1.0
-		//* exp(-abs(1.0 - max(0.0, dot(normal, normalHistory))) * disocclusionNormalWeight) // Potential normal check if necessary
-		* exp(-abs(lineardepthHistory - lineardepthCurrent) / lineardepthCurrent * disocclusionDepthWeight);
-
-	return disocclusion;
-}
-
-float4 SamplePreviousColor(float2 prevUV, float2 size, float depth, out float disocclusion, out float2 prevUVSample)
-{
-	prevUVSample = prevUV;
-
-	float4 previousColor = texture_color_history.SampleLevel(sampler_linear_clamp, prevUVSample, 0);
-	float previousDepth = texture_depth_history.SampleLevel(sampler_point_clamp, prevUVSample, 0);
-
-	disocclusion = GetDisocclusion(depth, previousDepth);
-	if (disocclusion > disocclusionThreshold) // Good enough
-	{
-		return previousColor;
-	}
-
-	// Try to find the closest sample in the vicinity if we are not convinced of a disocclusion
-	if (disocclusion < disocclusionThreshold)
-	{
-		float2 closestUV = prevUVSample;
-		float2 dudv = rcp(size);
-
-		const int searchRadius = 1;
-		for (int y = -searchRadius; y <= searchRadius; y++)
-		{
-			for (int x = -searchRadius; x <= searchRadius; x++)
-			{
-				int2 offset = int2(x, y);
-				float2 sampleUV = prevUVSample + offset * dudv;
-
-				float samplePreviousDepth = texture_depth_history.SampleLevel(sampler_point_clamp, sampleUV, 0);
-
-				float weight = GetDisocclusion(depth, samplePreviousDepth);
-				if (weight > disocclusion)
-				{
-					disocclusion = weight;
-					closestUV = sampleUV;
-					prevUVSample = closestUV;
-				}
-			}
-		}
-
-		previousColor = texture_color_history.SampleLevel(sampler_linear_clamp, prevUVSample, 0);
-	}
-
-	// Bilinear interpolation on fallback - near edges
-	if (disocclusion < disocclusionThreshold)
-	{
-		float2 weight = frac(prevUVSample * size + 0.5);
-
-		// Bilinear weights
-		float weights[4] =
-		{
-			(1 - weight.x) * (1 - weight.y),
-			weight.x * (1 - weight.y),
-			(1 - weight.x) * weight.y,
-			weight.x * weight.y
-		};
-
-		float4 previousColorResult = 0;
-		float previousDepthResult = 0;
-		float weightSum = 0;
-
-		uint2 prevCoord = uint2(size * prevUVSample - 0.5);
-		uint2 offsets[4] = { uint2(0, 0), uint2(1, 0), uint2(0, 1), uint2(1, 1) };
-
-		for (uint i = 0; i < 4; i++)
-		{
-			uint2 sampleCoord = prevCoord + offsets[i];
-
-			previousColorResult += weights[i] * texture_color_history[sampleCoord];
-			previousDepthResult += weights[i] * texture_depth_history[sampleCoord];
-
-			weightSum += weights[i];
-		}
-
-		previousColorResult /= max(weightSum, 0.00001);
-		previousDepthResult /= max(weightSum, 0.00001);
-
-		previousColor = previousColorResult;
-		disocclusion = GetDisocclusion(depth, previousDepthResult);
-	}
-
-	disocclusion = disocclusion < disocclusionThreshold ? 0.0 : disocclusion;
-	return previousColor;
+	float4 p = mul(GetCamera().inverse_view_projection, float4(uv_to_clipspace(uv), depth, 1));
+	float4 previous = mul(GetCamera().previous_view_projection, p);
+	if (previous.w <= 0 || depth <= 0)
+		return fallback;
+	float2 delta = previous.xy / previous.w - uv_to_clipspace(uv);
+	delta -= GetCamera().temporalaa_jitter_prev - GetCamera().temporalaa_jitter;
+	return delta * float2(0.5, -0.5);
 }
 
 [numthreads(POSTPROCESS_BLOCKSIZE, POSTPROCESS_BLOCKSIZE, 1)]
 void main(uint3 Gid : SV_GroupID, uint3 GTid : SV_GroupThreadID, uint3 DTid : SV_DispatchThreadID)
 {
+	if (any(DTid.xy >= postprocess.resolution))
+		return;
+
+	const uint2 samplePixel = GetRaySamplePixel(DTid.xy, ssr_downscalefactor);
 	if ((uint) ssr_frame == 0)
 	{
 		output_color[DTid.xy] = texture_color_current[DTid.xy];
+		output_variance[DTid.xy] = texture_variance_current[DTid.xy];
 		return;
 	}
 
-	const float depth = texture_depth[DTid.xy * ssr_downscalefactor];
-	const half roughness = texture_normal_roughness[DTid.xy * ssr_downscalefactor].b;
+	const float depth = texture_depth[samplePixel];
+	const half roughness = texture_normal_roughness[samplePixel].b;
 
 	if (!NeedReflection(roughness, depth, ssr_roughness_cutoff))
 	{
@@ -151,86 +50,86 @@ void main(uint3 Gid : SV_GroupID, uint3 GTid : SV_GroupThreadID, uint3 DTid : SV
 		return;
 	}
 
-	// Welford's online algorithm:
-	//  https://en.wikipedia.org/wiki/Algorithms_for_calculating_variance
-
-	float4 m1 = 0.0;
-	float4 m2 = 0.0;
-	for (int x = -1; x <= 1; x++)
+	float4 current = texture_color_current[DTid.xy];
+	float variance = texture_variance_current[DTid.xy];
+	float2 uv = (samplePixel + 0.5) * GetCamera().internal_resolution_rcp;
+	float2 velocity = texture_velocity[samplePixel];
+	float2 reflected = ReflectionMotion(uv, texture_reprojectionDepth[DTid.xy], velocity);
+	float2 motion = lerp(reflected, velocity, smoothstep(0.05, 0.4, roughness));
+	float2 pixelMotion = motion * GetInternalResolution() / ssr_downscalefactor;
+	float2 prevCoord = DTid.xy + pixelMotion;
+	float3 P = reconstruct_position(uv, depth);
+	float prevZ = mul(GetCamera().previous_view, float4(P, 1)).z;
+	float4 history = 0;
+	float oldVariance = 0, confidence = 0;
+	if (prevZ > 0 && all(prevCoord >= -0.5) && all(prevCoord < postprocess.resolution - 0.5))
 	{
-		for (int y = -1; y <= 1; y++)
+		int2 base = int2(floor(prevCoord));
+		float2 fraction = frac(prevCoord);
+		// Reject disoccluded taps before interpolating history.
+		[unroll]
+		for (int i = 0; i < 4; ++i)
 		{
-			int2 offset = int2(x, y);
-			int2 coord = DTid.xy + offset;
+			int2 offset = int2(i & 1, i >> 1);
+			int2 tap = base + offset;
+			if (any(uint2(tap) >= postprocess.resolution))
+				continue;
 
-			float4 sampleColor = texture_color_current[coord];
-
-			m1 += sampleColor;
-			m2 += sampleColor * sampleColor;
+			float2 weights = lerp(1 - fraction, fraction, float2(offset));
+			uint2 pixel = GetRaySamplePixel(tap, ssr_downscalefactor);
+			float oldDepth = texture_depth_history[pixel];
+			float weight = weights.x * weights.y;
+			weight *= oldDepth > 0 ? saturate(1 - abs(compute_lineardepth(oldDepth) - prevZ) / max(0.04 * prevZ, 0.0001)) : 0;
+			history += texture_color_history[tap] * weight;
+			oldVariance += texture_variance_history[tap] * weight;
+			confidence += weight;
 		}
 	}
-
-	float4 mean = m1 / 9.0;
-	float4 variance = (m2 / 9.0) - (mean * mean);
-	float4 stddev = sqrt(max(variance, 0.0f));
-
-	// Secondary reprojection based on ray lengths:
-	//	https://www.ea.com/seed/news/seed-dd18-presentation-slides-raytracing (Slide 45)
-
-	float2 velocity = texture_velocity[DTid.xy * ssr_downscalefactor];
-	float reprojectionDepth = texture_reprojectionDepth[DTid.xy];
-
-	float2 uv = (DTid.xy + 0.5f) * postprocess.resolution_rcp;
-
-	float2 prevUVVelocity = uv + velocity;
-	float2 prevUVReflectionHit = CalculateReprojectionBuffer(uv, reprojectionDepth);
-
-	float4 previousColorVelocity = texture_color_history.SampleLevel(sampler_linear_clamp, prevUVVelocity, 0);
-	float4 previousColorReflectionHit = texture_color_history.SampleLevel(sampler_linear_clamp, prevUVReflectionHit, 0);
-
-	float previousDistanceVelocity = abs(Luminance(previousColorVelocity.rgb) - Luminance(mean.rgb));
-	float previousDistanceReflectionHit = abs(Luminance(previousColorReflectionHit.rgb) - Luminance(mean.rgb));
-
-	float2 prevUV = previousDistanceVelocity < previousDistanceReflectionHit ? prevUVVelocity : prevUVReflectionHit;
-
-	float disocclusion = 0.0;
-	float2 prevUVSample = 0.0;
-	float4 previousColor = SamplePreviousColor(prevUV, postprocess.resolution, depth, disocclusion, prevUVSample);
-
-	float4 currentColor = texture_color_current[DTid.xy];
-	float4 resultColor = currentColor;
-
-	// Disocclusion fallback: color
-	if (disocclusion > disocclusionThreshold && is_saturated(prevUVSample))
+	if (confidence > 0.05)
 	{
-		// Color box clamp
-		float4 colorMin = mean - temporalScale * stddev;
-		float4 colorMax = mean + temporalScale * stddev;
-		previousColor = clamp(previousColor, colorMin, colorMax);
-
-		resultColor = lerp(currentColor, previousColor, temporalResponse);
+		history /= confidence;
+		oldVariance /= confidence;
+		float4 mean = 0, second = 0;
+		float4 adjacent = 0;
+		[unroll]
+		for (int j = 0; j < 9; ++j)
+		{
+			int2 tap = int2(DTid.xy) + int2(j % 3, j / 3) - 1;
+			float4 color = texture_color_current[clamp(tap, 0, int2(postprocess.resolution) - 1)];
+			if ((j & 1) != 0)
+				adjacent += color;
+			mean += color;
+			second += color * color;
+		}
+		mean /= 9;
+		float gloss = 1 - smoothstep(0.05, 0.3, roughness);
+		float moving = saturate(length(pixelMotion) * 0.5);
+		float4 extent = sqrt(max(0, second / 9 - mean * mean)) * lerp(2.0, 1.0, moving);
+		// A single frame can contain no samples of a nearby emitter.
+		// Preserve the expected noise range of rough reflections.
+		float sigma = sqrt(max(0, oldVariance + variance));
+		extent.rgb = max(extent.rgb, (1 - gloss) * sigma * (1 - 0.6 * moving));
+		history = clamp(history, mean - extent, mean + extent);
+		// Even a perfect mirror contains subpixel edges. Accumulate while
+		// static, but reject stale high-contrast detail on animated hits.
+		// Limit the subpixel step at moving mirror edges with a compact
+		// cross filter. Only filter where the four neighbors are valid.
+		if (roughness <= 0.05 && ssr_downscalefactor == 1 && adjacent.a >= 3.99)
+			current.rgb = lerp(current.rgb, adjacent.rgb * 0.25, 0.4);
+		float delta = abs(Luminance(current.rgb) - Luminance(history.rgb));
+		float change = saturate(delta / (0.05 + Luminance(current.rgb) + Luminance(history.rgb)));
+		float mirrorResponse = lerp(0.90, 0.12, max(moving, smoothstep(0.1, 0.8, change)));
+		// Reduce lag on low-variance glossy surfaces.
+		float roughResponse = lerp(0.88, 0.97, saturate(8 * sigma));
+		float response = lerp(roughResponse - 0.1 * moving, mirrorResponse, gloss);
+		// A trace texel can cover many new pixels when approaching a
+		// surface. Weight its history by the fraction of the old footprint
+		// still represented by this pixel, before it magnifies a noisy ray.
+		float area = GetCamera().IsOrtho() ? 1 : sqr(saturate(compute_lineardepth(depth) / prevZ));
+		response *= saturate(confidence * 2) * lerp(area, 1, gloss);
+		current = lerp(current, history, response);
+		variance = lerp(variance, oldVariance, response);
 	}
-#if 0 // Debug
-	else
-	{
-		resultColor = float4(1, 0, 0, 1);
-	}
-#endif
-
-	float currentVariance = texture_variance_current[DTid.xy];
-	float varianceResponse = varianceTemporalResponse;
-
-	// Disocclusion fallback: variance
-	if (disocclusion < disocclusionThreshold || !is_saturated(prevUVSample))
-	{
-		// Apply white for variance on occlusion. This helps to hide artifacts from temporal
-		varianceResponse = 0.0f;
-		currentVariance = 1.0f;
-	}
-
-	float previousVariance = texture_variance_history.SampleLevel(sampler_linear_clamp, prevUVSample, 0);
-	float resultVariance = lerp(currentVariance, previousVariance, varianceResponse);
-
-	output_color[DTid.xy] = max(0, resultColor);
-	output_variance[DTid.xy] = max(0, resultVariance);
+	output_color[DTid.xy] = max(0, current);
+	output_variance[DTid.xy] = max(0, variance);
 }

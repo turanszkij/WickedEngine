@@ -228,7 +228,8 @@ float ValidateHit(float3 hit, float hitDepth, float2 prevHitUV)
 void main(uint3 Gid : SV_GroupID, uint3 GTid : SV_GroupThreadID)
 {
 	const uint2 pixel = GetReflectionIndirectDispatchCoord(Gid, GTid, tiles, ssr_downscalefactor);
-	const float2 uv = (pixel + 0.5f) * postprocess.resolution_rcp;
+	if (any(pixel >= postprocess.resolution))
+		return;
 
 #ifdef SSR_EARLYEXIT
 
@@ -238,15 +239,11 @@ void main(uint3 Gid : SV_GroupID, uint3 GTid : SV_GroupThreadID)
 
 #else
 
-	// This is necessary for accurate upscaling. This is so we don't reuse the same half-res pixels
-	uint2 screenJitter = floor(blue_noise(uint2(0, 0)).xy * ssr_downscalefactor);
-	uint2 jitterPixel = screenJitter + pixel * ssr_downscalefactor;
-	float2 jitterUV = (screenJitter + pixel + 0.5f) * postprocess.resolution_rcp;
+	const uint2 samplePixel = GetRaySamplePixel(pixel, ssr_downscalefactor);
+	const float2 uv = (samplePixel + 0.5f) * GetCamera().internal_resolution_rcp;
+	const float depth = texture_depth[samplePixel];
 
-	// Due to HiZ tracing, the tracing and the pass components must match depth.
-	float depth = texture_depth_hierarchy[screenJitter + pixel].r;
-
-	const half3 normal_roughness = texture_normal_roughness[jitterPixel].rgb;
+	const half3 normal_roughness = texture_normal_roughness[samplePixel].rgb;
 	half roughness = normal_roughness.b;
 
 	if (!NeedReflection(roughness, depth, ssr_roughness_cutoff))
@@ -258,7 +255,7 @@ void main(uint3 Gid : SV_GroupID, uint3 GTid : SV_GroupThreadID)
 	}
 
 	float3 N = decode_normal(normal_roughness.rg);
-	float3 P = reconstruct_position(jitterUV, depth);
+	float3 P = reconstruct_position(uv, depth);
 	float3 V = normalize(GetCamera().frustum_corners.screen_to_nearplane(uv) - P);
 
 	float4 H;
@@ -367,7 +364,7 @@ void main(uint3 Gid : SV_GroupID, uint3 GTid : SV_GroupThreadID)
 
 	if (validHit)
 	{
-		const float3 Phit = reconstruct_position(jitterUV, hit.z);
+		const float3 Phit = reconstruct_position(hit.xy, hit.z);
 		output_rayLengths[pixel] = distance(P, Phit);
 	}
 	else

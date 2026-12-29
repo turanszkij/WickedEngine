@@ -672,7 +672,9 @@ namespace wi::renderer
 		wi::graphics::Texture texture_spatial;
 		wi::graphics::Texture texture_spatial_variance;
 		wi::graphics::Texture texture_temporal[2];
-		wi::graphics::Texture texture_temporal_variance[2];
+		wi::graphics::Texture texture_history_metadata[2];
+		mutable wi::graphics::GPUBuffer emissive_samples;
+		mutable uint32_t emissive_batch_count = 0;
 	};
 	void CreateRTDiffuseResources(RTDiffuseResources& res, XMUINT2 resolution, PostProcessQuality quality = PostProcessQuality::Medium);
 	void Postprocess_RTDiffuse(
@@ -723,7 +725,8 @@ namespace wi::renderer
 		const wi::graphics::Texture& output,
 		wi::graphics::CommandList cmd,
 		float range = 1000.0f,
-		float roughnessCutoff = 0.5f
+		float roughnessCutoff = 0.5f,
+		const RTDiffuseResources* diffuse = nullptr
 	);
 	struct SSRResources
 	{

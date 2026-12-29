@@ -1549,17 +1549,6 @@ namespace wi
 				device->EventEnd(cmd);
 			}
 
-			if (getRaytracedReflectionEnabled() && rtSpecularGI.IsValid())
-			{
-				wi::renderer::Postprocess_RTReflection(
-					rtreflectionResources,
-					*scene,
-					rtSpecularGI,
-					cmd,
-					getRaytracedReflectionsRange(),
-					getReflectionRoughnessCutoff()
-				);
-			}
 			if (getRaytracedDiffuseEnabled() && rtDiffuseGI.IsValid())
 			{
 				wi::renderer::Postprocess_RTDiffuse(
@@ -1569,6 +1558,18 @@ namespace wi
 					cmd,
 					getRaytracedDiffuseRange(),
 					wi::renderer::GetSurfelGIEnabled() ? &rtDiffuseGI : nullptr
+				);
+			}
+			if (getRaytracedReflectionEnabled() && rtSpecularGI.IsValid())
+			{
+				wi::renderer::Postprocess_RTReflection(
+					rtreflectionResources,
+					*scene,
+					rtSpecularGI,
+					cmd,
+					getRaytracedReflectionsRange(),
+					getReflectionRoughnessCutoff(),
+					getRaytracedDiffuseEnabled() && rtDiffuseGI.IsValid() ? &rtdiffuseResources : nullptr
 				);
 			}
 			if (wi::renderer::GetVXGIEnabled())

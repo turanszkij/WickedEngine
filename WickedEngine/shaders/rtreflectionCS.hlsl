@@ -12,6 +12,7 @@
 #include "ShaderInterop_DDGI.h"
 
 PUSHCONSTANT(postprocess, PostProcess);
+#include "rtdiffuseHF.hlsli"
 
 RWTexture2D<float4> output_rayIndirectSpecular : register(u0);
 RWTexture2D<float4> output_rayDirectionPDF : register(u1);
@@ -25,19 +26,15 @@ struct RayPayload
 [numthreads(8, 4, 1)]
 void main(uint2 DTid : SV_DispatchThreadID)
 {
-	const float2 uv = ((float2)DTid.xy + 0.5) * postprocess.resolution_rcp;
+	if (any(DTid.xy >= postprocess.resolution))
+		return;
 
-	const float downsampleFactor = rtreflection_downscalefactor;
+	const uint2 samplePixel = GetRaySamplePixel(DTid.xy, rtreflection_downscalefactor);
+	const float2 uv = (samplePixel + 0.5f) * GetCamera().internal_resolution_rcp;
+	const float depth = texture_depth[samplePixel];
+	const float lineardepth = texture_lineardepth[samplePixel];
 
-	// This is necessary for accurate upscaling. This is so we don't reuse the same half-res pixels
-	uint2 screenJitter = floor(blue_noise(uint2(0, 0)).xy * downsampleFactor);
-	uint2 jitterPixel = screenJitter + DTid.xy * downsampleFactor;
-	float2 jitterUV = (screenJitter + DTid.xy + 0.5f) * postprocess.resolution_rcp;
-
-	const float depth = texture_depth.SampleLevel(sampler_linear_clamp, jitterUV, 0);
-	const float lineardepth = texture_lineardepth.SampleLevel(sampler_linear_clamp, jitterUV, 0);
-
-	const half3 normal_roughness = texture_normal_roughness[jitterPixel].rgb;
+	const half3 normal_roughness = texture_normal_roughness[samplePixel].rgb;
 	const half roughness = normal_roughness.b;
 
 	if (!NeedReflection(roughness, depth, rtreflection_roughness_cutoff))
@@ -49,17 +46,20 @@ void main(uint2 DTid : SV_DispatchThreadID)
 	}
 
 	const float3 N = decode_normal(normal_roughness.rg);
-	const float3 P = reconstruct_position(jitterUV, depth);
+	const float3 P = reconstruct_position(uv, depth);
 	const float3 V = normalize(GetCamera().frustum_corners.screen_to_nearplane(uv) - P); // ortho support
 
-	const float4 GGX = ReflectionDir_GGX(V, N, roughness, blue_noise(DTid.xy).xy);
+	// Rotate both dimensions independently to cover the full lobe.
+	const float2 xi = frac(texture_bluenoise[DTid.xy % 128].xy +
+		(GetFrame().frame_count & 1023u) * float2(0.569840296, 0.754877666));
+	const float4 GGX = ReflectionDir_GGX(V, N, roughness, xi);
 	const float3 R = GGX.xyz;
 	const float PDF = GGX.w;
 
 	RayDesc ray;
-	ray.TMin = 0.01;
+	ray.TMin = 0.001;
 	ray.TMax = rtreflection_range;
-	ray.Origin = P;
+	ray.Origin = P + N * 0.001;
 	ray.Direction = normalize(R);
 
 	RayPayload payload;
@@ -108,7 +108,7 @@ void main(uint2 DTid : SV_DispatchThreadID)
 		}
 	}
 
-	if (additive_dist.w <= q.CommittedRayT())
+	if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT || additive_dist.w <= q.CommittedRayT())
 	{
 		payload.data.xyz += max(0, additive_dist.xyz);
 	}
@@ -146,12 +146,12 @@ void main(uint2 DTid : SV_DispatchThreadID)
 		if (!surface.load(prim, q.CommittedTriangleBarycentrics()))
 			return;
 
-		surface.pixel = DTid.xy;
-		surface.screenUV = (surface.pixel + 0.5) * postprocess.resolution_rcp.xy;
+		surface.pixel = samplePixel;
+		surface.screenUV = uv;
 
 		if (surface.material.IsUnlit())
 		{
-			payload.data.xyz = surface.albedo + surface.emissiveColor;
+			payload.data.xyz += surface.albedo + surface.emissiveColor;
 		}
 		else
 		{
@@ -206,13 +206,30 @@ void main(uint2 DTid : SV_DispatchThreadID)
 				}
 			}
 
-			lighting.indirect.specular += max(0, EnvironmentReflection_Global(surface));
-			lighting.indirect.specular += surface.emissiveColor;
-
+			// A secondary hit can be fully enclosed. A global sky sample
+			// assumes unoccluded visibility even in a closed room. Use the
+			// local irradiance for the wide part of the reflected lobe.
+			float visibility = 0;
+			float3 env = max(0, EnvironmentReflection_Global(surface));
 			[branch]
 			if (GetScene().ddgi.probe_buffer >= 0)
 			{
-				lighting.indirect.diffuse = ddgi_sample_irradiance(surface.P, surface.N, surface.dominant_lightdir, surface.dominant_lightcolor);
+				// A nearby hit can be closer than the probe grid can resolve.
+				float3 cell = ddgi_cellsize();
+				float radius = min(0.25, 0.5 * min(cell.x, min(cell.y, cell.z)));
+				visibility = smoothstep(0, max(0.001, radius), q.CommittedRayT());
+				lighting.indirect.diffuse = visibility * ddgi_sample_irradiance(surface.P, surface.N, surface.dominant_lightdir, surface.dominant_lightcolor);
+				env = lerp(env, lighting.indirect.diffuse * surface.F, smoothstep(0.1, 0.5, surface.roughness));
+			}
+			lighting.indirect.specular += env;
+
+			float total = meshPower();
+			float gloss = 1 - smoothstep(0.2, 0.45, roughness);
+			if (gloss > 0 && total > 0 && visibility < 1 && !surface.IsGIApplied())
+			{
+				RNG rng;
+				rng.init(DTid, GetFrame().frame_count ^ 0x9E3779B9u);
+				secondaryMeshLighting(surface, total, 1 - visibility, gloss, rng, lighting);
 			}
 
 			float4 color = 0;
@@ -222,7 +239,7 @@ void main(uint2 DTid : SV_DispatchThreadID)
 		payload.data.w = q.CommittedRayT();
 	}
 
-	output_rayIndirectSpecular[DTid.xy] = float4(payload.data.xyz, 1);
+	output_rayIndirectSpecular[DTid.xy] = float4(clamp(payload.data.xyz, 0, 64512.0), 1);
 	output_rayDirectionPDF[DTid.xy] = float4(R, PDF);
 	output_rayLengths[DTid.xy] = payload.data.w;
 }
