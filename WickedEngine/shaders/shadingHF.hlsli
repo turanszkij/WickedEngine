@@ -202,6 +202,11 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 		}
 	}
 
+#if defined(SHADOW_MASK_ENABLED) && !defined(TRANSPARENT)
+	const bool use_shadow_mask = surface.IsReceiveShadow() && (GetFrame().options & OPTION_BIT_SHADOW_MASK) && (camera.options & SHADERCAMERA_OPTION_USE_SHADOW_MASK) && camera.texture_rtshadow_index >= 0;
+	const uint lights_first_item = lights().first_item();
+#endif // SHADOW_MASK_ENABLED && !TRANSPARENT
+
 	[branch]
 	if (!spotlights().empty())
 	{
@@ -210,38 +215,43 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 		for (uint bucket = iterator.first_bucket(); bucket <= iterator.last_bucket(); ++bucket)
 		{
 			uint bucket_bits = load_entitytile(camera, flatTileIndex + bucket);
-			bucket_bits = iterator.mask_entity(bucket, bucket_bits);
-			
+
 #ifndef SURFACE_LOAD_QUAD_DERIVATIVES
 			// Bucket scalarizer - Siggraph 2017 - Improved Culling [Michal Drobot]:
 			bucket_bits = WaveReadLaneFirst(WaveActiveBitOr(bucket_bits));
 #endif // SURFACE_LOAD_QUAD_DERIVATIVES
+
+			bucket_bits = iterator.mask_entity(bucket, bucket_bits);
 
 			[loop]
 			while (bucket_bits != 0)
 			{
 				// Retrieve global entity index from local bucket, then remove bit from local bucket:
 				const uint bucket_bit_index = firstbitlow(bucket_bits);
-				bucket_bits ^= 1u << bucket_bit_index;
-				
+				bucket_bits &= bucket_bits - 1;
+
 				const uint entity_index = bucket * 32 + bucket_bit_index;
 				ShaderEntity light = load_entity(entity_index);
+
+				if ((light.layerMask & surface.layerMask) == 0)
+					continue;
 
 				half shadow_mask = 1;
 #if defined(SHADOW_MASK_ENABLED) && !defined(TRANSPARENT)
 				[branch]
-				if (light.IsCastingShadow() && (GetFrame().options & OPTION_BIT_SHADOW_MASK) && (camera.options & SHADERCAMERA_OPTION_USE_SHADOW_MASK) && camera.texture_rtshadow_index >= 0)
+				if (use_shadow_mask && light.IsCastingShadow())
 				{
-					uint shadow_index = entity_index - lights().first_item();
+					const uint shadow_index = entity_index - lights_first_item;
 					if (shadow_index < 16)
 					{
 						shadow_mask = bindless_textures2DArray_half4[descriptor_index(camera.texture_rtshadow_index)][uint3(surface.pixel, shadow_index)].r;
+						if (shadow_mask <= 0.001 && surface.sss.a <= 1)
+							continue;
 					}
 				}
 #endif // SHADOW_MASK_ENABLED && !TRANSPARENT
 
 				light_spot(light, surface, lighting, shadow_mask);
-
 			}
 		}
 	}
@@ -254,42 +264,48 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 		for (uint bucket = iterator.first_bucket(); bucket <= iterator.last_bucket(); ++bucket)
 		{
 			uint bucket_bits = load_entitytile(camera, flatTileIndex + bucket);
-			bucket_bits = iterator.mask_entity(bucket, bucket_bits);
-			
+
 #ifndef SURFACE_LOAD_QUAD_DERIVATIVES
 			// Bucket scalarizer - Siggraph 2017 - Improved Culling [Michal Drobot]:
 			bucket_bits = WaveReadLaneFirst(WaveActiveBitOr(bucket_bits));
 #endif // SURFACE_LOAD_QUAD_DERIVATIVES
+
+			bucket_bits = iterator.mask_entity(bucket, bucket_bits);
 
 			[loop]
 			while (bucket_bits != 0)
 			{
 				// Retrieve global entity index from local bucket, then remove bit from local bucket:
 				const uint bucket_bit_index = firstbitlow(bucket_bits);
-				bucket_bits ^= 1u << bucket_bit_index;
-				
+				bucket_bits &= bucket_bits - 1;
+
 				const uint entity_index = bucket * 32 + bucket_bit_index;
 				ShaderEntity light = load_entity(entity_index);
+
+				if ((light.layerMask & surface.layerMask) == 0)
+					continue;
 
 				half shadow_mask = 1;
 #if defined(SHADOW_MASK_ENABLED) && !defined(TRANSPARENT)
 				[branch]
-				if (light.IsCastingShadow() && (GetFrame().options & OPTION_BIT_SHADOW_MASK) && (camera.options & SHADERCAMERA_OPTION_USE_SHADOW_MASK) && camera.texture_rtshadow_index >= 0)
+				if (use_shadow_mask && light.IsCastingShadow())
 				{
-					uint shadow_index = entity_index - lights().first_item();
+					const uint shadow_index = entity_index - lights_first_item;
 					if (shadow_index < 16)
 					{
 						shadow_mask = bindless_textures2DArray_half4[descriptor_index(camera.texture_rtshadow_index)][uint3(surface.pixel, shadow_index)].r;
+						if (shadow_mask <= 0.001 && surface.sss.a <= 1)
+							continue;
 					}
 				}
 #endif // SHADOW_MASK_ENABLED && !TRANSPARENT
 
 				light_point(light, surface, lighting, shadow_mask);
-
 			}
 		}
 	}
 
+#ifndef DISABLE_AREA_LIGHTS
 	[branch]
 	if (!rectlights().empty())
 	{
@@ -298,41 +314,47 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 		for (uint bucket = iterator.first_bucket(); bucket <= iterator.last_bucket(); ++bucket)
 		{
 			uint bucket_bits = load_entitytile(camera, flatTileIndex + bucket);
-			bucket_bits = iterator.mask_entity(bucket, bucket_bits);
-			
+
 #ifndef SURFACE_LOAD_QUAD_DERIVATIVES
 			// Bucket scalarizer - Siggraph 2017 - Improved Culling [Michal Drobot]:
 			bucket_bits = WaveReadLaneFirst(WaveActiveBitOr(bucket_bits));
 #endif // SURFACE_LOAD_QUAD_DERIVATIVES
+
+			bucket_bits = iterator.mask_entity(bucket, bucket_bits);
 
 			[loop]
 			while (bucket_bits != 0)
 			{
 				// Retrieve global entity index from local bucket, then remove bit from local bucket:
 				const uint bucket_bit_index = firstbitlow(bucket_bits);
-				bucket_bits ^= 1u << bucket_bit_index;
-				
+				bucket_bits &= bucket_bits - 1;
+
 				const uint entity_index = bucket * 32 + bucket_bit_index;
 				ShaderEntity light = load_entity(entity_index);
+
+				if ((light.layerMask & surface.layerMask) == 0)
+					continue;
 
 				half shadow_mask = 1;
 #if defined(SHADOW_MASK_ENABLED) && !defined(TRANSPARENT)
 				[branch]
-				if (light.IsCastingShadow() && (GetFrame().options & OPTION_BIT_SHADOW_MASK) && (camera.options & SHADERCAMERA_OPTION_USE_SHADOW_MASK) && camera.texture_rtshadow_index >= 0)
+				if (use_shadow_mask && light.IsCastingShadow())
 				{
-					uint shadow_index = entity_index - lights().first_item();
+					const uint shadow_index = entity_index - lights_first_item;
 					if (shadow_index < 16)
 					{
 						shadow_mask = bindless_textures2DArray_half4[descriptor_index(camera.texture_rtshadow_index)][uint3(surface.pixel, shadow_index)].r;
+						if (shadow_mask <= 0.001 && surface.sss.a <= 1)
+							continue;
 					}
 				}
 #endif // SHADOW_MASK_ENABLED && !TRANSPARENT
 
 				light_rect(light, surface, lighting, shadow_mask);
-
 			}
 		}
 	}
+#endif // DISABLE_AREA_LIGHTS
 
 	// Capsule shadows and capsule reflection blockers:
 	[branch]
