@@ -322,7 +322,6 @@ wi::vector<ShaderEntry> shaders = {
 	{"oceanSurfaceVS", wi::graphics::ShaderStage::VS },
 	{"objectVS_debug", wi::graphics::ShaderStage::VS },
 	{"objectVS_voxelizer", wi::graphics::ShaderStage::VS },
-	{"objectVS_quadOverdraw", wi::graphics::ShaderStage::VS },
 	{"lensFlareVS", wi::graphics::ShaderStage::VS },
 	{"impostorVS", wi::graphics::ShaderStage::VS },
 	{"forceFieldPointVisualizerVS", wi::graphics::ShaderStage::VS },

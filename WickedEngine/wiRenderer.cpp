@@ -469,6 +469,7 @@ SHADERTYPE GetMSTYPE(RENDERPASS renderPass, bool tessellation, bool alphatest, b
 	switch (renderPass)
 	{
 	case RENDERPASS_MAIN:
+	case RENDERPASS_QUADOVERDRAW:
 		realMS = MSTYPE_OBJECT;
 		break;
 	case RENDERPASS_PREPASS:
@@ -566,7 +567,14 @@ SHADERTYPE GetVSTYPE(RENDERPASS renderPass, bool tessellation, bool alphatest, b
 		realVS = VSTYPE_VOXELIZER;
 		break;
 	case RENDERPASS_QUADOVERDRAW:
-		realVS = VSTYPE_OBJECT_QUADOVERDRAW;
+		if (tessellation)
+		{
+			realVS = VSTYPE_OBJECT_COMMON_TESSELLATION;
+		}
+		else
+		{
+			realVS = VSTYPE_OBJECT_COMMON;
+		}
 		break;
 	case RENDERPASS_RAINBLOCKER:
 		realVS = VSTYPE_SHADOW;
@@ -605,6 +613,7 @@ SHADERTYPE GetHSTYPE(RENDERPASS renderPass, bool tessellation, bool alphatest)
 		case RENDERPASS_PREPASS_DEPTHONLY:
 			return HSTYPE_OBJECT_PREPASS;
 		case RENDERPASS_MAIN:
+		case RENDERPASS_QUADOVERDRAW:
 			return HSTYPE_OBJECT;
 			break;
 		default:
@@ -624,6 +633,7 @@ SHADERTYPE GetDSTYPE(RENDERPASS renderPass, bool tessellation, bool alphatest)
 		case RENDERPASS_PREPASS_DEPTHONLY:
 			return DSTYPE_OBJECT_PREPASS;
 		case RENDERPASS_MAIN:
+		case RENDERPASS_QUADOVERDRAW:
 			return DSTYPE_OBJECT;
 		default:
 			break;
@@ -945,10 +955,6 @@ void LoadShaders()
 
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) {
 		LoadShader(ShaderStage::VS, shaders[VSTYPE_OBJECT_DEBUG], "objectVS_debug.cso");
-		});
-
-	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) {
-		LoadShader(ShaderStage::VS, shaders[VSTYPE_OBJECT_QUADOVERDRAW], "objectVS_quadOverdraw.cso");
 		});
 
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) {
@@ -2032,7 +2038,7 @@ void LoadShaders()
 						{
 							for (uint32_t tessellation = 0; tessellation <= 1; ++tessellation)
 							{
-								if (tessellation && renderPass > RENDERPASS_PREPASS_DEPTHONLY)
+								if (tessellation && renderPass > RENDERPASS_PREPASS_DEPTHONLY && renderPass != RENDERPASS_QUADOVERDRAW)
 									continue;
 								for (uint32_t alphatest = 0; alphatest <= 1; ++alphatest)
 								{
@@ -2166,6 +2172,21 @@ void LoadShaders()
 										break;
 									case RENDERPASS_VOXELIZE:
 										desc.rs = &rasterizers[RSTYPE_VOXELIZE];
+										break;
+									case RENDERPASS_QUADOVERDRAW:
+										switch ((CullMode)cullMode)
+										{
+										default:
+										case CullMode::BACK:
+											desc.rs = &rasterizers[RSTYPE_QUADOVERDRAW_FRONT];
+											break;
+										case CullMode::NONE:
+											desc.rs = &rasterizers[RSTYPE_QUADOVERDRAW_DOUBLESIDED];
+											break;
+										case CullMode::FRONT:
+											desc.rs = &rasterizers[RSTYPE_QUADOVERDRAW_BACK];
+											break;
+										}
 										break;
 									default:
 										switch ((CullMode)cullMode)
@@ -2460,6 +2481,14 @@ void SetUpStates()
 	rs.antialiased_line_enable = false;
 	rs.conservative_rasterization_enable = false;
 	rasterizers[RSTYPE_BACK] = rs;
+
+	// Conservative rasterization variants used by the half-resolution quad overdraw pass:
+	rasterizers[RSTYPE_QUADOVERDRAW_FRONT] = rasterizers[RSTYPE_FRONT];
+	rasterizers[RSTYPE_QUADOVERDRAW_FRONT].conservative_rasterization_enable = true;
+	rasterizers[RSTYPE_QUADOVERDRAW_BACK] = rasterizers[RSTYPE_BACK];
+	rasterizers[RSTYPE_QUADOVERDRAW_BACK].conservative_rasterization_enable = true;
+	rasterizers[RSTYPE_QUADOVERDRAW_DOUBLESIDED] = rasterizers[RSTYPE_DOUBLESIDED];
+	rasterizers[RSTYPE_QUADOVERDRAW_DOUBLESIDED].conservative_rasterization_enable = true;
 
 	rs.fill_mode = FillMode::SOLID;
 	rs.cull_mode = CullMode::NONE;
@@ -3266,7 +3295,7 @@ void RenderMeshes(
 	const bool wireframe = wireframe_overlay || (IsWireRender() && GetWireframeMode() != WIREFRAME_OVERLAY);
 	const bool shadowRendering = renderPass == RENDERPASS_SHADOW;
 	const bool stencil_usage = renderPass == RENDERPASS_PREPASS || (renderPass == RENDERPASS_MAIN && (flags & DRAWSCENE_TRANSPARENT));
-	const bool mesh_shader = IsMeshShaderAllowed() && (renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY || renderPass == RENDERPASS_MAIN || renderPass == RENDERPASS_SHADOW || renderPass == RENDERPASS_RAINBLOCKER);
+	const bool mesh_shader = IsMeshShaderAllowed() && (renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY || renderPass == RENDERPASS_MAIN || renderPass == RENDERPASS_SHADOW || renderPass == RENDERPASS_RAINBLOCKER || renderPass == RENDERPASS_QUADOVERDRAW);
 	const bool shading_rate_usage = (renderPass == RENDERPASS_MAIN || renderPass == RENDERPASS_ENVMAPCAPTURE) && device->CheckCapability(GraphicsDeviceCapability::VARIABLE_RATE_SHADING);
 
 	// Pre-allocate space for all the instances in GPU-buffer:

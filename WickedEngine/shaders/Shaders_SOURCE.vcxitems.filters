@@ -581,9 +581,6 @@
     <FxCompile Include="$(MSBuildThisFileDirectory)objectVS_voxelizer.hlsl">
       <Filter>VS</Filter>
     </FxCompile>
-    <FxCompile Include="$(MSBuildThisFileDirectory)objectVS_quadOverdraw.hlsl">
-      <Filter>VS</Filter>
-    </FxCompile>
     <FxCompile Include="$(MSBuildThisFileDirectory)objectVS_common.hlsl">
       <Filter>VS</Filter>
     </FxCompile>
