@@ -561,9 +561,6 @@ SHADERTYPE GetVSTYPE(RENDERPASS renderPass, bool tessellation, bool alphatest, b
 			}
 		}
 		break;
-	case RENDERPASS_VOXELIZE:
-		realVS = VSTYPE_VOXELIZER;
-		break;
 	case RENDERPASS_RAINBLOCKER:
 		realVS = VSTYPE_SHADOW;
 		break;
@@ -572,24 +569,6 @@ SHADERTYPE GetVSTYPE(RENDERPASS renderPass, bool tessellation, bool alphatest, b
 	}
 
 	return realVS;
-}
-SHADERTYPE GetGSTYPE(RENDERPASS renderPass, bool alphatest, bool transparent)
-{
-	SHADERTYPE realGS = SHADERTYPE_COUNT;
-
-	switch (renderPass)
-	{
-#ifdef VOXELIZATION_GEOMETRY_SHADER_ENABLED
-	case RENDERPASS_VOXELIZE:
-		realGS = GSTYPE_VOXELIZER;
-		break;
-#endif // VOXELIZATION_GEOMETRY_SHADER_ENABLED
-
-	default:
-		break;
-	}
-
-	return realGS;
 }
 SHADERTYPE GetHSTYPE(RENDERPASS renderPass, bool tessellation, bool alphatest)
 {
@@ -672,9 +651,6 @@ SHADERTYPE GetPSTYPE(RENDERPASS renderPass, bool tessellation, bool alphatest, b
 				realPS = SHADERTYPE_COUNT;
 			}
 		}
-		break;
-	case RENDERPASS_VOXELIZE:
-		realPS = PSTYPE_VOXELIZER;
 		break;
 	default:
 		break;
@@ -988,7 +964,6 @@ void LoadShaders()
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::VS, shaders[VSTYPE_SPHERE], "sphereVS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::VS, shaders[VSTYPE_OCCLUDEE], "occludeeVS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::VS, shaders[VSTYPE_SKY], "skyVS.cso"); });
-	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::VS, shaders[VSTYPE_VOXELIZER], "objectVS_voxelizer.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::VS, shaders[VSTYPE_VOXEL], "voxelVS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::VS, shaders[VSTYPE_FORCEFIELDVISUALIZER_POINT], "forceFieldPointVisualizerVS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::VS, shaders[VSTYPE_FORCEFIELDVISUALIZER_PLANE], "forceFieldPlaneVisualizerVS.cso"); });
@@ -1034,7 +1009,6 @@ void LoadShaders()
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_SUN], "sunPS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_SHADOW_ALPHATEST], "shadowPS_alphatest.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_SHADOW_TRANSPARENT], "shadowPS_transparent.cso"); });
-	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_VOXELIZER], "objectPS_voxelizer.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_FORCEFIELDVISUALIZER], "forceFieldVisualizerPS.cso"); });
 
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_RAYTRACE_DEBUGBVH], "raytrace_debugbvhPS.cso"); });
@@ -1055,7 +1029,6 @@ void LoadShaders()
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_POSTPROCESS_MESH_BLEND], "mesh_blendPS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_VOID], "voidPS.cso"); });
 
-	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::GS, shaders[GSTYPE_VOXELIZER], "objectGS_voxelizer.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::GS, shaders[GSTYPE_VOXEL], "voxelGS.cso"); });
 
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_LUMINANCE_PASS1], "luminancePass1CS.cso"); });
@@ -1068,6 +1041,9 @@ void LoadShaders()
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_LIGHTCULLING_ADVANCED_DEBUG], "lightCullingCS.cso", ShaderModel::SM_6_0, { "ADVANCED", "DEBUG" }); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_RESOLVEMSAADEPTHSTENCIL], "resolveMSAADepthStencilCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_VXGI_OFFSETPREV], "vxgi_offsetprevCS.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_VXGI_VOXELIZE], "vxgi_voxelizeCS.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_VXGI_INDIRECTPREPARE], "vxgi_indirectprepareCS.cso"); });
+	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_VXGI_VOXELIZE_LARGE], "vxgi_voxelize_largeCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_VXGI_TEMPORAL], "vxgi_temporalCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_VXGI_SDF_JUMPFLOOD], "vxgi_sdf_jumpfloodCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_VXGI_RESOLVE_DIFFUSE], "vxgi_resolve_diffuseCS.cso"); });
@@ -1428,7 +1404,6 @@ void LoadShaders()
 		});
 	wi::jobsystem::Dispatch(ctx, RENDERPASS_COUNT, 1, [](wi::jobsystem::JobArgs args) {
 		const bool impostorRequest =
-			args.jobIndex != RENDERPASS_VOXELIZE &&
 			args.jobIndex != RENDERPASS_ENVMAPCAPTURE;
 		if (!impostorRequest)
 		{
@@ -2012,7 +1987,7 @@ void LoadShaders()
 								for (uint32_t alphatest = 0; alphatest <= 1; ++alphatest)
 								{
 									const bool transparency = blendMode != BLENDMODE_OPAQUE;
-									if ((renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY || renderPass == RENDERPASS_RAINBLOCKER || renderPass == RENDERPASS_VOXELIZE) && transparency)
+									if ((renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY || renderPass == RENDERPASS_RAINBLOCKER) && transparency)
 										continue;
 									if (cullMode == (uint32_t)CullMode::FRONT && !transparency)
 										continue;
@@ -2037,7 +2012,6 @@ void LoadShaders()
 										SHADERTYPE realVS = GetVSTYPE((RENDERPASS)renderPass, tessellation, alphatest, transparency);
 										SHADERTYPE realHS = GetHSTYPE((RENDERPASS)renderPass, tessellation, alphatest);
 										SHADERTYPE realDS = GetDSTYPE((RENDERPASS)renderPass, tessellation, alphatest);
-										SHADERTYPE realGS = GetGSTYPE((RENDERPASS)renderPass, alphatest, transparency);
 
 										if (tessellation && (realHS == SHADERTYPE_COUNT || realDS == SHADERTYPE_COUNT))
 											continue;
@@ -2045,7 +2019,6 @@ void LoadShaders()
 										desc.vs = realVS < SHADERTYPE_COUNT ? &shaders[realVS] : nullptr;
 										desc.hs = realHS < SHADERTYPE_COUNT ? &shaders[realHS] : nullptr;
 										desc.ds = realDS < SHADERTYPE_COUNT ? &shaders[realDS] : nullptr;
-										desc.gs = realGS < SHADERTYPE_COUNT ? &shaders[realGS] : nullptr;
 									}
 
 									SHADERTYPE realPS = GetPSTYPE((RENDERPASS)renderPass, tessellation, alphatest, transparency, (MaterialComponent::SHADERTYPE)shaderType, mesh_shader);
@@ -2114,9 +2087,6 @@ void LoadShaders()
 									case RENDERPASS_ENVMAPCAPTURE:
 										desc.dss = &depthStencils[DSSTYPE_ENVMAP];
 										break;
-									case RENDERPASS_VOXELIZE:
-										desc.dss = &depthStencils[DSSTYPE_DEPTHDISABLED];
-										break;
 									case RENDERPASS_PREPASS_DEPTHONLY:
 									case RENDERPASS_RAINBLOCKER:
 										desc.dss = &depthStencils[DSSTYPE_SHADOW];
@@ -2137,9 +2107,6 @@ void LoadShaders()
 									{
 									case RENDERPASS_SHADOW:
 										desc.rs = &rasterizers[cullMode == (int)CullMode::NONE ? RSTYPE_SHADOW_DOUBLESIDED : RSTYPE_SHADOW];
-										break;
-									case RENDERPASS_VOXELIZE:
-										desc.rs = &rasterizers[RSTYPE_VOXELIZE];
 										break;
 									default:
 										switch ((CullMode)cullMode)
@@ -2458,27 +2425,6 @@ void SetUpStates()
 	rs.antialiased_line_enable = false;
 	rs.conservative_rasterization_enable = false;
 	rasterizers[RSTYPE_SKY] = rs;
-
-	rs.fill_mode = FillMode::SOLID;
-	rs.cull_mode = CullMode::NONE;
-	rs.front_counter_clockwise = true;
-	rs.depth_bias = 0;
-	rs.depth_bias_clamp = 0;
-	rs.slope_scaled_depth_bias = 0;
-	rs.depth_clip_enable = true;
-	rs.multisample_enable = false;
-	rs.antialiased_line_enable = false;
-#ifdef VOXELIZATION_CONSERVATIVE_RASTERIZATION_ENABLED
-	if (device->CheckCapability(GraphicsDeviceCapability::CONSERVATIVE_RASTERIZATION))
-	{
-		rs.conservative_rasterization_enable = true;
-	}
-	else
-#endif // VOXELIZATION_CONSERVATIVE_RASTERIZATION_ENABLED
-	{
-		rs.forced_sample_count = 8;
-	}
-	rasterizers[RSTYPE_VOXELIZE] = rs;
 
 
 	rs = rasterizers[RSTYPE_DOUBLESIDED];
@@ -3197,10 +3143,9 @@ void Workaround(const int bug , CommandList cmd)
 		//PE: This bug only happen on some nvidia cards ?
 		//PE: https://github.com/turanszkij/WickedEngine/issues/450#issuecomment-1143647323
 
-		//PE: We MUST use RENDERPASS_VOXELIZE (DSSTYPE_DEPTHDISABLED) or it will not work ?
 		wi::jobsystem::Wait(object_pso_job_ctx);
 		ObjectRenderingVariant variant = {};
-		variant.bits.renderpass = RENDERPASS_VOXELIZE;
+		variant.bits.renderpass = RENDERPASS_MAIN;
 		variant.bits.blendmode = BLENDMODE_OPAQUE;
 		variant.bits.sample_count = 1;
 		const PipelineState* pso = GetObjectPSO(variant);
@@ -3290,14 +3235,12 @@ void RenderMeshes(
 		//	Normally it's used for primitiveID generation, so it would be only used in PREPASS
 		//	PREPASS_DEPTHONLY doesn't use separate shader variants, so it will also use provoking index buffer
 		//	RENDERPASS_MAIN requires it to fix depth mismatch only on Intel GPU between prepass and color passes
-		//	RENDERPASS_VOXELIZE only needs it because it uses common layout, currently it's easier to fix here
 		//	tessellation requires it to match same primitive order between prepass and color pass to have exact same tessellation
 		const bool provokingIBRequired =
 			!wireframe && (
 				renderPass == RENDERPASS_PREPASS ||
 				renderPass == RENDERPASS_PREPASS_DEPTHONLY ||
 				renderPass == RENDERPASS_MAIN ||
-				renderPass == RENDERPASS_VOXELIZE ||
 				tessellatorRequested
 			);
 
@@ -3393,7 +3336,7 @@ void RenderMeshes(
 					{
 						variant.bits.shadertype = material.shaderType;
 					}
-					variant.bits.blendmode = (renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY || renderPass == RENDERPASS_RAINBLOCKER || renderPass == RENDERPASS_VOXELIZE) ? BLENDMODE_OPAQUE : material.GetBlendMode();
+					variant.bits.blendmode = (renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY || renderPass == RENDERPASS_RAINBLOCKER) ? BLENDMODE_OPAQUE : material.GetBlendMode();
 					variant.bits.cullmode = (mesh.IsDoubleSided() || material.IsDoubleSided() || (shadowRendering && mesh.IsDoubleSidedShadow())) ? (uint32_t)CullMode::NONE : (uint32_t)CullMode::BACK;
 					variant.bits.tessellation = tessellatorRequested;
 					variant.bits.alphatest = (renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY || renderPass == RENDERPASS_SHADOW) ? alphatestRequested : 0;
@@ -10359,16 +10302,16 @@ void VXGI_Voxelize(
 	AABB bbox;
 	bbox.createFromHalfWidth(clipmap.center, clipmap.extents);
 
-	renderQueue.init();
+	bool has_objects = false;
 	for (size_t i = 0; i < scene.aabb_objects.size(); ++i)
 	{
-		const AABB& aabb = scene.aabb_objects[i];
-		if (bbox.intersects(aabb))
+		if (bbox.intersects(scene.aabb_objects[i]))
 		{
 			const ObjectComponent& object = scene.objects[i];
 			if (object.IsRenderable() && (scene.vxgi.clipmap_to_update < (VXGI_CLIPMAP_COUNT - object.cascadeMask)))
 			{
-				renderQueue.add(object.mesh_index, uint32_t(i), 0, object.sort_bits);
+				has_objects = true;
+				break;
 			}
 		}
 	}
@@ -10378,7 +10321,7 @@ void VXGI_Voxelize(
 		device->EventBegin("Pre Clear", cmd);
 		{
 			GPUBarrier barriers[] = {
-				GPUBarrier::Image(&scene.vxgi.render_atomic, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Buffer(&scene.vxgi.render_atomic, ResourceState::SHADER_RESOURCE_COMPUTE, ResourceState::UNORDERED_ACCESS),
 				GPUBarrier::Image(&scene.vxgi.prev_radiance, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
 				GPUBarrier::Image(&scene.vxgi.radiance, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
 				GPUBarrier::Image(&scene.vxgi.sdf, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
@@ -10395,7 +10338,7 @@ void VXGI_Voxelize(
 
 		{
 			GPUBarrier barriers[] = {
-				GPUBarrier::Image(&scene.vxgi.render_atomic, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
+				GPUBarrier::Buffer(&scene.vxgi.render_atomic, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE_COMPUTE),
 				GPUBarrier::Image(&scene.vxgi.prev_radiance, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
 				GPUBarrier::Image(&scene.vxgi.radiance, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
 				GPUBarrier::Image(&scene.vxgi.sdf, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
@@ -10406,7 +10349,7 @@ void VXGI_Voxelize(
 		device->EventEnd(cmd);
 	}
 
-	if (!renderQueue.empty() && scene.vxgi.radiance.IsValid())
+	if (has_objects && scene.vxgi.radiance.IsValid())
 	{
 		BindCommonResources(cmd);
 
@@ -10418,7 +10361,9 @@ void VXGI_Voxelize(
 		{
 			{
 				GPUBarrier barriers[] = {
-					GPUBarrier::Image(&scene.vxgi.render_atomic, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
+					GPUBarrier::Buffer(&scene.vxgi.render_atomic, ResourceState::SHADER_RESOURCE_COMPUTE, ResourceState::UNORDERED_ACCESS),
+					GPUBarrier::Buffer(&scene.vxgi.tile_buffer, ResourceState::SHADER_RESOURCE_COMPUTE, ResourceState::UNORDERED_ACCESS),
+					GPUBarrier::Buffer(&scene.vxgi.indirect_buffer, ResourceState::INDIRECT_ARGUMENT, ResourceState::UNORDERED_ACCESS),
 					GPUBarrier::Image(&scene.vxgi.prev_radiance, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
 					GPUBarrier::Image(&scene.vxgi.sdf, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
 					GPUBarrier::Image(&scene.vxgi.sdf_temp, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
@@ -10427,6 +10372,7 @@ void VXGI_Voxelize(
 			}
 			device->EventBegin("Atomic Clear", cmd);
 			device->ClearUAV(&scene.vxgi.render_atomic, 0, cmd);
+			device->ClearUAV(&scene.vxgi.indirect_buffer, 0, cmd);
 			device->EventEnd(cmd);
 
 			device->EventBegin("Offset Previous Voxels", cmd);
@@ -10441,6 +10387,7 @@ void VXGI_Voxelize(
 			{
 				GPUBarrier barriers[] = {
 					GPUBarrier::Memory(&scene.vxgi.render_atomic),
+					GPUBarrier::Memory(&scene.vxgi.indirect_buffer),
 					GPUBarrier::Image(&scene.vxgi.prev_radiance, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
 					GPUBarrier::Image(&scene.vxgi.radiance, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
 				};
@@ -10448,34 +10395,104 @@ void VXGI_Voxelize(
 			}
 		}
 
+		// Pass 1: Compute voxelize small triangles & classify large triangles into 8x8 tiles
 		{
-			device->EventBegin("Voxelize", cmd);
+			device->EventBegin("Voxelize (Compute Pass 1)", cmd);
 
-			Viewport vp;
-			vp.width = (float)scene.vxgi.res;
-			vp.height = (float)scene.vxgi.res;
-			device->BindViewports(1, &vp, cmd);
+			device->BindComputeShader(&shaders[CSTYPE_VXGI_VOXELIZE], cmd);
+			const GPUResource* uavs[] = {
+				&scene.vxgi.render_atomic,
+				&scene.vxgi.tile_buffer,
+				&scene.vxgi.indirect_buffer,
+			};
+			device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
 
-			device->BindResource(&scene.vxgi.prev_radiance, 0, cmd);
-			device->BindUAV(&scene.vxgi.render_atomic, 0, cmd);
-
-			device->RenderPassBegin(nullptr, 0, cmd, RenderPassFlags::ALLOW_UAV_WRITES);
-#ifdef VOXELIZATION_GEOMETRY_SHADER_ENABLED
-			const uint32_t frustum_count = 1; // axis will be selected by geometry shader
-#else
-			const uint32_t frustum_count = 3; // just used to replicate 3 times for main axes, but not with real frustums
-#endif // VOXELIZATION_GEOMETRY_SHADER_ENABLED
-			RenderMeshes(vis, renderQueue, RENDERPASS_VOXELIZE, FILTER_OPAQUE, cmd, 0, frustum_count);
-			device->RenderPassEnd(cmd);
-
+			for (size_t i = 0; i < scene.aabb_objects.size(); ++i)
 			{
-				GPUBarrier barriers[] = {
-					GPUBarrier::Image(&scene.vxgi.render_atomic, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
-				};
-				device->Barrier(barriers, arraysize(barriers), cmd);
+				if (!bbox.intersects(scene.aabb_objects[i]))
+					continue;
+
+				const ObjectComponent& object = scene.objects[i];
+				if (!object.IsRenderable() || (scene.vxgi.clipmap_to_update >= (VXGI_CLIPMAP_COUNT - object.cascadeMask)))
+					continue;
+				if (object.mesh_index >= scene.meshes.GetCount())
+					continue;
+
+				const MeshComponent& mesh = scene.meshes[object.mesh_index];
+				if (!mesh.generalBuffer.IsValid())
+					continue;
+
+				uint32_t first_subset = 0;
+				uint32_t last_subset = 0;
+				mesh.GetLODSubsetRange(object.lod, first_subset, last_subset);
+				for (uint32_t subsetIndex = first_subset; subsetIndex < last_subset; ++subsetIndex)
+				{
+					const MeshComponent::MeshSubset& subset = mesh.subsets[subsetIndex];
+					if (subset.indexCount == 0 || subset.materialIndex >= scene.materials.GetCount())
+						continue;
+					const MaterialComponent& material = scene.materials[subset.materialIndex];
+					if ((material.GetFilterMask() & FILTER_OPAQUE) == 0)
+						continue;
+
+					const uint32_t triCount = subset.indexCount / 3;
+					if (triCount == 0)
+						continue;
+
+					VXGIVoxelizerPushConstants push;
+					push.instanceIndex = (uint32_t)i;
+					push.geometryIndex = mesh.geometryOffset + subsetIndex;
+
+					const uint32_t totalGroups = (triCount + VXGI_VOXELIZE_GROUPSIZE - 1) / VXGI_VOXELIZE_GROUPSIZE;
+					for (uint32_t groupOffset = 0; groupOffset < totalGroups; )
+					{
+						const uint32_t batchGroups = std::min(totalGroups - groupOffset, 65535u);
+						push.primitiveOffset = groupOffset * VXGI_VOXELIZE_GROUPSIZE;
+						device->PushConstants(&push, sizeof(push), cmd);
+						device->Dispatch(batchGroups, 1, 1, cmd);
+						groupOffset += batchGroups;
+					}
+				}
 			}
 
 			device->EventEnd(cmd);
+		}
+
+		// Indirect prepare for large triangle tiles
+		{
+			GPUBarrier barriers[] = {
+				GPUBarrier::Memory(&scene.vxgi.indirect_buffer),
+				GPUBarrier::Buffer(&scene.vxgi.tile_buffer, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE_COMPUTE),
+			};
+			device->Barrier(barriers, arraysize(barriers), cmd);
+
+			device->EventBegin("Voxelize (Indirect Prepare)", cmd);
+			device->BindComputeShader(&shaders[CSTYPE_VXGI_INDIRECTPREPARE], cmd);
+			device->BindUAV(&scene.vxgi.indirect_buffer, 0, cmd);
+			device->Dispatch(1, 1, 1, cmd);
+			device->EventEnd(cmd);
+		}
+
+		// Pass 2: DispatchIndirect over large triangle 8x8 tiles
+		{
+			GPUBarrier barriers[] = {
+				GPUBarrier::Buffer(&scene.vxgi.indirect_buffer, ResourceState::UNORDERED_ACCESS, ResourceState::INDIRECT_ARGUMENT),
+				GPUBarrier::Memory(&scene.vxgi.render_atomic),
+			};
+			device->Barrier(barriers, arraysize(barriers), cmd);
+
+			device->EventBegin("Voxelize (Large Triangles Indirect)", cmd);
+			device->BindComputeShader(&shaders[CSTYPE_VXGI_VOXELIZE_LARGE], cmd);
+			device->BindResource(&scene.vxgi.tile_buffer, 0, cmd);
+			device->BindUAV(&scene.vxgi.render_atomic, 0, cmd);
+			device->DispatchIndirect(&scene.vxgi.indirect_buffer, 0, cmd);
+			device->EventEnd(cmd);
+
+			{
+				GPUBarrier barriers2[] = {
+					GPUBarrier::Buffer(&scene.vxgi.render_atomic, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE_COMPUTE),
+				};
+				device->Barrier(barriers2, arraysize(barriers2), cmd);
+			}
 		}
 
 		{

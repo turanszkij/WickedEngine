@@ -225,7 +225,9 @@ namespace wi::scene
 
 			wi::graphics::Texture radiance;
 			wi::graphics::Texture prev_radiance;
-			wi::graphics::Texture render_atomic;
+			wi::graphics::GPUBuffer render_atomic;
+			wi::graphics::GPUBuffer tile_buffer;
+			wi::graphics::GPUBuffer indirect_buffer;
 			wi::graphics::Texture sdf;
 			wi::graphics::Texture sdf_temp;
 			mutable bool pre_clear = true;

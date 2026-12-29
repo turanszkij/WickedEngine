@@ -947,6 +947,11 @@ namespace wi
 				);
 			}
 
+			if (wi::renderer::GetVXGIEnabled() && getSceneUpdateEnabled())
+			{
+				wi::renderer::VXGI_Voxelize(visibility_main, cmd);
+			}
+
 		});
 
 		static const uint32_t drawscene_flags =
@@ -1321,15 +1326,6 @@ namespace wi
 			device->WaitCommandList(cmd, cmd_prepareframe_async); // shadow map waits for UpdateRenderDataAsync (particle-shadowmap interaction)
 			wi::jobsystem::Execute(ctx, [this, cmd](wi::jobsystem::JobArgs args) {
 				wi::renderer::DrawShadowmaps(visibility_main, cmd);
-			});
-		}
-
-		if (wi::renderer::GetVXGIEnabled() && getSceneUpdateEnabled())
-		{
-			cmd = device->BeginCommandList();
-			device->WaitCommandList(cmd, cmd_prepareframe_async);
-			wi::jobsystem::Execute(ctx, [cmd, this](wi::jobsystem::JobArgs args) {
-				wi::renderer::VXGI_Voxelize(visibility_main, cmd);
 			});
 		}
 

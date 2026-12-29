@@ -6,63 +6,130 @@
 #include "volumetricCloudsHF.hlsli"
 
 Texture3D<half4> input_previous_radiance : register(t0);
-Texture3D<uint> input_render_atomic : register(t1);
+StructuredBuffer<uint> input_render_atomic : register(t1);
 
 RWTexture3D<float4> output_radiance : register(u0);
 RWTexture3D<float> output_sdf : register(u1);
 
 static const float blend_speed = 0.5;
+static const float3 aniso_face_normals[6] = {
+	float3(1, 0, 0),
+	float3(-1, 0, 0),
+	float3(0, 1, 0),
+	float3(0, -1, 0),
+	float3(0, 0, 1),
+	float3(0, 0, -1),
+};
 
 [numthreads(8, 8, 8)]
 void main(uint3 DTid : SV_DispatchThreadID)
 {
 	float4 aniso_colors[6];
 
+	const uint res = GetFrame().vxgi.resolution;
 	VoxelClipMap clipmap = GetFrame().vxgi.clipmaps[g_xVoxelizer.clipmap_index];
-	float sdf = clipmap.voxelSize * 2 * GetFrame().vxgi.resolution;
+	float sdf = clipmap.voxelSize * 2 * res;
+	const float3 P = GetFrame().vxgi.clipmap_to_world((DTid + 0.5) * GetFrame().vxgi.resolution_rcp, clipmap);
 
 	for (uint i = 0; i < 6 + DIFFUSE_CONE_COUNT; ++i)
 	{
-		uint3 src = DTid;
-		src.x += i * GetFrame().vxgi.resolution;
-
-		uint3 dst = src;
-		dst.y += g_xVoxelizer.clipmap_index * GetFrame().vxgi.resolution;
+		uint3 dst = DTid;
+		dst.x += i * res;
+		dst.y += g_xVoxelizer.clipmap_index * res;
 
 		half4 radiance = 0;
 		if (i < 6)
 		{
-			src.z *= VOXELIZATION_CHANNEL_COUNT;
-			uint count = input_render_atomic[src + uint3(0, 0, VOXELIZATION_CHANNEL_FRAGMENT_COUNTER)];
+			uint base = vxgi_atomic_offset(DTid, i, res);
+			uint count = input_render_atomic[base + VOXELIZATION_CHANNEL_FRAGMENT_COUNTER];
 			if (count > 0)
 			{
 				half4 baseColor = 0;
-				half3 selfRadiance = 0;
-				half3 N = 0;
-				baseColor.r = UnpackVoxelChannel(input_render_atomic[src + uint3(0, 0, VOXELIZATION_CHANNEL_BASECOLOR_R)]);
-				baseColor.g = UnpackVoxelChannel(input_render_atomic[src + uint3(0, 0, VOXELIZATION_CHANNEL_BASECOLOR_G)]);
-				baseColor.b = UnpackVoxelChannel(input_render_atomic[src + uint3(0, 0, VOXELIZATION_CHANNEL_BASECOLOR_B)]);
-				baseColor.a = UnpackVoxelChannel(input_render_atomic[src + uint3(0, 0, VOXELIZATION_CHANNEL_BASECOLOR_A)]);
+				half3 emissive = 0;
+				float3 N = 0;
+				baseColor.r = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_R]);
+				baseColor.g = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_G]);
+				baseColor.b = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_B]);
+				baseColor.a = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_A]);
 				baseColor /= count;
-				selfRadiance.r = UnpackVoxelChannel(input_render_atomic[src + uint3(0, 0, VOXELIZATION_CHANNEL_SELFRADIANCE_R)]);
-				selfRadiance.g = UnpackVoxelChannel(input_render_atomic[src + uint3(0, 0, VOXELIZATION_CHANNEL_SELFRADIANCE_G)]);
-				selfRadiance.b = UnpackVoxelChannel(input_render_atomic[src + uint3(0, 0, VOXELIZATION_CHANNEL_SELFRADIANCE_B)]);
-				selfRadiance /= count;
-				N.r = UnpackVoxelChannel(input_render_atomic[src + uint3(0, 0, VOXELIZATION_CHANNEL_NORMAL_R)]);
-				N.g = UnpackVoxelChannel(input_render_atomic[src + uint3(0, 0, VOXELIZATION_CHANNEL_NORMAL_G)]);
-				N /= count;
-				N = decode_oct(N.rg * 2 - 1);
+				emissive.r = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_EMISSIVE_R]);
+				emissive.g = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_EMISSIVE_G]);
+				emissive.b = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_EMISSIVE_B]);
+				emissive /= count;
+				N.x = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_NORMAL_X]);
+				N.y = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_NORMAL_Y]);
+				N.z = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_NORMAL_Z]);
+				N = (N / count) * 2 - 1;
+				N = any(N) ? normalize(N) : aniso_face_normals[i];
 
 				radiance = baseColor;
 
-				// Voxel indirect lighting. The self-emitted radiance (direct
-				// light
-				// + emissive) was precomputed at voxelization time, so here we
-				//   only add the indirect bounce (albedo * indirect).
-				float3 P = GetFrame().vxgi.clipmap_to_world((DTid + 0.5) * GetFrame().vxgi.resolution_rcp, clipmap);
+				// Direct lighting evaluated once per occupied voxel face (avoids per-fragment shading & shadow overdraw):
+				Lighting lighting;
+				lighting.create(0, 0, 0, 0);
+
+				Surface surface;
+				surface.init();
+				surface.P = P + N * clipmap.voxelSize; // bias to lit face of voxel to avoid self-shadowing
+				surface.N = N;
+				surface.update();
+
+				[branch]
+				if (!directional_lights().empty())
+				{
+					ShaderEntityIterator iterator = directional_lights();
+					for (uint entity_index = iterator.first_item(); entity_index < iterator.end_item(); ++entity_index)
+					{
+						ShaderEntity light = load_entity(entity_index);
+						if (light.IsStaticLight())
+							continue;
+						light_directional(light, surface, lighting);
+					}
+				}
+
+				[branch]
+				if (!spotlights().empty())
+				{
+					ShaderEntityIterator iterator = spotlights();
+					for (uint entity_index = iterator.first_item(); entity_index < iterator.end_item(); ++entity_index)
+					{
+						ShaderEntity light = load_entity(entity_index);
+						if (light.IsStaticLight())
+							continue;
+						light_spot(light, surface, lighting);
+					}
+				}
+
+				[branch]
+				if (!pointlights().empty())
+				{
+					ShaderEntityIterator iterator = pointlights();
+					for (uint entity_index = iterator.first_item(); entity_index < iterator.end_item(); ++entity_index)
+					{
+						ShaderEntity light = load_entity(entity_index);
+						if (light.IsStaticLight())
+							continue;
+						light_point(light, surface, lighting);
+					}
+				}
+
+				[branch]
+				if (!rectlights().empty())
+				{
+					ShaderEntityIterator iterator = rectlights();
+					for (uint entity_index = iterator.first_item(); entity_index < iterator.end_item(); ++entity_index)
+					{
+						ShaderEntity light = load_entity(entity_index);
+						if (light.IsStaticLight())
+							continue;
+						light_rect(light, surface, lighting);
+					}
+				}
+
+				// Voxel indirect lighting (recursive multi-bounce):
 				half4 trace = ConeTraceDiffuse(input_previous_radiance, P, N, g_xVoxelizer.clipmap_index);
 				half3 indirect = trace.rgb + GetAmbient(N) * (1 - trace.a);
-				radiance.rgb = baseColor.rgb * indirect * 0.95 + selfRadiance;
+				radiance.rgb = baseColor.rgb * (lighting.direct.diffuse / PI + indirect * 0.95) + emissive;
 			}
 
 			if (radiance.a > 0)

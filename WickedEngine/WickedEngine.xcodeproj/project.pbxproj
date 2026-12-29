@@ -539,7 +539,6 @@
 		1ED5778B2F0115B40032621C /* objectDS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectDS.hlsl; sourceTree = "<group>"; };
 		1ED5778C2F0115B40032621C /* objectDS_prepass.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectDS_prepass.hlsl; sourceTree = "<group>"; };
 		1ED5778E2F0115B40032621C /* objectDS_simple.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectDS_simple.hlsl; sourceTree = "<group>"; };
-		1ED5778F2F0115B40032621C /* objectGS_voxelizer.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectGS_voxelizer.hlsl; sourceTree = "<group>"; };
 		1ED577902F0115B40032621C /* objectHF.hlsli */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectHF.hlsli; sourceTree = "<group>"; };
 		1ED577912F0115B40032621C /* objectHF_mesh_shading.hlsli */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectHF_mesh_shading.hlsli; sourceTree = "<group>"; };
 		1ED577922F0115B40032621C /* objectHF_tessellation.hlsli */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectHF_tessellation.hlsli; sourceTree = "<group>"; };
@@ -558,7 +557,6 @@
 		1ED577A02F0115B40032621C /* objectPS_prepass_alphatest.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectPS_prepass_alphatest.hlsl; sourceTree = "<group>"; };
 		1ED577A22F0115B40032621C /* objectPS_prepass_depthonly_alphatest.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectPS_prepass_depthonly_alphatest.hlsl; sourceTree = "<group>"; };
 		1ED577A32F0115B40032621C /* objectPS_simple.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectPS_simple.hlsl; sourceTree = "<group>"; };
-		1ED577A42F0115B40032621C /* objectPS_voxelizer.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectPS_voxelizer.hlsl; sourceTree = "<group>"; };
 		1ED577A52F0115B40032621C /* objectVS_common.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectVS_common.hlsl; sourceTree = "<group>"; };
 		1ED577A62F0115B40032621C /* objectVS_common_tessellation.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectVS_common_tessellation.hlsl; sourceTree = "<group>"; };
 		1ED577A72F0115B40032621C /* objectVS_debug.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectVS_debug.hlsl; sourceTree = "<group>"; };
@@ -567,7 +565,6 @@
 		1ED577AB2F0115B40032621C /* objectVS_prepass_tessellation.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectVS_prepass_tessellation.hlsl; sourceTree = "<group>"; };
 		1ED577AC2F0115B40032621C /* objectVS_simple.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectVS_simple.hlsl; sourceTree = "<group>"; };
 		1ED577AD2F0115B40032621C /* objectVS_simple_tessellation.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectVS_simple_tessellation.hlsl; sourceTree = "<group>"; };
-		1ED577AE2F0115B40032621C /* objectVS_voxelizer.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectVS_voxelizer.hlsl; sourceTree = "<group>"; };
 		1ED577AF2F0115B40032621C /* occludeeVS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = occludeeVS.hlsl; sourceTree = "<group>"; };
 		1ED577B02F0115B40032621C /* oceanSimulatorCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = oceanSimulatorCS.hlsl; sourceTree = "<group>"; };
 		1ED577B12F0115B40032621C /* oceanSurfaceHF.hlsli */ = {isa = PBXFileReference; lastKnownFileType = text; path = oceanSurfaceHF.hlsli; sourceTree = "<group>"; };
@@ -738,6 +735,10 @@
 		1ED578582F0115B40032621C /* vxgi_resolve_specularCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vxgi_resolve_specularCS.hlsl; sourceTree = "<group>"; };
 		1ED578592F0115B40032621C /* vxgi_sdf_jumpfloodCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vxgi_sdf_jumpfloodCS.hlsl; sourceTree = "<group>"; };
 		1ED5785A2F0115B40032621C /* vxgi_temporalCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vxgi_temporalCS.hlsl; sourceTree = "<group>"; };
+		1ED5778F2F0115B40032621C /* vxgi_indirectprepareCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vxgi_indirectprepareCS.hlsl; sourceTree = "<group>"; };
+		1ED577A42F0115B40032621C /* vxgi_voxelizeCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vxgi_voxelizeCS.hlsl; sourceTree = "<group>"; };
+		1ED577AE2F0115B40032621C /* vxgi_voxelize_largeCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vxgi_voxelize_largeCS.hlsl; sourceTree = "<group>"; };
+		1ED5785F2F0115B40032621C /* vxgi_voxelizeHF.hlsli */ = {isa = PBXFileReference; lastKnownFileType = text; path = vxgi_voxelizeHF.hlsli; sourceTree = "<group>"; };
 		1ED5785B2F0115B40032621C /* waveeffectPS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = waveeffectPS.hlsl; sourceTree = "<group>"; };
 		1ED5785C2F0115B40032621C /* wetmap_updateCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = wetmap_updateCS.hlsl; sourceTree = "<group>"; };
 		1ED5785D2F0115B40032621C /* windCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = windCS.hlsl; sourceTree = "<group>"; };
@@ -1460,7 +1461,6 @@
 				1ED5778B2F0115B40032621C /* objectDS.hlsl */,
 				1ED5778C2F0115B40032621C /* objectDS_prepass.hlsl */,
 				1ED5778E2F0115B40032621C /* objectDS_simple.hlsl */,
-				1ED5778F2F0115B40032621C /* objectGS_voxelizer.hlsl */,
 				1ED577902F0115B40032621C /* objectHF.hlsli */,
 				1ED577912F0115B40032621C /* objectHF_mesh_shading.hlsli */,
 				1ED577922F0115B40032621C /* objectHF_tessellation.hlsli */,
@@ -1479,7 +1479,6 @@
 				1ED577A02F0115B40032621C /* objectPS_prepass_alphatest.hlsl */,
 				1ED577A22F0115B40032621C /* objectPS_prepass_depthonly_alphatest.hlsl */,
 				1ED577A32F0115B40032621C /* objectPS_simple.hlsl */,
-				1ED577A42F0115B40032621C /* objectPS_voxelizer.hlsl */,
 				1ED577A52F0115B40032621C /* objectVS_common.hlsl */,
 				1ED577A62F0115B40032621C /* objectVS_common_tessellation.hlsl */,
 				1ED577A72F0115B40032621C /* objectVS_debug.hlsl */,
@@ -1488,7 +1487,6 @@
 				1ED577AB2F0115B40032621C /* objectVS_prepass_tessellation.hlsl */,
 				1ED577AC2F0115B40032621C /* objectVS_simple.hlsl */,
 				1ED577AD2F0115B40032621C /* objectVS_simple_tessellation.hlsl */,
-				1ED577AE2F0115B40032621C /* objectVS_voxelizer.hlsl */,
 				1ED577AF2F0115B40032621C /* occludeeVS.hlsl */,
 				1ED577B02F0115B40032621C /* oceanSimulatorCS.hlsl */,
 				1ED577B12F0115B40032621C /* oceanSurfaceHF.hlsli */,
@@ -1659,6 +1657,10 @@
 				1ED578582F0115B40032621C /* vxgi_resolve_specularCS.hlsl */,
 				1ED578592F0115B40032621C /* vxgi_sdf_jumpfloodCS.hlsl */,
 				1ED5785A2F0115B40032621C /* vxgi_temporalCS.hlsl */,
+				1ED5778F2F0115B40032621C /* vxgi_indirectprepareCS.hlsl */,
+				1ED577A42F0115B40032621C /* vxgi_voxelizeCS.hlsl */,
+				1ED577AE2F0115B40032621C /* vxgi_voxelize_largeCS.hlsl */,
+				1ED5785F2F0115B40032621C /* vxgi_voxelizeHF.hlsli */,
 				1ED5785B2F0115B40032621C /* waveeffectPS.hlsl */,
 				1ED5785C2F0115B40032621C /* wetmap_updateCS.hlsl */,
 				1ED5785D2F0115B40032621C /* windCS.hlsl */,
