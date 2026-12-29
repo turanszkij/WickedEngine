@@ -43,25 +43,6 @@ float4 main(VertexToPixel input) : SV_Target
 	surface.V = V;
 	surface.pixel = input.pos.xy;
 
-#ifndef PREPASS
-#ifndef ENVMAPRENDERING
-#ifndef TRANSPARENT
-#ifndef CARTOON
-	[branch]
-	if (camera.texture_ao_index >= 0)
-	{
-		surface.occlusion *= bindless_textures_half4[descriptor_index(camera.texture_ao_index)].SampleLevel(sampler_linear_clamp, ScreenCoord, 0).r;
-	}
-	[branch]
-	if (camera.texture_ssgi_index >= 0)
-	{
-		surface.ssgi = bindless_textures[descriptor_index(camera.texture_ssgi_index)].SampleLevel(sampler_linear_clamp, ScreenCoord, 0).rgb;
-	}
-#endif // CARTOON
-#endif // TRANSPARENT
-#endif // ENVMAPRENDERING
-#endif // PREPASS
-
 	half wet = input.nor_wet.w;
 	if(wet > 0)
 	{

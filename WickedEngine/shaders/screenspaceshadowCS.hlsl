@@ -147,7 +147,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 					const float range2 = range * range;
 
 					[branch]
-					if (dist2 < range2)
+					if (dist2 > 0 && dist2 < range2)
 					{
 						const float3 Lunnormalized = L;
 						const float dist = sqrt(dist2);
@@ -179,7 +179,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 					const float range2 = range * range;
 
 					[branch]
-					if (dist2 < range2)
+					if (dist2 > 0 && dist2 < range2)
 					{
 						const float3 Lunnormalized = L;
 						const float dist = sqrt(dist2);
@@ -207,7 +207,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 					const float range2 = light.GetRange() * light.GetRange();
 
 					[branch]
-					if (dist2 < range2)
+					if (dist2 > 0 && dist2 < range2)
 					{
 						const float dist = sqrt(dist2);
 						L /= dist;

@@ -1,5 +1,7 @@
 #include "globals.hlsli"
 #include "stochasticSSRHF.hlsli"
+#include "lightingHF.hlsli"
+#include "ShaderInterop_DDGI.h"
 #include "ShaderInterop_Postprocess.h"
 
 PUSHCONSTANT(postprocess, PostProcess);
@@ -141,6 +143,29 @@ void main(uint2 Gid : SV_GroupID, uint groupIndex : SV_GroupIndex)
 	
 	result = max(0, result);
 	
-	output[pixel] = output[pixel] + float4(result, 1);
+	if (postprocess.params0.z > 0)
+	{
+		float3 base_gi = 0;
+		if (depth > 0)
+		{
+			[branch]
+			if (GetScene().ddgi.probe_buffer >= 0)
+			{
+				float3 P = reconstruct_position((pixel + 0.5) * GetCamera().internal_resolution_rcp, depth);
+				half3 dominant_lightdir = 0;
+				half3 dominant_lightcolor = 0;
+				base_gi = ddgi_sample_irradiance(P, N, dominant_lightdir, dominant_lightcolor);
+			}
+			else
+			{
+				base_gi = GetAmbient(N);
+			}
+		}
+		output[pixel] = float4(base_gi + result, 1);
+	}
+	else
+	{
+		output[pixel] = output[pixel] + float4(result, 0);
+	}
 	//output[pixel] = float4(curve.xxx, 1);
 }

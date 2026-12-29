@@ -122,30 +122,10 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 
 #ifndef TRANSPARENT
 	[branch]
-	if (!surface.IsGIApplied() && camera.texture_rtdiffuse_index >= 0)
+	if (!surface.IsGIApplied() && camera.texture_gi_diffuse_index >= 0)
 	{
-		lighting.indirect.diffuse = bindless_textures_half4[descriptor_index(camera.texture_rtdiffuse_index)][surface.pixel].rgb;
+		lighting.indirect.diffuse = bindless_textures_half4[descriptor_index(camera.texture_gi_diffuse_index)][surface.pixel].rgb;
 		surface.SetGIApplied(true);
-	}
-
-	[branch]
-	if (!surface.IsGIApplied() && (GetFrame().options & OPTION_BIT_SURFELGI_ENABLED) && camera.texture_surfelgi_index >= 0)
-	{
-		lighting.indirect.diffuse = bindless_textures_half4[descriptor_index(camera.texture_surfelgi_index)][surface.pixel].rgb;
-		surface.SetGIApplied(true);
-	}
-
-	[branch]
-	if (!surface.IsGIApplied() && camera.texture_vxgi_diffuse_index >= 0)
-	{
-		lighting.indirect.diffuse = bindless_textures_half4[descriptor_index(camera.texture_vxgi_diffuse_index)][surface.pixel].rgb;
-		surface.SetGIApplied(true);
-	}
-	[branch]
-	if (camera.texture_vxgi_specular_index >= 0)
-	{
-		half4 vxgi_specular = bindless_textures_half4[descriptor_index(camera.texture_vxgi_specular_index)][surface.pixel];
-		lighting.indirect.specular = vxgi_specular.rgb * surface.F + lighting.indirect.specular * (1 - vxgi_specular.a);
 	}
 #endif // TRANSPARENT
 
@@ -173,6 +153,30 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 		surface_to_light.create(surface, surface.dominant_lightdir);
 		lighting.indirect.specular += max(0, BRDF_GetSpecular(surface, surface_to_light) * (float3)surface.dominant_lightcolor); // casting dominant_lightcolor to float3 fixes DDGI color overblown in DX12 when sky is black, I don't know why!
 	}
+
+#ifndef TRANSPARENT
+#ifndef PREPASS
+#ifndef WATER
+#ifndef ENVMAPRENDERING
+#ifndef CARTOON
+	[branch]
+	if (camera.texture_ao_index >= 0)
+	{
+		surface.occlusion *= bindless_textures_half4[descriptor_index(camera.texture_ao_index)].SampleLevel(sampler_linear_clamp, (surface.pixel + 0.5) * camera.internal_resolution_rcp, 0).r;
+	}
+#ifndef DISABLE_ENVMAPS
+	[branch]
+	if (camera.texture_gi_specular_index >= 0)
+	{
+		half4 gi_specular = bindless_textures_half4[descriptor_index(camera.texture_gi_specular_index)][surface.pixel];
+		lighting.indirect.specular = gi_specular.rgb * surface.F + lighting.indirect.specular * (1 - gi_specular.a);
+	}
+#endif // DISABLE_ENVMAPS
+#endif // CARTOON
+#endif // ENVMAPRENDERING
+#endif // WATER
+#endif // PREPASS
+#endif // TRANSPARENT
 	
 	[branch]
 	if (!directional_lights().empty())

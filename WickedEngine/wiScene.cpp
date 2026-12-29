@@ -797,6 +797,20 @@ namespace wi::scene
 		// VXGI volume update:
 		//	Note: this is using camera that the scene is associated with
 		{
+			for (uint32_t i = 0; i < VXGI_CLIPMAP_COUNT; ++i)
+			{
+				VXGI::ClipMap& cm = vxgi.clipmaps[i];
+				if (cm.extents.x == 0 || cm.extents.y == 0 || cm.extents.z == 0)
+				{
+					cm.voxelsize = vxgi.clipmaps[0].voxelsize * (1u << i);
+					const float texelSize = cm.voxelsize * 2;
+					cm.center = XMFLOAT3(std::floor(camera.Eye.x / texelSize) * texelSize, std::floor(camera.Eye.y / texelSize) * texelSize, std::floor(camera.Eye.z / texelSize) * texelSize);
+					cm.offsetfromPrevFrame = XMINT3(0, 0, 0);
+					cm.extents = XMFLOAT3(vxgi.res * cm.voxelsize, vxgi.res * cm.voxelsize, vxgi.res * cm.voxelsize);
+					vxgi.pre_clear = true;
+				}
+			}
+
 			VXGI::ClipMap& clipmap = vxgi.clipmaps[vxgi.clipmap_to_update];
 			clipmap.voxelsize = vxgi.clipmaps[0].voxelsize * (1u << vxgi.clipmap_to_update);
 			const float texelSize = clipmap.voxelsize * 2;

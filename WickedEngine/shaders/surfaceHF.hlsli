@@ -121,7 +121,6 @@ struct Surface
 	float hit_depth;
 	half3 gi;
 	half3 bumpColor;
-	half3 ssgi;
 	half3 extinction;
 	half3 dominant_lightdir;
 	half3 dominant_lightcolor;
@@ -177,7 +176,6 @@ struct Surface
 		facenormal = 0;
 		gi = 0;
 		bumpColor = 0;
-		ssgi = 0;
 		extinction = 0;
 		dominant_lightdir = GetSunDirection() * half3(-1, 1, -1);
 		dominant_lightcolor = 0;

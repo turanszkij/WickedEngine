@@ -23,8 +23,8 @@ namespace wi
 		rtVelocity = {};
 		rtReflection = {};
 		rtReflection_render = {};
-		rtRaytracedDiffuse = {};
-		rtSSR = {};
+		rtDiffuseGI = {};
+		rtSpecularGI = {};
 		rtSceneCopy = {};
 		rtSceneCopy_tmp = {};
 		rtWaterRipple = {};
@@ -461,17 +461,49 @@ namespace wi
 		{
 			rtshadowResources.frame = 0;
 		}
-		if (!getSSREnabled() && !getRaytracedReflectionEnabled())
+		const bool diffuse_gi_needed =
+			getRaytracedDiffuseEnabled() ||
+			getSSGIEnabled() ||
+			wi::renderer::GetSurfelGIEnabled() ||
+			wi::renderer::GetVXGIEnabled();
+		if (diffuse_gi_needed)
 		{
-			rtSSR = {};
+			if ((!rtDiffuseGI.IsValid() || rtDiffuseGI.desc.width != internalResolution.x || rtDiffuseGI.desc.height != internalResolution.y) && internalResolution.x > 0 && internalResolution.y > 0)
+			{
+				TextureDesc desc;
+				desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
+				desc.format = Format::R11G11B10_FLOAT;
+				desc.width = internalResolution.x;
+				desc.height = internalResolution.y;
+				device->CreateTexture(&desc, nullptr, &rtDiffuseGI);
+				device->SetName(&rtDiffuseGI, "renderpath3D.rtDiffuseGI");
+			}
 		}
-		if (!getSSGIEnabled())
+		else
 		{
-			rtSSGI = {};
+			rtDiffuseGI = {};
 		}
-		if (!getRaytracedDiffuseEnabled())
+
+		const bool specular_gi_needed =
+			getRaytracedReflectionEnabled() ||
+			getSSREnabled() ||
+			(wi::renderer::GetVXGIEnabled() && wi::renderer::GetVXGIReflectionsEnabled());
+		if (specular_gi_needed)
 		{
-			rtRaytracedDiffuse = {};
+			if ((!rtSpecularGI.IsValid() || rtSpecularGI.desc.width != internalResolution.x || rtSpecularGI.desc.height != internalResolution.y) && internalResolution.x > 0 && internalResolution.y > 0)
+			{
+				TextureDesc desc;
+				desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
+				desc.format = Format::R16G16B16A16_FLOAT;
+				desc.width = internalResolution.x;
+				desc.height = internalResolution.y;
+				device->CreateTexture(&desc, nullptr, &rtSpecularGI);
+				device->SetName(&rtSpecularGI, "renderpath3D.rtSpecularGI");
+			}
+		}
+		else
+		{
+			rtSpecularGI = {};
 		}
 		if (getAO() == AO_DISABLED)
 		{
@@ -545,7 +577,7 @@ namespace wi
 		}
 		if (wi::renderer::GetSurfelGIEnabled())
 		{
-			if (!surfelGIResources.result.IsValid())
+			if (!surfelGIResources.IsValid())
 			{
 				wi::renderer::CreateSurfelGIResources(surfelGIResources, internalResolution);
 			}
@@ -744,8 +776,6 @@ namespace wi
 		camera->texture_refraction_index = device->GetDescriptorIndex(&rtSceneCopy, SubresourceType::SRV);
 		camera->texture_waterriples_index = device->GetDescriptorIndex(&rtWaterRipple, SubresourceType::SRV);
 		camera->texture_ao_index = device->GetDescriptorIndex(&rtAO, SubresourceType::SRV);
-		camera->texture_ssr_index = device->GetDescriptorIndex(&rtSSR, SubresourceType::SRV);
-		camera->texture_ssgi_index = device->GetDescriptorIndex(&rtSSGI, SubresourceType::SRV);
 		if (rtShadow.IsValid())
 		{
 			camera->shadercamera_options |= SHADERCAMERA_OPTION_USE_SHADOW_MASK;
@@ -755,17 +785,8 @@ namespace wi
 		{
 			camera->texture_rtshadow_index = device->GetDescriptorIndex(wi::texturehelper::getWhite(), SubresourceType::SRV); // AMD descriptor branching fix
 		}
-		camera->texture_rtdiffuse_index = device->GetDescriptorIndex(&rtRaytracedDiffuse, SubresourceType::SRV);
-		camera->texture_surfelgi_index = device->GetDescriptorIndex(&surfelGIResources.result, SubresourceType::SRV);
-		camera->texture_vxgi_diffuse_index = device->GetDescriptorIndex(&vxgiResources.diffuse, SubresourceType::SRV);
-		if (wi::renderer::GetVXGIReflectionsEnabled())
-		{
-			camera->texture_vxgi_specular_index = device->GetDescriptorIndex(&vxgiResources.specular, SubresourceType::SRV);
-		}
-		else
-		{
-			camera->texture_vxgi_specular_index = -1;
-		}
+		camera->texture_gi_diffuse_index = device->GetDescriptorIndex(&rtDiffuseGI, SubresourceType::SRV);
+		camera->texture_gi_specular_index = device->GetDescriptorIndex(&rtSpecularGI, SubresourceType::SRV);
 		camera->texture_reprojected_depth_index = device->GetDescriptorIndex(&reprojectedDepth, SubresourceType::SRV);
 
 		camera_reflection.canvas.init(*this);
@@ -787,13 +808,9 @@ namespace wi
 		camera_reflection.texture_refraction_index = -1;
 		camera_reflection.texture_waterriples_index = -1;
 		camera_reflection.texture_ao_index = -1;
-		camera_reflection.texture_ssr_index = -1;
-		camera_reflection.texture_ssgi_index = -1;
 		camera_reflection.texture_rtshadow_index = device->GetDescriptorIndex(wi::texturehelper::getWhite(), SubresourceType::SRV); // AMD descriptor branching fix
-		camera_reflection.texture_rtdiffuse_index = -1;
-		camera_reflection.texture_surfelgi_index = -1;
-		camera_reflection.texture_vxgi_diffuse_index = -1;
-		camera_reflection.texture_vxgi_specular_index = -1;
+		camera_reflection.texture_gi_diffuse_index = -1;
+		camera_reflection.texture_gi_specular_index = -1;
 		camera_reflection.texture_reprojected_depth_index = -1;
 
 		video_cmd = {};
@@ -1088,12 +1105,13 @@ namespace wi
 				);
 			}
 
-			if (wi::renderer::GetSurfelGIEnabled())
+			if (wi::renderer::GetSurfelGIEnabled() && rtDiffuseGI.IsValid())
 			{
 				wi::renderer::SurfelGI_Coverage(
 					surfelGIResources,
 					*scene,
 					depthBuffer_Copy,
+					rtDiffuseGI,
 					debugUAV,
 					cmd
 				);
@@ -1111,8 +1129,6 @@ namespace wi
 			}
 
 			RenderSSR(cmd);
-
-			RenderSSGI(cmd);
 
 			if (wi::renderer::GetWireframeMode() != wi::renderer::WIREFRAME_ONLY)
 			{
@@ -1311,6 +1327,7 @@ namespace wi
 		if (wi::renderer::GetVXGIEnabled() && getSceneUpdateEnabled())
 		{
 			cmd = device->BeginCommandList();
+			device->WaitCommandList(cmd, cmd_prepareframe_async);
 			wi::jobsystem::Execute(ctx, [cmd, this](wi::jobsystem::JobArgs args) {
 				wi::renderer::VXGI_Voxelize(visibility_main, cmd);
 			});
@@ -1471,36 +1488,43 @@ namespace wi
 				cmd
 			);
 
-			if (getRaytracedReflectionEnabled())
+			if (getRaytracedReflectionEnabled() && rtSpecularGI.IsValid())
 			{
 				wi::renderer::Postprocess_RTReflection(
 					rtreflectionResources,
 					*scene,
-					rtSSR,
+					rtSpecularGI,
 					cmd,
 					getRaytracedReflectionsRange(),
 					getReflectionRoughnessCutoff()
 				);
 			}
-			if (getRaytracedDiffuseEnabled())
+			if (getRaytracedDiffuseEnabled() && rtDiffuseGI.IsValid())
 			{
 				wi::renderer::Postprocess_RTDiffuse(
 					rtdiffuseResources,
 					*scene,
-					rtRaytracedDiffuse,
+					rtDiffuseGI,
 					cmd,
-					getRaytracedDiffuseRange()
+					getRaytracedDiffuseRange(),
+					wi::renderer::GetSurfelGIEnabled() ? &rtDiffuseGI : nullptr
 				);
 			}
 			if (wi::renderer::GetVXGIEnabled())
 			{
+				const Texture* vxgi_diffuse_out = (!getRaytracedDiffuseEnabled() && !wi::renderer::GetSurfelGIEnabled() && rtDiffuseGI.IsValid()) ? &rtDiffuseGI : nullptr;
+				const Texture* vxgi_specular_out = (!getRaytracedReflectionEnabled() && !getSSREnabled() && wi::renderer::GetVXGIReflectionsEnabled() && rtSpecularGI.IsValid()) ? &rtSpecularGI : nullptr;
 				wi::renderer::VXGI_Resolve(
 					vxgiResources,
 					*scene,
 					depthBuffer_Copy,
+					vxgi_diffuse_out,
+					vxgi_specular_out,
 					cmd
 				);
 			}
+
+			RenderSSGI(cmd);
 
 			const bool use_visibility_shading = visibility_shading_in_compute && getMSAASampleCount() == 1;
 			if (use_visibility_shading)
@@ -1955,12 +1979,12 @@ namespace wi
 	}
 	void RenderPath3D::RenderSSR(CommandList cmd) const
 	{
-		if (getSSREnabled() && !getRaytracedReflectionEnabled())
+		if (getSSREnabled() && !getRaytracedReflectionEnabled() && rtSpecularGI.IsValid())
 		{
 			wi::renderer::Postprocess_SSR(
 				ssrResources,
 				rtSceneCopy,
-				rtSSR,
+				rtSpecularGI,
 				cmd,
 				getReflectionRoughnessCutoff()
 			);
@@ -1968,16 +1992,22 @@ namespace wi
 	}
 	void RenderPath3D::RenderSSGI(CommandList cmd) const
 	{
-		if (getSSGIEnabled())
+		if (getSSGIEnabled() && rtDiffuseGI.IsValid())
 		{
+			const bool complement =
+				getRaytracedDiffuseEnabled() ||
+				wi::renderer::GetSurfelGIEnabled() ||
+				wi::renderer::GetVXGIEnabled();
+
 			wi::renderer::Postprocess_SSGI(
 				ssgiResources,
 				rtSceneCopy,
 				depthBuffer_Copy,
 				visibilityResources.texture_normal_roughness,
-				rtSSGI,
+				rtDiffuseGI,
 				cmd,
-				getSSGIDepthRejection()
+				getSSGIDepthRejection(),
+				complement
 			);
 		}
 	}
@@ -2975,19 +3005,9 @@ namespace wi
 
 		if (value)
 		{
-			GraphicsDevice* device = wi::graphics::GetDevice();
 			XMUINT2 internalResolution = GetInternalResolution();
 			if (internalResolution.x == 0 || internalResolution.y == 0)
 				return;
-
-			TextureDesc desc;
-			desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
-			desc.format = Format::R16G16B16A16_FLOAT;
-			desc.width = internalResolution.x;
-			desc.height = internalResolution.y;
-			desc.layout = ResourceState::SHADER_RESOURCE_COMPUTE;
-			device->CreateTexture(&desc, nullptr, &rtSSR);
-			device->SetName(&rtSSR, "renderpath3D.rtSSR");
 
 			wi::renderer::CreateSSRResources(ssrResources, internalResolution, ssrQuality);
 		}
@@ -3002,19 +3022,9 @@ namespace wi
 
 		if (value)
 		{
-			GraphicsDevice* device = wi::graphics::GetDevice();
 			XMUINT2 internalResolution = GetInternalResolution();
 			if (internalResolution.x == 0 || internalResolution.y == 0)
 				return;
-
-			TextureDesc desc;
-			desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
-			desc.format = Format::R16G16B16A16_FLOAT;
-			desc.width = internalResolution.x;
-			desc.height = internalResolution.y;
-			desc.layout = ResourceState::SHADER_RESOURCE_COMPUTE;
-			device->CreateTexture(&desc, nullptr, &rtSSGI);
-			device->SetName(&rtSSGI, "renderpath3D.rtSSGI");
 
 			wi::renderer::CreateSSGIResources(ssgiResources, internalResolution);
 		}
@@ -3029,18 +3039,9 @@ namespace wi
 
 		if (value)
 		{
-			GraphicsDevice* device = wi::graphics::GetDevice();
 			XMUINT2 internalResolution = GetInternalResolution();
 			if (internalResolution.x == 0 || internalResolution.y == 0)
 				return;
-
-			TextureDesc desc;
-			desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
-			desc.format = Format::R16G16B16A16_FLOAT;
-			desc.width = internalResolution.x;
-			desc.height = internalResolution.y;
-			device->CreateTexture(&desc, nullptr, &rtSSR);
-			device->SetName(&rtSSR, "renderpath3D.rtSSR");
 
 			wi::renderer::CreateRTReflectionResources(rtreflectionResources, internalResolution, raytracedReflectionsQuality);
 		}
@@ -3055,24 +3056,14 @@ namespace wi
 
 		if (value)
 		{
-			GraphicsDevice* device = wi::graphics::GetDevice();
 			XMUINT2 internalResolution = GetInternalResolution();
 			if (internalResolution.x == 0 || internalResolution.y == 0)
 				return;
-
-			TextureDesc desc;
-			desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
-			desc.format = Format::R16G16B16A16_FLOAT;
-			desc.width = internalResolution.x;
-			desc.height = internalResolution.y;
-			device->CreateTexture(&desc, nullptr, &rtRaytracedDiffuse);
-			device->SetName(&rtRaytracedDiffuse, "renderpath3D.rtRaytracedDiffuse");
 
 			wi::renderer::CreateRTDiffuseResources(rtdiffuseResources, internalResolution, raytracedDiffuseQuality);
 		}
 		else
 		{
-			rtRaytracedDiffuse = {};
 			rtdiffuseResources = {};
 		}
 	}

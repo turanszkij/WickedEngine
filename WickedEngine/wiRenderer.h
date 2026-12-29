@@ -518,18 +518,20 @@ namespace wi::renderer
 		// through the temporal loop; only the copy sent to the upsample is
 		// filtered.
 		wi::graphics::Texture result_halfres_denoise[2];
-		wi::graphics::Texture result;
 
 		// Frames since (re)creation. Used to clear the ping-pong temporal
 		// history once on the first frame (the textures are allocated
 		// uninitialised); mutable so the const coverage pass can advance it.
 		mutable int frame = 0;
+
+		bool IsValid() const { return result_halfres[0].IsValid(); }
 	};
 	void CreateSurfelGIResources(SurfelGIResources& res, XMUINT2 resolution);
 	void SurfelGI_Coverage(
 		const SurfelGIResources& res,
 		const wi::scene::Scene& scene,
 		const wi::graphics::Texture& depth,
+		const wi::graphics::Texture& output,
 		const wi::graphics::Texture& debugUAV,
 		wi::graphics::CommandList cmd
 	);
@@ -548,17 +550,13 @@ namespace wi::renderer
 	// VXGI: Voxel-based Global Illumination (voxel cone tracing-based)
 	struct VXGIResources
 	{
-		// Full-resolution outputs, bilateral-upsampled from the half-res
-		// traces. These are what gets sampled during shading.
-		wi::graphics::Texture diffuse;
-		wi::graphics::Texture specular;
 		// Half-resolution cone-trace targets. The expensive cone tracing runs
-		// at half resolution here and is then upsampled into diffuse/specular.
+		// at half resolution here and is then upsampled into the shared GI outputs.
 		wi::graphics::Texture diffuse_half;
 		wi::graphics::Texture specular_half;
 		mutable bool pre_clear = true;
 
-		bool IsValid() const { return diffuse.IsValid(); }
+		bool IsValid() const { return diffuse_half.IsValid(); }
 	};
 	void CreateVXGIResources(VXGIResources& res, XMUINT2 resolution);
 	void VXGI_Voxelize(
@@ -570,6 +568,8 @@ namespace wi::renderer
 		const VXGIResources& res,
 		const wi::scene::Scene& scene,
 		const wi::graphics::Texture& depth,
+		const wi::graphics::Texture* output_diffuse,
+		const wi::graphics::Texture* output_specular,
 		wi::graphics::CommandList cmd
 	);
 
@@ -680,7 +680,8 @@ namespace wi::renderer
 		const wi::scene::Scene& scene,
 		const wi::graphics::Texture& output,
 		wi::graphics::CommandList cmd,
-		float range = 1000.0f
+		float range = 1000.0f,
+		const wi::graphics::Texture* surfelgi_result = nullptr
 	);
 	struct SSGIResources
 	{
@@ -699,7 +700,8 @@ namespace wi::renderer
 		const wi::graphics::Texture& input_normal,
 		const wi::graphics::Texture& output,
 		wi::graphics::CommandList cmd,
-		float depthRejection = 8
+		float depthRejection = 8,
+		bool complement = false
 	);
 	struct RTReflectionResources
 	{

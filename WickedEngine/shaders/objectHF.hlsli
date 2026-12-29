@@ -1030,32 +1030,6 @@ float4 main(PixelInput input, in bool is_frontface : SV_IsFrontFace APPEND_COVER
 	TiledLighting(surface, lighting, flat_tile_index, camera);
 #endif // TILEDFORWARD
 
-
-#ifndef WATER
-#ifndef ENVMAPRENDERING
-#ifndef TRANSPARENT
-#ifndef CARTOON
-	[branch]
-	if (camera.texture_ssr_index >= 0)
-	{
-		half4 ssr = bindless_textures_half4[descriptor_index(camera.texture_ssr_index)].SampleLevel(sampler_linear_clamp, ScreenCoord, 0);
-		lighting.indirect.specular = lerp(lighting.indirect.specular, ssr.rgb * surface.F, ssr.a);
-	}
-	[branch]
-	if (camera.texture_ssgi_index >= 0)
-	{
-		surface.ssgi = bindless_textures_half4[descriptor_index(camera.texture_ssgi_index)].SampleLevel(sampler_linear_clamp, ScreenCoord, 0).rgb;
-	}
-	[branch]
-	if (camera.texture_ao_index >= 0)
-	{
-		surface.occlusion *= bindless_textures_half4[descriptor_index(camera.texture_ao_index)].SampleLevel(sampler_linear_clamp, ScreenCoord, 0).r;
-	}
-#endif // CARTOON
-#endif // TRANSPARENT
-#endif // ENVMAPRENDERING
-#endif // WATER
-
 #ifdef WATER
 	[branch]
 	if (camera.texture_refraction_index >= 0)
