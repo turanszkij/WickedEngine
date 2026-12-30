@@ -7,8 +7,10 @@ PUSHCONSTANT(postprocess, PostProcess);
 Texture2D<float3> input_current : register(t0);
 Texture2D<float4> input_history : register(t1);
 Texture2D<float> reflection_depth : register(t2);
+Texture2D<float> object_motion_history : register(t3);
 
 RWTexture2D<float3> output : register(u0);
+RWTexture2D<unorm float> object_motion : register(u1);
 
 static const int THREADCOUNT = POSTPROCESS_BLOCKSIZE;
 static const int TILE_BORDER = 1;
@@ -96,7 +98,19 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uint3
 		}
 	}
 	int2 limit = int2(postprocess.resolution) - 1;
-	float2 velocity = texture_velocity[clamp(int2(DTid.xy) + bestOffset, 0, limit)].xy;
+	int2 velocityPixel = clamp(int2(DTid.xy) + bestOffset, 0, limit);
+	float2 velocity = texture_velocity[velocityPixel].xy;
+
+	// Use the nearest surface and its own depth, before substituting reflection
+	// motion. The 3x3 search covers the entire 2x2 block and dilates thin edges.
+	if (all((DTid.xy & 1) == 0))
+	{
+		float2 sampleUV = (velocityPixel + 0.5) * postprocess.resolution_rcp;
+		float2 cameraVelocity = ReflectionMotion(sampleUV, texture_depth[velocityPixel], velocity);
+		float objectSpeed = length((velocity - cameraVelocity) * postprocess.resolution);
+		object_motion[DTid.xy / 2] = smoothstep(0.5, 2.0, objectSpeed);
+	}
+
 	// Use virtual motion for sharp reflections away from silhouettes.
 	// Moving reflectors still need their own surface velocity.
 	float mirror = 0;
@@ -198,16 +212,18 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uint3
 		// remain present. Give the reprojected silhouette some history.
 		float edge = smoothstep(0.01, 0.06, (farthestDepth - bestDepth) * GetCamera().z_far / max(expected, 0.001));
 		response = lerp(response, 1, disocclusion * (1 - lerp(0.85, 0.65, moving) * edge * (1 - flatness)));
-		// Near contact even a small depth difference can expose a new surface.
-		// Reject history if a foreground tap lies ahead of the entire current
-		// footprint. Only camera motion predicts the previous depth reliably.
+		// Jitter alone can put a foreground tap inside the cubic footprint.
+		// Only test for close disocclusions where an object was moving last frame.
+		float2 motionUV = (prevDepthUV * postprocess.resolution + 0.5) / ((postprocess.resolution + 1u) & ~1u);
+		float4 mask = object_motion_history.GatherRed(sampler_point_clamp, motionUV);
+		float wasMoving = max(max(mask.x, mask.y), max(mask.z, mask.w));
 		float front = expected - 2 * max(0, compute_lineardepth(depth) - bestDepth * GetCamera().z_far);
 		float4 footprint = max(max(tl, tr), max(bl, br));
 		float nearest = compute_lineardepth(max(max(footprint.x, footprint.y), max(footprint.z, footprint.w)));
 		float exposed = smoothstep(0.0005, 0.002, (front - nearest) / max(expected, 0.001));
 		float2 cameraVelocity = ReflectionMotion(uv, depth, surfaceVelocity);
 		float deviation = length((surfaceVelocity - cameraVelocity) * postprocess.resolution);
-		exposed *= (1 - smoothstep(0.5, 1.5, deviation)) * (1 - edge);
+		exposed *= wasMoving * (1 - smoothstep(0.5, 1.5, deviation)) * (1 - edge);
 		response = max(response, exposed);
 		centered = lerp(centered, mean, 0.55 * exposed);
 	}

@@ -912,6 +912,7 @@ namespace wi::renderer
 	{
 		mutable int frame = 0;
 		wi::graphics::Texture texture_temporal[2];
+		wi::graphics::Texture texture_object_motion[2];
 
 		bool IsValid() const { return texture_temporal[0].IsValid(); }
 		const wi::graphics::Texture* GetCurrent() const { return &texture_temporal[frame % arraysize(texture_temporal)]; }

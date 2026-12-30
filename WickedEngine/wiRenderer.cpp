@@ -17787,6 +17787,15 @@ void CreateTemporalAAResources(TemporalAAResources& res, XMUINT2 resolution)
 	device->SetName(&res.texture_temporal[0], "temporalaa.texture_temporal[0]");
 	device->CreateTexture(&desc, nullptr, &res.texture_temporal[1]);
 	device->SetName(&res.texture_temporal[1], "temporalaa.texture_temporal[1]");
+
+	// One byte per 2x2 block marks moving foreground coverage for the next resolve.
+	desc.format = Format::R8_UNORM;
+	desc.width = (resolution.x + 1) / 2;
+	desc.height = (resolution.y + 1) / 2;
+	device->CreateTexture(&desc, nullptr, &res.texture_object_motion[0]);
+	device->SetName(&res.texture_object_motion[0], "temporalaa.texture_object_motion[0]");
+	device->CreateTexture(&desc, nullptr, &res.texture_object_motion[1]);
+	device->SetName(&res.texture_object_motion[1], "temporalaa.texture_object_motion[1]");
 }
 void Postprocess_TemporalAA(
 	const TemporalAAResources& res,
@@ -17801,20 +17810,24 @@ void Postprocess_TemporalAA(
 	auto range = wi::profiler::BeginRangeGPU("Temporal AA Resolve", cmd);
 	const bool first_frame = res.frame == 0;
 	res.frame++;
+	const Texture* motion = &res.texture_object_motion[res.frame % 2];
+	const Texture* motion_history = &res.texture_object_motion[(res.frame + 1) % 2];
 
 	if (first_frame)
 	{
 		GPUBarrier barriers[] = {
+			GPUBarrier::Image(motion_history, motion_history->desc.layout, ResourceState::UNORDERED_ACCESS),
 			GPUBarrier::Image(&res.texture_temporal[0], res.texture_temporal[0].desc.layout, ResourceState::UNORDERED_ACCESS),
 			GPUBarrier::Image(&res.texture_temporal[1], res.texture_temporal[1].desc.layout, ResourceState::UNORDERED_ACCESS),
 		};
 		device->Barrier(barriers, arraysize(barriers), cmd);
 
+		device->ClearUAV(motion_history, 0, cmd);
 		device->ClearUAV(&res.texture_temporal[0], 0, cmd);
 		device->ClearUAV(&res.texture_temporal[1], 0, cmd);
 
-		std::swap(barriers[0].image.layout_before, barriers[0].image.layout_after);
-		std::swap(barriers[1].image.layout_before, barriers[1].image.layout_after);
+		for (auto& barrier : barriers)
+			std::swap(barrier.image.layout_before, barrier.image.layout_after);
 		device->Barrier(barriers, arraysize(barriers), cmd);
 	}
 
@@ -17843,6 +17856,7 @@ void Postprocess_TemporalAA(
 	const bool fullResolution = reflectionDepth != nullptr && reflectionDepth->IsValid() &&
 		reflectionDepth->desc.width == desc.width && reflectionDepth->desc.height == desc.height;
 	device->BindResource(fullResolution ? reflectionDepth : &input, 2, cmd);
+	device->BindResource(motion_history, 3, cmd);
 	postprocess.params0.y = fullResolution ? 1.0f : 0.0f;
 	postprocess.params0.x = first_frame ? 1.0f : 0.0f;
 	device->PushConstants(&postprocess, sizeof(postprocess), cmd);
@@ -17851,10 +17865,15 @@ void Postprocess_TemporalAA(
 
 	const GPUResource* uavs[] = {
 		output,
+		motion,
 	};
 	device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
 
-	device->Barrier(GPUBarrier::Image(output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS), cmd);
+	GPUBarrier barriers[] = {
+		GPUBarrier::Image(output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+		GPUBarrier::Image(motion, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+	};
+	device->Barrier(barriers, arraysize(barriers), cmd);
 
 	device->Dispatch(
 		(desc.width + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE,
@@ -17863,7 +17882,9 @@ void Postprocess_TemporalAA(
 		cmd
 	);
 
-	device->Barrier(GPUBarrier::Image(output, ResourceState::UNORDERED_ACCESS, output->GetDesc().layout), cmd);
+	barriers[0] = GPUBarrier::Image(output, ResourceState::UNORDERED_ACCESS, output->GetDesc().layout);
+	barriers[1] = GPUBarrier::Image(motion, ResourceState::UNORDERED_ACCESS, motion->GetDesc().layout);
+	device->Barrier(barriers, arraysize(barriers), cmd);
 
 	wi::profiler::EndRange(range);
 	device->EventEnd(cmd);
