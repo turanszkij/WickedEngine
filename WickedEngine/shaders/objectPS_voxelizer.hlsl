@@ -1,3 +1,4 @@
+#define OBJECTSHADER_LAYOUT_COMMON
 #include "objectHF.hlsli"
 #include "voxelHF.hlsli"
 #include "volumetricCloudsHF.hlsli"
@@ -42,7 +43,7 @@ struct PSInput
 {
 	float4 pos : SV_POSITION;
 	centroid float4 uvsets : UVSETS;
-	centroid half4 color : COLOR;
+	centroid float4 color : COLOR;
 	centroid float3 N : NORMAL;
 	centroid float3 P : POSITION3D;
 
@@ -53,9 +54,7 @@ struct PSInput
 	
 	inline float4 GetUVSets()
 	{
-		float4 ret = uvsets;
-		ret.xy = mad(ret.xy, GetMaterial().texMulAdd.xy, GetMaterial().texMulAdd.zw);
-		return ret;
+		return uvsets;
 	}
 };
 

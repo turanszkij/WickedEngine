@@ -3,28 +3,16 @@
 #include "ShaderInterop.h"
 #include "ShaderInterop_Renderer.h"
 
-// If enabled, geometry shader will be used to voxelize, and axis will be selected by geometry shader
-//	If disabled, vertex shader with instance replication will be used for each axis
-#if !defined(__APPLE__) && !defined(__metal__)
-#define VOXELIZATION_GEOMETRY_SHADER_ENABLED
-#endif // !defined(__APPLE__) && !defined(__metal__)
-
 // Conservative rasterization for voxelization. It more accurately voxelizes
 // thin geometry (reduces light leaking and missing voxels along edges / thin
 // surfaces), but it fattens every triangle and adds pixel-shader work, which is
 // expensive on dense, high-overdraw scenes such as terrain (each voxelizer
 // fragment also does many atomic writes). For that reason it is OFF by default.
 //
-// To enable, uncomment the define below. It is kept inside the geometry-shader
-// guard because the triangle expansion and the per-voxel AABB clipping that
-// make it correct live in the geometry shader; the vertex-shader fallback path
-// does not emit the triangle AABB the pixel shader needs. At runtime the
-// hardware conservative raster is only turned on if the device supports it,
-// otherwise the geometry-shader triangle expansion provides a software
-// fallback.
-#ifdef VOXELIZATION_GEOMETRY_SHADER_ENABLED
+// To enable, uncomment the define below. At runtime the hardware conservative
+// raster is only turned on if the device supports it, otherwise the
+// mesh/geometry-shader triangle expansion provides a software fallback.
 //#define VOXELIZATION_CONSERVATIVE_RASTERIZATION_ENABLED
-#endif // VOXELIZATION_GEOMETRY_SHADER_ENABLED
 
 // Number of clipmaps, each doubling in size:
 static const uint VXGI_CLIPMAP_COUNT = 6;

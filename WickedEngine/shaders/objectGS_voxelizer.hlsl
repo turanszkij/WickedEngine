@@ -5,7 +5,7 @@ struct GSInput
 {
 	float4 pos : SV_POSITION;
 	float4 uvsets : UVSETS;
-	half4 color : COLOR;
+	float4 color : COLOR;
 	float3 nor : NORMAL;
 	float3 P : POSITION3D;
 };
@@ -15,7 +15,7 @@ struct GSOutput
 {
 	float4 pos : SV_POSITION;
 	centroid float4 uvsets : UVSETS;
-	centroid half4 color : COLOR;
+	centroid float4 color : COLOR;
 	centroid float3 N : NORMAL;
 	centroid float3 P : POSITION3D;
 

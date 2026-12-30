@@ -457,6 +457,9 @@ SHADERTYPE GetASTYPE(RENDERPASS renderPass, bool tessellation, bool alphatest, b
 	if (!mesh_shader)
 		return SHADERTYPE_COUNT;
 
+	if (renderPass == RENDERPASS_VOXELIZE)
+		return SHADERTYPE_COUNT;
+
 	return ASTYPE_OBJECT;
 }
 SHADERTYPE GetMSTYPE(RENDERPASS renderPass, bool tessellation, bool alphatest, bool transparent, bool mesh_shader)
@@ -502,6 +505,9 @@ SHADERTYPE GetMSTYPE(RENDERPASS renderPass, bool tessellation, bool alphatest, b
 		break;
 	case RENDERPASS_RAINBLOCKER:
 		realMS = MSTYPE_SHADOW;
+		break;
+	case RENDERPASS_VOXELIZE:
+		realMS = MSTYPE_VOXELIZER;
 		break;
 	default:
 		break;
@@ -591,11 +597,9 @@ SHADERTYPE GetGSTYPE(RENDERPASS renderPass, bool alphatest, bool transparent)
 
 	switch (renderPass)
 	{
-#ifdef VOXELIZATION_GEOMETRY_SHADER_ENABLED
 	case RENDERPASS_VOXELIZE:
 		realGS = GSTYPE_VOXELIZER;
 		break;
-#endif // VOXELIZATION_GEOMETRY_SHADER_ENABLED
 
 	default:
 		break;
@@ -763,6 +767,7 @@ enum DEBUGRENDERING
 	DEBUGRENDERING_COUNT
 };
 PipelineState PSO_debug[DEBUGRENDERING_COUNT];
+PipelineState PSO_debug_voxel_mesh_shader;
 
 size_t GetShaderErrorCount()
 {
@@ -1361,6 +1366,20 @@ void LoadShaders()
 		wi::jobsystem::Execute(mesh_shader_ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::MS, shaders[MSTYPE_SHADOW], "shadowMS.cso"); });
 		wi::jobsystem::Execute(mesh_shader_ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::MS, shaders[MSTYPE_SHADOW_ALPHATEST], "shadowMS_alphatest.cso"); });
 		wi::jobsystem::Execute(mesh_shader_ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::MS, shaders[MSTYPE_SHADOW_TRANSPARENT], "shadowMS_transparent.cso"); });
+		wi::jobsystem::Execute(mesh_shader_ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::MS, shaders[MSTYPE_VOXELIZER], "objectMS_voxelizer.cso"); });
+		wi::jobsystem::Execute(mesh_shader_ctx, [](wi::jobsystem::JobArgs args) {
+			LoadShader(ShaderStage::MS, shaders[MSTYPE_VOXEL], "voxelMS.cso");
+			LoadShader(ShaderStage::PS, shaders[PSTYPE_VOXEL], "voxelPS.cso");
+
+			PipelineStateDesc desc;
+			desc.ms = &shaders[MSTYPE_VOXEL];
+			desc.ps = &shaders[PSTYPE_VOXEL];
+			desc.dss = &depthStencils[DSSTYPE_SHADOW];
+			desc.rs = &rasterizers[RSTYPE_BACK];
+			desc.bs = &blendStates[BSTYPE_OPAQUE];
+			desc.pt = PrimitiveTopology::TRIANGLELIST;
+			device->CreatePipelineState(&desc, &PSO_debug_voxel_mesh_shader);
+		});
 	}
 
 	wi::jobsystem::Dispatch(ctx, MaterialComponent::SHADERTYPE_COUNT, 1, [](wi::jobsystem::JobArgs args) {
@@ -3295,7 +3314,9 @@ void RenderMeshes(
 	const bool wireframe = wireframe_overlay || (IsWireRender() && GetWireframeMode() != WIREFRAME_OVERLAY);
 	const bool shadowRendering = renderPass == RENDERPASS_SHADOW;
 	const bool stencil_usage = renderPass == RENDERPASS_PREPASS || (renderPass == RENDERPASS_MAIN && (flags & DRAWSCENE_TRANSPARENT));
-	const bool mesh_shader = IsMeshShaderAllowed() && (renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY || renderPass == RENDERPASS_MAIN || renderPass == RENDERPASS_SHADOW || renderPass == RENDERPASS_RAINBLOCKER || renderPass == RENDERPASS_QUADOVERDRAW);
+	const bool mesh_shader =
+		(renderPass == RENDERPASS_VOXELIZE && device->CheckCapability(GraphicsDeviceCapability::MESH_SHADER)) ||
+		(IsMeshShaderAllowed() && (renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY || renderPass == RENDERPASS_MAIN || renderPass == RENDERPASS_SHADOW || renderPass == RENDERPASS_RAINBLOCKER || renderPass == RENDERPASS_QUADOVERDRAW));
 	const bool shading_rate_usage = (renderPass == RENDERPASS_MAIN || renderPass == RENDERPASS_ENVMAPCAPTURE) && device->CheckCapability(GraphicsDeviceCapability::VARIABLE_RATE_SHADING);
 
 	// Pre-allocate space for all the instances in GPU-buffer:
@@ -3339,7 +3360,7 @@ void RenderMeshes(
 
 		const float tessF = mesh.GetTessellationFactor();
 		const bool tessellatorRequested = tessF > 0 && tessellation;
-		const bool meshShaderRequested = !tessellatorRequested && mesh_shader && mesh.vb_clu.IsValid() && !wireframe;
+		const bool meshShaderRequested = !tessellatorRequested && mesh_shader && (renderPass == RENDERPASS_VOXELIZE ? mesh.ib.IsValid() : mesh.vb_clu.IsValid()) && !wireframe;
 
 		// Notes on provoking index buffer:
 		//	Normally it's used for primitiveID generation, so it would be only used in PREPASS
@@ -3530,7 +3551,18 @@ void RenderMeshes(
 				device->PushConstants(&push, sizeof(push), cmd);
 				if (meshShaderPSO)
 				{
-					device->DispatchMesh((mesh.cluster_ranges[subsetIndex].clusterCount + 31) / 32, instancedBatch.instanceCount, 1, cmd);
+					if (renderPass == RENDERPASS_VOXELIZE)
+					{
+						const uint32_t triangleCount = subset.indexCount / 3;
+						if (triangleCount > 0)
+						{
+							device->DispatchMesh((triangleCount + 31) / 32, instancedBatch.instanceCount, 1, cmd);
+						}
+					}
+					else
+					{
+						device->DispatchMesh((mesh.cluster_ranges[subsetIndex].clusterCount + 31) / 32, instancedBatch.instanceCount, 1, cmd);
+					}
 				}
 				else
 				{
@@ -3542,7 +3574,18 @@ void RenderMeshes(
 			device->PushConstants(&push, sizeof(push), cmd);
 			if (meshShaderPSO)
 			{
-				device->DispatchMesh((mesh.cluster_ranges[subsetIndex].clusterCount + 31) / 32, instancedBatch.instanceCount, 1, cmd);
+				if (renderPass == RENDERPASS_VOXELIZE)
+				{
+					const uint32_t triangleCount = subset.indexCount / 3;
+					if (triangleCount > 0)
+					{
+						device->DispatchMesh((triangleCount + 31) / 32, instancedBatch.instanceCount, 1, cmd);
+					}
+				}
+				else
+				{
+					device->DispatchMesh((mesh.cluster_ranges[subsetIndex].clusterCount + 31) / 32, instancedBatch.instanceCount, 1, cmd);
+				}
 			}
 			else
 			{
@@ -9014,20 +9057,34 @@ void DrawDebugWorld(
 	{
 		device->EventBegin("Debug Voxels", cmd);
 
-		device->BindPipelineState(&PSO_debug[DEBUGRENDERING_VOXEL], cmd);
-
 		MiscCB sb;
 		XMStoreFloat4x4(&sb.g_xTransform, camera.GetViewProjection());
 		sb.g_xColor = float4((float)VXGI_DEBUG_CLIPMAP, 1, 1, 1);
 
 		device->BindDynamicConstantBuffer(sb, CB_GETBINDSLOT(MiscCB), cmd);
 
-		uint32_t vertexCount = scene.vxgi.res * scene.vxgi.res * scene.vxgi.res;
-		if (VXGI_DEBUG_CLIPMAP == VXGI_CLIPMAP_COUNT)
+		if (device->CheckCapability(GraphicsDeviceCapability::MESH_SHADER) && PSO_debug_voxel_mesh_shader.IsValid())
 		{
-			vertexCount *= VXGI_CLIPMAP_COUNT;
+			device->BindPipelineState(&PSO_debug_voxel_mesh_shader, cmd);
+
+			const uint32_t res = scene.vxgi.res;
+			const uint32_t clipmapCount = (VXGI_DEBUG_CLIPMAP == VXGI_CLIPMAP_COUNT) ? VXGI_CLIPMAP_COUNT : 1;
+			const uint32_t gx = (res + 1) / 2;
+			const uint32_t gy = (res + 1) / 2;
+			const uint32_t gz = ((res + 1) / 2) * clipmapCount;
+			device->DispatchMesh(gx, gy, gz, cmd);
 		}
-		device->Draw(vertexCount, 0, cmd);
+		else
+		{
+			device->BindPipelineState(&PSO_debug[DEBUGRENDERING_VOXEL], cmd);
+
+			uint32_t vertexCount = scene.vxgi.res * scene.vxgi.res * scene.vxgi.res;
+			if (VXGI_DEBUG_CLIPMAP == VXGI_CLIPMAP_COUNT)
+			{
+				vertexCount *= VXGI_CLIPMAP_COUNT;
+			}
+			device->Draw(vertexCount, 0, cmd);
+		}
 
 		device->EventEnd(cmd);
 	}
@@ -10516,12 +10573,7 @@ void VXGI_Voxelize(
 			device->BindUAV(&scene.vxgi.render_atomic, 0, cmd);
 
 			device->RenderPassBegin(nullptr, 0, cmd, RenderPassFlags::ALLOW_UAV_WRITES);
-#ifdef VOXELIZATION_GEOMETRY_SHADER_ENABLED
-			const uint32_t frustum_count = 1; // axis will be selected by geometry shader
-#else
-			const uint32_t frustum_count = 3; // just used to replicate 3 times for main axes, but not with real frustums
-#endif // VOXELIZATION_GEOMETRY_SHADER_ENABLED
-			RenderMeshes(vis, renderQueue, RENDERPASS_VOXELIZE, FILTER_OPAQUE, cmd, 0, frustum_count);
+			RenderMeshes(vis, renderQueue, RENDERPASS_VOXELIZE, FILTER_OPAQUE, cmd);
 			device->RenderPassEnd(cmd);
 
 			{

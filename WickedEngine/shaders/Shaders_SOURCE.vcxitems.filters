@@ -1028,6 +1028,15 @@
     <FxCompile Include="$(MSBuildThisFileDirectory)objectMS_simple.hlsl">
       <Filter>MS</Filter>
     </FxCompile>
+    <FxCompile Include="$(MSBuildThisFileDirectory)objectMS_voxelizer.hlsl">
+      <Filter>MS</Filter>
+    </FxCompile>
+    <FxCompile Include="$(MSBuildThisFileDirectory)voxelMS.hlsl">
+      <Filter>MS</Filter>
+    </FxCompile>
+    <FxCompile Include="$(MSBuildThisFileDirectory)voxelPS.hlsl">
+      <Filter>PS</Filter>
+    </FxCompile>
     <FxCompile Include="$(MSBuildThisFileDirectory)shadowMS.hlsl">
       <Filter>MS</Filter>
     </FxCompile>
