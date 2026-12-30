@@ -22,9 +22,8 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uint3
 	uint2 pixel = DTid.xy;
 	const float2 uv = (pixel + 0.5f) * postprocess.resolution_rcp;
 
-	uint2 dim;
-	uint MAX_RTSHADOWS;
-	output.GetDimensions(dim.x, dim.y, MAX_RTSHADOWS);
+	if (any(pixel >= postprocess.resolution))
+		return;
 	
 	const uint2 tileIndex = uint2(floor(pixel / TILED_CULLING_BLOCKSIZE));
 	const uint flatTileIndex = flatten2D(tileIndex, camera.entity_culling_tilecount.xy) * SHADER_ENTITY_TILE_BUCKET_COUNT;
@@ -80,7 +79,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uint3
 
 				const uint entity_index = bucket * 32 + bucket_bit_index;
 				shadow_index = entity_index - lights().first_item();
-				if (shadow_index >= MAX_RTSHADOWS)
+				if (shadow_index >= SHADOW_MASK_FILTERED_COUNT)
 					break;
 
 				ShaderEntity light = load_entity(entity_index);

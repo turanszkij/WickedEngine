@@ -6,7 +6,6 @@
 
 PUSHCONSTANT(postprocess, PostProcess);
 
-static const uint MAX_RTSHADOWS = 16;
 static const uint DOWNSAMPLE = 2;
 
 static const float thickness = 0.5;
@@ -16,6 +15,7 @@ RWTexture2D<uint4> output : register(u0);
 #ifdef RTSHADOW
 RWTexture2D<float3> output_normals : register(u1);
 RWStructuredBuffer<uint4> output_tiles : register(u2);
+RWTexture2DArray<unorm float> output_packed : register(u3);
 [numthreads(8, 4, 1)]
 #else
 [numthreads(POSTPROCESS_BLOCKSIZE, POSTPROCESS_BLOCKSIZE, 1)]
@@ -23,6 +23,8 @@ RWStructuredBuffer<uint4> output_tiles : register(u2);
 
 void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid : SV_GroupThreadID, uint groupIndex : SV_GroupIndex)
 {
+	if (any(DTid.xy >= postprocess.resolution))
+		return;
 	const float2 uv = ((float2)DTid.xy + 0.5) * postprocess.resolution_rcp;
 	const float depth = texture_depth.SampleLevel(sampler_linear_clamp, uv, 0);
 	if (depth == 0)
@@ -87,9 +89,12 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 			bucket_bits = WaveReadLaneFirst(WaveActiveBitOr(bucket_bits));
 			
 			bucket_bits = iterator.mask_entity(bucket, bucket_bits);
+#ifdef RTSHADOW
+			uint occluded = 0;
+#endif
 
 			[loop]
-			while (bucket_bits != 0 && shadow_index < MAX_RTSHADOWS)
+			while (bucket_bits != 0)
 			{
 				// Retrieve global entity index from local bucket, then remove bit from local bucket:
 				const uint bucket_bit_index = firstbitlow(bucket_bits);
@@ -97,8 +102,10 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 				
 				const uint entity_index = bucket * 32 + bucket_bit_index;
 				shadow_index = entity_index - lights().first_item();
-				if (shadow_index >= MAX_RTSHADOWS)
+#ifndef RTSHADOW
+				if (shadow_index >= SHADOW_MASK_FILTERED_COUNT)
 					break;
+#endif
 
 				ShaderEntity light = load_entity(entity_index);
 
@@ -311,6 +318,14 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 					float shadow = 1 - occlusion;
 #endif // RTSHADOW
 
+#ifdef RTSHADOW
+					if (shadow_index >= SHADOW_MASK_FILTERED_COUNT)
+					{
+						if (shadow == 0)
+							occluded |= 1u << bucket_bit_index;
+						continue;
+					}
+#endif
 					uint mask = uint(saturate(shadow) * 255); // 8 bits
 					uint mask_shift = (shadow_index % 4) * 8;
 					uint mask_bucket = shadow_index / 4;
@@ -319,6 +334,19 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 Gid : SV_GroupID, uint3 GTid :
 
 			}
 
+#ifdef RTSHADOW
+			// Store the remaining hard shadows as one bit per entity. The mask
+			// is cleared before tracing, so fully visible buckets need no writes.
+			if (occluded != 0 && (camera.options & SHADERCAMERA_OPTION_PACKED_SHADOWS))
+			{
+				[unroll]
+				for (uint i = 0; i < 4; ++i)
+				{
+					uint2 pixel = DTid.xy * 2 + uint2(i & 1, i >> 1);
+					output_packed[uint3(pixel, SHADOW_MASK_FILTERED_COUNT + bucket)] = ((occluded >> (8 * i)) & 255) / 255.0;
+				}
+			}
+#endif
 		}
 	}
 

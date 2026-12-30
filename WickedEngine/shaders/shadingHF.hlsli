@@ -48,6 +48,40 @@ inline uint GetFlatTileIndex(min16uint2 pixel, ShaderCamera camera = GetCamera()
 	return flatten2D(tileIndex, camera.entity_culling_tilecount.xy) * SHADER_ENTITY_TILE_BUCKET_COUNT;
 }
 
+#if defined(SHADOW_MASK_ENABLED) && !defined(TRANSPARENT)
+inline half LoadShadowMask(ShaderCamera camera, uint2 pixel, uint entity_index)
+{
+	const uint shadow_index = entity_index - lights().first_item();
+	Texture2DArray<half4> mask = bindless_textures2DArray_half4[descriptor_index(camera.texture_rtshadow_index)];
+	if (shadow_index < SHADOW_MASK_FILTERED_COUNT)
+		return mask[uint3(pixel, shadow_index)].r;
+
+	if (camera.options & SHADERCAMERA_OPTION_PACKED_SHADOWS)
+	{
+		// Each byte of the bucket occupies one pixel of the 2x2 trace footprint.
+		const uint lane = (entity_index >> 3) & 3;
+		const uint slice = SHADOW_MASK_FILTERED_COUNT + (entity_index >> 5);
+		const int2 size = camera.internal_resolution / 2;
+		const float2 pos = (pixel + 0.5) * camera.internal_resolution_rcp * size - 0.5;
+		const int2 base = int2(floor(pos));
+
+		// Unpack before interpolating, so neighboring lights never mix.
+		float4 visibility;
+		[unroll]
+		for (uint i = 0; i < 4; ++i)
+		{
+			const int2 tap = clamp(base + int2(i & 1, i >> 1), 0, size - 1);
+			const uint2 address = tap * 2 + uint2(lane & 1, lane >> 1);
+			const uint bits = uint(round(mask[uint3(address, slice)].r * 255));
+			visibility[i] = (bits & (1u << (entity_index & 7))) ? 0 : 1;
+		}
+		const float2 f = frac(pos);
+		return lerp(lerp(visibility.x, visibility.y, f.x), lerp(visibility.z, visibility.w, f.x), f.y);
+	}
+	return 1;
+}
+#endif
+
 inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint flatTileIndex, ShaderCamera camera = GetCamera())
 {
 	if (camera.buffer_entitytiles_index < 0)
@@ -194,11 +228,7 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 			[branch]
 			if (surface.IsReceiveShadow() && light.IsCastingShadow() && (GetFrame().options & OPTION_BIT_SHADOW_MASK) && (camera.options & SHADERCAMERA_OPTION_USE_SHADOW_MASK) && camera.texture_rtshadow_index >= 0)
 			{
-				uint shadow_index = entity_index - lights().first_item();
-				if (shadow_index < 16)
-				{
-					shadow_mask = bindless_textures2DArray_half4[descriptor_index(camera.texture_rtshadow_index)][uint3(surface.pixel, shadow_index)].r;
-				}
+				shadow_mask = LoadShadowMask(camera, surface.pixel, entity_index);
 			}
 #endif // SHADOW_MASK_ENABLED && !TRANSPARENT
 
@@ -208,7 +238,6 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 
 #if defined(SHADOW_MASK_ENABLED) && !defined(TRANSPARENT)
 	const bool use_shadow_mask = surface.IsReceiveShadow() && (GetFrame().options & OPTION_BIT_SHADOW_MASK) && (camera.options & SHADERCAMERA_OPTION_USE_SHADOW_MASK) && camera.texture_rtshadow_index >= 0;
-	const uint lights_first_item = lights().first_item();
 #endif // SHADOW_MASK_ENABLED && !TRANSPARENT
 
 	[branch]
@@ -245,13 +274,9 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 				[branch]
 				if (use_shadow_mask && light.IsCastingShadow())
 				{
-					const uint shadow_index = entity_index - lights_first_item;
-					if (shadow_index < 16)
-					{
-						shadow_mask = bindless_textures2DArray_half4[descriptor_index(camera.texture_rtshadow_index)][uint3(surface.pixel, shadow_index)].r;
-						if (shadow_mask <= 0.001 && surface.sss.a <= 1)
-							continue;
-					}
+					shadow_mask = LoadShadowMask(camera, surface.pixel, entity_index);
+					if (shadow_mask <= 0.001 && surface.sss.a <= 1)
+						continue;
 				}
 #endif // SHADOW_MASK_ENABLED && !TRANSPARENT
 
@@ -294,13 +319,9 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 				[branch]
 				if (use_shadow_mask && light.IsCastingShadow())
 				{
-					const uint shadow_index = entity_index - lights_first_item;
-					if (shadow_index < 16)
-					{
-						shadow_mask = bindless_textures2DArray_half4[descriptor_index(camera.texture_rtshadow_index)][uint3(surface.pixel, shadow_index)].r;
-						if (shadow_mask <= 0.001 && surface.sss.a <= 1)
-							continue;
-					}
+					shadow_mask = LoadShadowMask(camera, surface.pixel, entity_index);
+					if (shadow_mask <= 0.001 && surface.sss.a <= 1)
+						continue;
 				}
 #endif // SHADOW_MASK_ENABLED && !TRANSPARENT
 
@@ -344,13 +365,9 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 				[branch]
 				if (use_shadow_mask && light.IsCastingShadow())
 				{
-					const uint shadow_index = entity_index - lights_first_item;
-					if (shadow_index < 16)
-					{
-						shadow_mask = bindless_textures2DArray_half4[descriptor_index(camera.texture_rtshadow_index)][uint3(surface.pixel, shadow_index)].r;
-						if (shadow_mask <= 0.001 && surface.sss.a <= 1)
-							continue;
-					}
+					shadow_mask = LoadShadowMask(camera, surface.pixel, entity_index);
+					if (shadow_mask <= 0.001 && surface.sss.a <= 1)
+						continue;
 				}
 #endif // SHADOW_MASK_ENABLED && !TRANSPARENT
 
