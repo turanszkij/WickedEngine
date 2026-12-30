@@ -46,8 +46,21 @@ void main(uint2 DTid : SV_DispatchThreadID)
 	}
 
 	const float3 N = decode_normal(normal_roughness.rg);
-	const float3 P = reconstruct_position(uv, depth);
-	const float3 V = normalize(GetCamera().frustum_corners.screen_to_nearplane(uv) - P); // ortho support
+	float3 P = reconstruct_position(uv, depth);
+	// The mirror history tracks pixel centers. Intersect the unjittered
+	// camera ray with the tangent plane through the jittered depth sample.
+	if (roughness <= 0.05 && !GetCamera().IsOrtho() && any(GetCamera().temporalaa_jitter != 0))
+	{
+		float2 sampleUV = uv + GetCamera().temporalaa_jitter * float2(0.5, -0.5);
+		float3 dir = reconstruct_position(sampleUV, depth) - GetCamera().position;
+		float denominator = dot(dir, N);
+		// Avoid large offsets along grazing surfaces.
+		if (abs(denominator) > 0.1 * length(dir))
+		{
+			P = GetCamera().position + dir * (dot(P - GetCamera().position, N) / denominator);
+		}
+	}
+	const float3 V = normalize(GetCamera().IsOrtho() ? GetCamera().frustum_corners.screen_to_nearplane(uv) - P : GetCamera().position - P); // ortho support
 
 	// Rotate both dimensions independently to cover the full lobe.
 	const float2 xi = frac(texture_bluenoise[DTid.xy % 128].xy +

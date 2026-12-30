@@ -17791,7 +17791,8 @@ void CreateTemporalAAResources(TemporalAAResources& res, XMUINT2 resolution)
 void Postprocess_TemporalAA(
 	const TemporalAAResources& res,
 	const Texture& input,
-	CommandList cmd
+	CommandList cmd,
+	const Texture* reflectionDepth
 )
 {
 	if (IsWireRender())
@@ -17837,6 +17838,12 @@ void Postprocess_TemporalAA(
 	postprocess.resolution.y = desc.height;
 	postprocess.resolution_rcp.x = 1.0f / postprocess.resolution.x;
 	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
+	// Only use a matching reflection sample. Reduced resolution traces
+	// can belong to a different surface at silhouettes.
+	const bool fullResolution = reflectionDepth != nullptr && reflectionDepth->IsValid() &&
+		reflectionDepth->desc.width == desc.width && reflectionDepth->desc.height == desc.height;
+	device->BindResource(fullResolution ? reflectionDepth : &input, 2, cmd);
+	postprocess.params0.y = fullResolution ? 1.0f : 0.0f;
 	postprocess.params0.x = first_frame ? 1.0f : 0.0f;
 	device->PushConstants(&postprocess, sizeof(postprocess), cmd);
 

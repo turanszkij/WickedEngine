@@ -2572,7 +2572,8 @@ namespace wi
 				wi::renderer::Postprocess_TemporalAA(
 					temporalAAResources,
 					*rt_read,
-					cmd
+					cmd,
+					getRaytracedReflectionEnabled() && rtSpecularGI.IsValid() ? &rtreflectionResources.texture_resolve_reprojectionDepth : nullptr
 				);
 				rt_first = temporalAAResources.GetCurrent();
 			}

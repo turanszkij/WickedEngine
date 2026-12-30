@@ -921,7 +921,8 @@ namespace wi::renderer
 	void Postprocess_TemporalAA(
 		const TemporalAAResources& res,
 		const wi::graphics::Texture& input,
-		wi::graphics::CommandList cmd
+		wi::graphics::CommandList cmd,
+		const wi::graphics::Texture* reflectionDepth = nullptr
 	);
 	void Postprocess_Sharpen(
 		const wi::graphics::Texture& input,

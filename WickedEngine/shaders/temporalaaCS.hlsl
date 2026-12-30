@@ -1,10 +1,12 @@
 #include "globals.hlsli"
 #include "ShaderInterop_Postprocess.h"
+#include "reflectionMotionHF.hlsli"
 
 PUSHCONSTANT(postprocess, PostProcess);
 
 Texture2D<float3> input_current : register(t0);
 Texture2D<float4> input_history : register(t1);
+Texture2D<float> reflection_depth : register(t2);
 
 RWTexture2D<float3> output : register(u0);
 
@@ -95,6 +97,27 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uint3
 	}
 	int2 limit = int2(postprocess.resolution) - 1;
 	float2 velocity = texture_velocity[clamp(int2(DTid.xy) + bestOffset, 0, limit)].xy;
+	// Use virtual motion for sharp reflections away from silhouettes.
+	// Moving reflectors still need their own surface velocity.
+	float mirror = 0;
+	if (GetCamera().texture_gi_specular_index >= 0 && GetCamera().texture_normal_roughness_index >= 0)
+	{
+		float gloss = 1 - smoothstep(0.05, 0.2, texture_normal_roughness[DTid.xy].b);
+		if (gloss > 0)
+			mirror = gloss * bindless_textures_half4[descriptor_index(GetCamera().texture_gi_specular_index)][DTid.xy].a;
+	}
+	float2 surfaceVelocity = velocity;
+	float reflectionWeight = 0;
+	float depth = texture_depth[DTid.xy];
+	if (postprocess.params0.y > 0 && mirror > 0 && depth > 0)
+	{
+		float2 reflected = ReflectionMotion(uv, reflection_depth[DTid.xy], velocity);
+		float2 cameraMotion = ReflectionMotion(uv, depth, velocity);
+		float movingSurface = length((cameraMotion - velocity) * postprocess.resolution);
+		float edge = (farthestDepth - bestDepth) / max(bestDepth, 1e-6);
+		reflectionWeight = mirror * (1 - smoothstep(0.25, 1.0, movingSurface)) * (1 - smoothstep(0.01, 0.05, edge));
+		velocity = lerp(velocity, reflected, reflectionWeight);
+	}
 	float2 prevUV = GetCamera().clamp_uv_to_scissor(uv + velocity);
 	float speed = length(velocity * postprocess.resolution);
 	float moving = saturate(speed);
@@ -118,15 +141,6 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uint3
 	float3 high = max(current, min(neighborhoodMax, mean + extent));
 	// Tolerate quantization and Monte Carlo noise on flat surfaces.
 	float3 padding = min(0.012, sigma * 0.5 + 0.002 * (1 - moving));
-	// The surface velocity can be unrelated to the reflected image.
-	// Limit the second accumulation on sharp, covered reflections.
-	float mirror = 0;
-	if (GetCamera().texture_gi_specular_index >= 0 && GetCamera().texture_normal_roughness_index >= 0)
-	{
-		float gloss = 1 - smoothstep(0.05, 0.2, texture_normal_roughness[DTid.xy].b);
-		if (gloss > 0)
-			mirror = gloss * bindless_textures_half4[descriptor_index(GetCamera().texture_gi_specular_index)][DTid.xy].a;
-	}
 	padding *= 1 - mirror;
 	history = clamp(history, max(0, low - padding), min(0.9999847, high + padding));
 
@@ -142,14 +156,13 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uint3
 	float change = smoothstep(0.015, 0.05, dot(relativeChange, float3(0.25, 0.5, 0.25)));
 	float response = lerp(lerp(0.019, lerp(0.07, 0.2, change), flatness), 0.060 + 0.018 * detailWeight * (1 - flatness), moving);
 	response = max(response, mirror * lerp(0.06, 0.18, moving));
-	float depth = texture_depth[DTid.xy];
 	if (depth > 0)
 	{
 		float3 P = reconstruct_position(uv, depth);
 		float expected = mul(GetCamera().previous_view, float4(P, 1)).z;
-		// Velocity targets unjittered history. The depth buffer still has
-		// the previous frame's projection offset.
-		float2 prevDepthUV = prevUV + (GetCamera().temporalaa_jitter_prev - GetCamera().temporalaa_jitter) * float2(0.5, -0.5);
+		// Validate depth at the surface position, even when color tracks the reflected hit.
+		float2 prevDepthUV = GetCamera().clamp_uv_to_scissor(uv + surfaceVelocity) +
+			(GetCamera().temporalaa_jitter_prev - GetCamera().temporalaa_jitter) * float2(0.5, -0.5);
 		float4 depths = texture_depth_history.GatherRed(sampler_point_clamp, prevDepthUV);
 		float4 previous = float4(compute_lineardepth(depths.x), compute_lineardepth(depths.y),
 			compute_lineardepth(depths.z), compute_lineardepth(depths.w));
@@ -195,8 +208,8 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uint3
 	// lets single-sample highlights survive on dark surfaces.
 	float isolated = saturate(1 - (1.2 * support + 0.00035) / max(peak, 1e-6));
 
-	// A short spatial footprint limits aliasing on newly exposed edges.
-	float3 reconstructed = lerp(lerp(current, adjacent * 0.25, 0.3), centered, moving);
+	// The mirror ray was already centered in the reflection pass.
+	float3 reconstructed = lerp(lerp(current, adjacent * 0.25, 0.3), centered, moving * (1 - reflectionWeight));
 	current = lerp(current, reconstructed, max(response, moving * lerp(0.66, 0.45, detailWeight)));
 	// Compensate for subpixel reconstruction within the measured bounds.
 	float3 detail = current - adjacent * 0.25;

@@ -49,6 +49,7 @@
     <None Include="$(MSBuildThisFileDirectory)skyAtmosphere.hlsli" />
     <None Include="$(MSBuildThisFileDirectory)skyHF.hlsli" />
     <None Include="$(MSBuildThisFileDirectory)rtdiffuseHF.hlsli" />
+    <None Include="$(MSBuildThisFileDirectory)reflectionMotionHF.hlsli" />
     <None Include="$(MSBuildThisFileDirectory)stochasticSSRHF.hlsli" />
     <None Include="$(MSBuildThisFileDirectory)surfaceHF.hlsli" />
     <None Include="$(MSBuildThisFileDirectory)uvsphere.hlsli" />

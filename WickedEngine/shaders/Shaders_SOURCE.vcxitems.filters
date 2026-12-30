@@ -81,6 +81,9 @@
     <None Include="$(MSBuildThisFileDirectory)rtdiffuseHF.hlsli">
       <Filter>HF</Filter>
     </None>
+    <None Include="$(MSBuildThisFileDirectory)reflectionMotionHF.hlsli">
+      <Filter>HF</Filter>
+    </None>
     <None Include="$(MSBuildThisFileDirectory)stochasticSSRHF.hlsli">
       <Filter>HF</Filter>
     </None>
