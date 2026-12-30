@@ -2721,7 +2721,7 @@ namespace wi::scene
 		}
 	}
 
-	void Scene::Serialize(wi::Archive& archive)
+	void Scene::Serialize(wi::Archive& archive, wi::resourcemanager::Mode embedding)
 	{
 		wi::Timer timer;
 
@@ -2888,7 +2888,7 @@ namespace wi::scene
 			else
 			{
 				archive.PatchUnknownJumpPosition(jump_before);
-				wi::resourcemanager::Serialize_WRITE(archive, seri.resource_registration);
+				wi::resourcemanager::Serialize_WRITE(archive, seri.resource_registration, embedding);
 				archive.PatchUnknownJumpPosition(jump_after);
 			}
 		}

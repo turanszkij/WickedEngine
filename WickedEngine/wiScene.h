@@ -493,8 +493,8 @@ namespace wi::scene
 			}
 		}
 
-		// Read/write whole scene into an archive
-		void Serialize(wi::Archive& archive);
+		// Override resource embedding for this write without changing the global mode.
+		void Serialize(wi::Archive& archive, wi::resourcemanager::Mode embedding = wi::resourcemanager::GetMode());
 
 		void RunAnimationUpdateSystem(wi::jobsystem::context& ctx);
 		void RunTransformUpdateSystem(wi::jobsystem::context& ctx);

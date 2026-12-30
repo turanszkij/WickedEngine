@@ -1690,7 +1690,7 @@ namespace wi
 			}
 			wi::jobsystem::Wait(ctx);
 		}
-		void Serialize_WRITE(wi::Archive& archive, const wi::unordered_set<std::string>& resource_names)
+		void Serialize_WRITE(wi::Archive& archive, const wi::unordered_set<std::string>& resource_names, Mode embedding)
 		{
 			assert(!archive.IsReadMode());
 
@@ -1699,7 +1699,7 @@ namespace wi
 			locker.lock();
 			size_t serializable_count = 0;
 
-			if (mode == Mode::NO_EMBEDDING)
+			if (embedding == Mode::NO_EMBEDDING)
 			{
 				// Simply not serialize any embedded resources
 				serializable_count = 0;

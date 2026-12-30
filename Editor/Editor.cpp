@@ -6091,9 +6091,7 @@ void EditorComponent::Save(const std::string& filename)
 			Scene& scene = GetCurrentScene();
 
 			wi::resourcemanager::Mode embed_mode = (wi::resourcemanager::Mode)generalWnd.saveModeComboBox.GetItemUserData(generalWnd.saveModeComboBox.GetSelected());
-			wi::resourcemanager::SetMode(embed_mode);
-
-			scene.Serialize(archive);
+			scene.Serialize(archive, IsPrefabFile(filename) ? wi::resourcemanager::Mode::EMBED_FILE_DATA : embed_mode);
 
 			if (dump_to_header)
 			{
@@ -6256,7 +6254,8 @@ bool EditorComponent::SavePrefab(const std::string& filename, const wi::vector<E
 	auto thumbnail = RenderPrefabThumbnail(prefab);
 	if (thumbnail.IsValid())
 		output.SetThumbnailAndResetPos(thumbnail);
-	prefab.Serialize(output);
+	// Imported assets can contain textures with no standalone file on disk.
+	prefab.Serialize(output, wi::resourcemanager::Mode::EMBED_FILE_DATA);
 	const bool saved = output.SaveFile(filename);
 	output.SetReadModeAndResetPos(true); // SaveFile already wrote the archive.
 	if (!saved)

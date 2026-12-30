@@ -630,11 +630,12 @@ namespace
 	{
 		// Stage in the destination directory so relative resource paths survive.
 		const std::string staged = path + "." + std::to_string(NewKey()) + ".tmp";
-		wi::Archive output(staged, false);
+		// Streaming uses the archive name after the staged file is renamed.
+		wi::Archive output(path, false);
 		auto thumbnail = editor.RenderPrefabThumbnail(scene);
 		if (thumbnail.IsValid())
 			output.SetThumbnailAndResetPos(thumbnail);
-		scene.Serialize(output);
+		scene.Serialize(output, wi::resourcemanager::Mode::EMBED_FILE_DATA);
 		bool ok = output.SaveFile(staged);
 		output.SetReadModeAndResetPos(true);
 		std::error_code ec;

@@ -70,7 +70,7 @@ Dependencies use relative paths where possible. Move the containing folder toget
 
 ## Scope
 
-This version copies object meshes and their subset materials, including shared assets outside the selected hierarchy. Shared assets stay shared inside one placement. Select the complete skeleton for skinned objects. Arbitrary cross-hierarchy links such as animation targets, script references and constraints are outside this version. External resource files follow normal scene serialization rules. Test with trusted local assets.
+This version copies object meshes and their subset materials, including shared assets outside the selected hierarchy. Shared assets stay shared inside one placement. Select the complete skeleton for skinned objects. Arbitrary cross-hierarchy links such as animation targets, script references and constraints are outside this version. Prefab saves, including Apply and variant creation, embed registered resources so that textures imported from a GLB survive a fresh session. Re-export older prefabs with missing image data from the original model. Test with trusted local assets.
 
 ## Regression checks
 
@@ -79,6 +79,7 @@ This version copies object meshes and their subset materials, including shared a
 - Undo the second placement. Check selection and asset counts, then redo and check the mesh references.
 - Cancel placement with Esc and switch tabs with a placement pending. Neither action should add anything.
 - Verify that ordinary .wiscene files still open normally.
+- Import `Content/models/DamagedHelmet.glb` and save its root as a prefab before saving any scene. Restart the editor, place the prefab in an empty scene and check the helmet textures. Repeat after applying a material change and saving a variant.
 
 - Save and reopen a linked scene. Change a property on a source sibling and verify one local override and the instance position survive refresh.
 - Apply and revert single overrides, then repeat with all selected. Check Undo and Redo after unpack.
