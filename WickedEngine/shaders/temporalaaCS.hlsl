@@ -163,7 +163,12 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uint3
 		// Validate depth at the surface position, even when color tracks the reflected hit.
 		float2 prevDepthUV = GetCamera().clamp_uv_to_scissor(uv + surfaceVelocity) +
 			(GetCamera().temporalaa_jitter_prev - GetCamera().temporalaa_jitter) * float2(0.5, -0.5);
-		float4 depths = texture_depth_history.GatherRed(sampler_point_clamp, prevDepthUV);
+		// Cover the cubic history footprint, including mixed edge pixels.
+		float4 tl = texture_depth_history.GatherRed(sampler_point_clamp, prevDepthUV, int2(-1, -1));
+		float4 tr = texture_depth_history.GatherRed(sampler_point_clamp, prevDepthUV, int2(1, -1));
+		float4 bl = texture_depth_history.GatherRed(sampler_point_clamp, prevDepthUV, int2(-1, 1));
+		float4 br = texture_depth_history.GatherRed(sampler_point_clamp, prevDepthUV, int2(1, 1));
+		float4 depths = float4(bl.z, br.w, tr.x, tl.y);
 		float4 previous = float4(compute_lineardepth(depths.x), compute_lineardepth(depths.y),
 			compute_lineardepth(depths.z), compute_lineardepth(depths.w));
 		float4 errors = abs(previous - expected);
@@ -193,6 +198,18 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uint3
 		// remain present. Give the reprojected silhouette some history.
 		float edge = smoothstep(0.01, 0.06, (farthestDepth - bestDepth) * GetCamera().z_far / max(expected, 0.001));
 		response = lerp(response, 1, disocclusion * (1 - lerp(0.85, 0.65, moving) * edge * (1 - flatness)));
+		// Near contact even a small depth difference can expose a new surface.
+		// Reject history if a foreground tap lies ahead of the entire current
+		// footprint. Only camera motion predicts the previous depth reliably.
+		float front = expected - 2 * max(0, compute_lineardepth(depth) - bestDepth * GetCamera().z_far);
+		float4 footprint = max(max(tl, tr), max(bl, br));
+		float nearest = compute_lineardepth(max(max(footprint.x, footprint.y), max(footprint.z, footprint.w)));
+		float exposed = smoothstep(0.0005, 0.002, (front - nearest) / max(expected, 0.001));
+		float2 cameraVelocity = ReflectionMotion(uv, depth, surfaceVelocity);
+		float deviation = length((surfaceVelocity - cameraVelocity) * postprocess.resolution);
+		exposed *= (1 - smoothstep(0.5, 1.5, deviation)) * (1 - edge);
+		response = max(response, exposed);
+		centered = lerp(centered, mean, 0.55 * exposed);
 	}
 	if (!is_saturated(uv + velocity))
 		response = 1;
