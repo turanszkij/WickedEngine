@@ -1,6 +1,8 @@
 #include "globals.hlsli"
+#include "lightingHF.hlsli"
 #include "ShaderInterop_VXGI.h"
 #include "voxelHF.hlsli"
+#include "volumetricCloudsHF.hlsli"
 
 // Single-pass wave-cooperative compute voxelizer:
 // - Dispatched per visible opaque subset with push constants (wave-uniform instance/geometry/material).
@@ -17,6 +19,7 @@ RWStructuredBuffer<uint> output_atomic : register(u0);
 struct VXGIVoxelTriangle
 {
 	ShaderMaterial material;
+	float3 P0, P1, P2;
 	float3 n0, n1, n2;
 	float4 uv0, uv1, uv2;
 	half4 c0, c1, c2;
@@ -117,6 +120,9 @@ inline void vxgi_load_triangle_attributes(
 {
 	tri = (VXGIVoxelTriangle)0;
 	tri.material = material;
+	tri.P0 = P0;
+	tri.P1 = P1;
+	tri.P2 = P2;
 	tri.doubleSided = ((geometry.flags & SHADERMESH_FLAG_DOUBLE_SIDED) != 0) || material.IsDoubleSided();
 
 	[branch]
@@ -188,27 +194,97 @@ inline void vxgi_load_triangle_attributes(
 	}
 }
 
+inline float3 vxgi_compute_direct_lighting(float3 P, float3 N, in ShaderMaterial material, float4 baseColor)
+{
+	Lighting lighting;
+	lighting.create(0, 0, 0, 0);
+
+	Surface surface;
+	surface.init();
+	surface.P = P;
+	surface.N = N;
+	surface.create(material, baseColor, 0, 0);
+	surface.roughness = material.GetRoughness();
+	surface.sss = material.GetSSS();
+	surface.layerMask = material.layerMask;
+	surface.update();
+
+	[branch]
+	if (!directional_lights().empty())
+	{
+		ShaderEntityIterator iterator = directional_lights();
+		for (uint entity_index = iterator.first_item(); entity_index < iterator.end_item(); ++entity_index)
+		{
+			ShaderEntity light = load_entity(entity_index);
+			if (light.IsStaticLight())
+				continue;
+			light_directional(light, surface, lighting);
+		}
+	}
+
+	[branch]
+	if (!spotlights().empty())
+	{
+		ShaderEntityIterator iterator = spotlights();
+		for (uint entity_index = iterator.first_item(); entity_index < iterator.end_item(); ++entity_index)
+		{
+			ShaderEntity light = load_entity(entity_index);
+			if (light.IsStaticLight())
+				continue;
+			light_spot(light, surface, lighting);
+		}
+	}
+
+	[branch]
+	if (!pointlights().empty())
+	{
+		ShaderEntityIterator iterator = pointlights();
+		for (uint entity_index = iterator.first_item(); entity_index < iterator.end_item(); ++entity_index)
+		{
+			ShaderEntity light = load_entity(entity_index);
+			if (light.IsStaticLight())
+				continue;
+			light_point(light, surface, lighting);
+		}
+	}
+
+	[branch]
+	if (!rectlights().empty())
+	{
+		ShaderEntityIterator iterator = rectlights();
+		for (uint entity_index = iterator.first_item(); entity_index < iterator.end_item(); ++entity_index)
+		{
+			ShaderEntity light = load_entity(entity_index);
+			if (light.IsStaticLight())
+				continue;
+			light_rect(light, surface, lighting);
+		}
+	}
+
+	return lighting.direct.diffuse;
+}
+
 inline void vxgi_stamp_face(
 	uint3 writecoord,
 	uint res,
 	uint face,
 	float weight,
 	float4 baseColor,
-	float3 emissive,
+	float3 selfRadiance,
 	float3 encN)
 {
 	uint base = vxgi_atomic_offset(writecoord, face, res);
-	float4 bc = baseColor * weight;
+	float4 bc = max(0, baseColor) * weight;
 	InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_R], PackVoxelChannel(bc.r));
 	InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_G], PackVoxelChannel(bc.g));
 	InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_B], PackVoxelChannel(bc.b));
 	InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_A], PackVoxelChannel(bc.a));
-	if (any(emissive))
+	if (any(selfRadiance > 0))
 	{
-		float3 em = emissive * weight;
-		InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_EMISSIVE_R], PackVoxelChannel(em.r));
-		InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_EMISSIVE_G], PackVoxelChannel(em.g));
-		InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_EMISSIVE_B], PackVoxelChannel(em.b));
+		float3 sr = max(0, selfRadiance) * weight;
+		InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_SELFRADIANCE_R], PackVoxelChannel(sr.r));
+		InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_SELFRADIANCE_G], PackVoxelChannel(sr.g));
+		InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_SELFRADIANCE_B], PackVoxelChannel(sr.b));
 	}
 	InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_NORMAL_X], PackVoxelChannel(encN.x));
 	InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_NORMAL_Y], PackVoxelChannel(encN.y));
@@ -220,22 +296,22 @@ inline void vxgi_stamp_voxel_oriented(
 	uint3 writecoord,
 	uint res,
 	float4 baseColor,
-	float3 emissive,
+	float3 selfRadiance,
 	float3 N)
 {
 	float3 direction_weights = abs(N);
 	float3 encN = N * 0.5 + 0.5;
 	if (direction_weights.x > 1e-4)
 	{
-		vxgi_stamp_face(writecoord, res, N.x > 0 ? 0u : 1u, direction_weights.x, baseColor, emissive, encN);
+		vxgi_stamp_face(writecoord, res, N.x > 0 ? 0u : 1u, direction_weights.x, baseColor, selfRadiance, encN);
 	}
 	if (direction_weights.y > 1e-4)
 	{
-		vxgi_stamp_face(writecoord, res, N.y > 0 ? 2u : 3u, direction_weights.y, baseColor, emissive, encN);
+		vxgi_stamp_face(writecoord, res, N.y > 0 ? 2u : 3u, direction_weights.y, baseColor, selfRadiance, encN);
 	}
 	if (direction_weights.z > 1e-4)
 	{
-		vxgi_stamp_face(writecoord, res, N.z > 0 ? 4u : 5u, direction_weights.z, baseColor, emissive, encN);
+		vxgi_stamp_face(writecoord, res, N.z > 0 ? 4u : 5u, direction_weights.z, baseColor, selfRadiance, encN);
 	}
 }
 
@@ -270,10 +346,16 @@ inline void vxgi_eval_and_stamp_bary(
 		return;
 	N = normalize(N);
 
-	vxgi_stamp_voxel_oriented(writecoord, res, baseColor, emissive, N);
+	float3 P = tri.P0 * w0 + tri.P1 * w1 + tri.P2 * w2;
+	float3 directDiffuse = vxgi_compute_direct_lighting(P, N, tri.material, baseColor);
+	float3 selfRadiance = baseColor.rgb * (directDiffuse / PI) + emissive;
+
+	vxgi_stamp_voxel_oriented(writecoord, res, baseColor, selfRadiance, N);
 	if (tri.doubleSided)
 	{
-		vxgi_stamp_voxel_oriented(writecoord, res, baseColor, emissive, -N);
+		float3 directDiffuseBack = vxgi_compute_direct_lighting(P, -N, tri.material, baseColor);
+		float3 selfRadianceBack = baseColor.rgb * (directDiffuseBack / PI) + emissive;
+		vxgi_stamp_voxel_oriented(writecoord, res, baseColor, selfRadianceBack, -N);
 	}
 }
 
@@ -358,13 +440,23 @@ inline void vxgi_stamp_cell_2D(
 		return;
 	N = normalize(N);
 
+	float3 P = tri.P0 * w0 + tri.P1 * w1 + tri.P2 * w2;
+	float3 directDiffuse = vxgi_compute_direct_lighting(P, N, tri.material, baseColor);
+	float3 selfRadiance = baseColor.rgb * (directDiffuse / PI) + emissive;
+	float3 selfRadianceBack = 0;
+	if (tri.doubleSided)
+	{
+		float3 directDiffuseBack = vxgi_compute_direct_lighting(P, -N, tri.material, baseColor);
+		selfRadianceBack = baseColor.rgb * (directDiffuseBack / PI) + emissive;
+	}
+
 	for (int iw = iw_min; iw <= iw_max; ++iw)
 	{
 		uint3 writecoord = (uint3)vxgi_unswizzle_from_uvw(int3(uv.x, uv.y, iw), axis);
-		vxgi_stamp_voxel_oriented(writecoord, res, baseColor, emissive, N);
+		vxgi_stamp_voxel_oriented(writecoord, res, baseColor, selfRadiance, N);
 		if (tri.doubleSided)
 		{
-			vxgi_stamp_voxel_oriented(writecoord, res, baseColor, emissive, -N);
+			vxgi_stamp_voxel_oriented(writecoord, res, baseColor, selfRadianceBack, -N);
 		}
 	}
 }

@@ -45,17 +45,17 @@ void main(uint3 DTid : SV_DispatchThreadID)
 			if (count > 0)
 			{
 				half4 baseColor = 0;
-				half3 emissive = 0;
+				half3 selfRadiance = 0;
 				float3 N = 0;
 				baseColor.r = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_R]);
 				baseColor.g = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_G]);
 				baseColor.b = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_B]);
 				baseColor.a = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_A]);
 				baseColor /= count;
-				emissive.r = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_EMISSIVE_R]);
-				emissive.g = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_EMISSIVE_G]);
-				emissive.b = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_EMISSIVE_B]);
-				emissive /= count;
+				selfRadiance.r = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_SELFRADIANCE_R]);
+				selfRadiance.g = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_SELFRADIANCE_G]);
+				selfRadiance.b = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_SELFRADIANCE_B]);
+				selfRadiance /= count;
 				N.x = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_NORMAL_X]);
 				N.y = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_NORMAL_Y]);
 				N.z = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_NORMAL_Z]);
@@ -64,72 +64,10 @@ void main(uint3 DTid : SV_DispatchThreadID)
 
 				radiance = baseColor;
 
-				// Direct lighting evaluated once per occupied voxel face (avoids per-fragment shading & shadow overdraw):
-				Lighting lighting;
-				lighting.create(0, 0, 0, 0);
-
-				Surface surface;
-				surface.init();
-				surface.P = P + N * clipmap.voxelSize; // bias to lit face of voxel to avoid self-shadowing
-				surface.N = N;
-				surface.update();
-
-				[branch]
-				if (!directional_lights().empty())
-				{
-					ShaderEntityIterator iterator = directional_lights();
-					for (uint entity_index = iterator.first_item(); entity_index < iterator.end_item(); ++entity_index)
-					{
-						ShaderEntity light = load_entity(entity_index);
-						if (light.IsStaticLight())
-							continue;
-						light_directional(light, surface, lighting);
-					}
-				}
-
-				[branch]
-				if (!spotlights().empty())
-				{
-					ShaderEntityIterator iterator = spotlights();
-					for (uint entity_index = iterator.first_item(); entity_index < iterator.end_item(); ++entity_index)
-					{
-						ShaderEntity light = load_entity(entity_index);
-						if (light.IsStaticLight())
-							continue;
-						light_spot(light, surface, lighting);
-					}
-				}
-
-				[branch]
-				if (!pointlights().empty())
-				{
-					ShaderEntityIterator iterator = pointlights();
-					for (uint entity_index = iterator.first_item(); entity_index < iterator.end_item(); ++entity_index)
-					{
-						ShaderEntity light = load_entity(entity_index);
-						if (light.IsStaticLight())
-							continue;
-						light_point(light, surface, lighting);
-					}
-				}
-
-				[branch]
-				if (!rectlights().empty())
-				{
-					ShaderEntityIterator iterator = rectlights();
-					for (uint entity_index = iterator.first_item(); entity_index < iterator.end_item(); ++entity_index)
-					{
-						ShaderEntity light = load_entity(entity_index);
-						if (light.IsStaticLight())
-							continue;
-						light_rect(light, surface, lighting);
-					}
-				}
-
-				// Voxel indirect lighting (recursive multi-bounce):
+				// Voxel indirect lighting (self-emitted direct light + emissive was precomputed per sample in vxgi_voxelizeCS):
 				half4 trace = ConeTraceDiffuse(input_previous_radiance, P, N, g_xVoxelizer.clipmap_index);
 				half3 indirect = trace.rgb + GetAmbient(N) * (1 - trace.a);
-				radiance.rgb = baseColor.rgb * (lighting.direct.diffuse / PI + indirect * 0.95) + emissive;
+				radiance.rgb = baseColor.rgb * indirect * 0.95 + selfRadiance;
 			}
 
 			if (radiance.a > 0)
