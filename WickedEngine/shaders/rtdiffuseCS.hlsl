@@ -37,17 +37,21 @@ void main(uint2 DTid : SV_DispatchThreadID)
 		(GetFrame().frame_count & 1023u) * float2(0.754877666, 0.569840296));
 	const float3 R = mul(hemispherepoint_cos(xi.x, xi.y), get_tangentspace(N));
 	float3 radiance = 0;
-	RNG rng;
-	rng.init(DTid, GetFrame().frame_count);
 	float total = meshPower();
 	if (total > 0)
 	{
+		// Visit every stratum in 13 frames. The 8/13 rotation spreads
+		// consecutive samples apart and the period is coprime to both
+		// the 2x2 and 4x4 pixel patterns. Repeat the proposal sequence,
+		// including reservoir selection, but trace visibility every frame.
+		const uint sampleIndex = GetFrame().frame_count % 13u;
+		RNG rng;
+		rng.init(DTid, sampleIndex);
 		float3 incident;
-		// Distribute successive CDF strata across nearby trace pixels. Jitter
-		// within each stratum to avoid repeating an emitter's edges.
-		float phase = (GetFrame().frame_count & 1023u) * 0.61803399;
+		float phase = sampleIndex * (8.0 / 13.0);
 		float u = frac(dot(float2(DTid.xy), float2(0.375, 0.6875)) + phase + texture_bluenoise[DTid.xy % 128].z / 16);
-		radiance += meshLighting(P, N, total, 8, u, rng, incident);
+		// Cover more of the power distribution per cycle with one shadow ray.
+		radiance += meshLighting(P, N, total, 16, u, rng, incident);
 	}
 
 	RayDesc ray;
@@ -211,7 +215,12 @@ void main(uint2 DTid : SV_DispatchThreadID)
 			}
 
 			if (total > 0 && probeWeight < 1)
+			{
+				// The bounce direction is independent of the primary light cycle.
+				RNG rng;
+				rng.init(DTid, ~GetFrame().frame_count);
 				secondaryMeshLighting(surface, total, 1 - probeWeight, 1, rng, lighting);
+			}
 
 			float4 color = 0;
 			ApplyLighting(surface, lighting, color);
