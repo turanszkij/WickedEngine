@@ -104,21 +104,22 @@ void main(uint3 Gid : SV_GroupID, uint3 GTid : SV_GroupThreadID, uint3 DTid : SV
 		mean /= 9;
 		float gloss = 1 - smoothstep(0.05, 0.3, roughness);
 		float moving = saturate(length(pixelMotion) * 0.5);
-		float4 extent = sqrt(max(0, second / 9 - mean * mean)) * lerp(2.0, 1.0, moving);
+		float4 deviation = sqrt(max(0, second / 9 - mean * mean));
+		float4 extent = deviation * lerp(2.0, 1.0, moving * (1 - gloss));
 		// A single frame can contain no samples of a nearby emitter.
 		// Preserve the expected noise range of rough reflections.
 		float sigma = sqrt(max(0, oldVariance + variance));
 		extent.rgb = max(extent.rgb, (1 - gloss) * sigma * (1 - 0.6 * moving));
 		history = clamp(history, mean - extent, mean + extent);
-		// Even a perfect mirror contains subpixel edges. Accumulate while
-		// static, but reject stale high-contrast detail on animated hits.
-		// Limit the subpixel step at moving mirror edges with a compact
-		// cross filter. Only filter where the four neighbors are valid.
 		if (roughness <= 0.05 && ssr_downscalefactor == 1 && adjacent.a >= 3.99)
 			current.rgb = lerp(current.rgb, adjacent.rgb * 0.25, 0.4);
-		float delta = abs(Luminance(current.rgb) - Luminance(history.rgb));
-		float change = saturate(delta / (0.05 + Luminance(current.rgb) + Luminance(history.rgb)));
-		float mirrorResponse = lerp(0.90, 0.12, max(moving, smoothstep(0.1, 0.8, change)));
+		// Camera motion alone does not invalidate a reprojected reflection.
+		// Allow for subpixel coverage changes at high contrast edges, but
+		// respond quickly to an animated hit that has no motion vector.
+		float delta = Luminance(abs(current.rgb - history.rgb));
+		float tolerance = 0.02 + Luminance(deviation.rgb);
+		float mismatch = smoothstep(0.85, 1.75, delta / tolerance);
+		float mirrorResponse = lerp(0.95, 0.12, mismatch);
 		// Reduce lag on low-variance glossy surfaces.
 		float roughResponse = lerp(0.88, 0.97, saturate(8 * sigma));
 		float response = lerp(roughResponse - 0.1 * moving, mirrorResponse, gloss);

@@ -118,6 +118,16 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uint3
 	float3 high = max(current, min(neighborhoodMax, mean + extent));
 	// Tolerate quantization and Monte Carlo noise on flat surfaces.
 	float3 padding = min(0.012, sigma * 0.5 + 0.002 * (1 - moving));
+	// The surface velocity can be unrelated to the reflected image.
+	// Limit the second accumulation on sharp, covered reflections.
+	float mirror = 0;
+	if (GetCamera().texture_gi_specular_index >= 0 && GetCamera().texture_normal_roughness_index >= 0)
+	{
+		float gloss = 1 - smoothstep(0.05, 0.2, texture_normal_roughness[DTid.xy].b);
+		if (gloss > 0)
+			mirror = gloss * bindless_textures_half4[descriptor_index(GetCamera().texture_gi_specular_index)][DTid.xy].a;
+	}
+	padding *= 1 - mirror;
 	history = clamp(history, max(0, low - padding), min(0.9999847, high + padding));
 
 	// A smooth response avoids restarting accumulation at each integer
@@ -131,6 +141,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uint3
 	float3 relativeChange = abs(current - history) / max(max(current, history), 0.001);
 	float change = smoothstep(0.015, 0.05, dot(relativeChange, float3(0.25, 0.5, 0.25)));
 	float response = lerp(lerp(0.019, lerp(0.07, 0.2, change), flatness), 0.060 + 0.018 * detailWeight * (1 - flatness), moving);
+	response = max(response, mirror * lerp(0.06, 0.18, moving));
 	float depth = texture_depth[DTid.xy];
 	if (depth > 0)
 	{
