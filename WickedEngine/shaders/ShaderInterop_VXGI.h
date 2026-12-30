@@ -8,9 +8,7 @@ static const uint VXGI_CLIPMAP_COUNT = 6;
 
 // Compute voxelizer constants:
 static const uint VXGI_VOXELIZE_GROUPSIZE = 64;
-static const uint VXGI_TILE_SIZE = 8; // 8x8 = 64 threads per large-triangle tile
-static const uint VXGI_SMALL_TRIANGLE_MAX_CELLS = 16; // triangles covering <= 16 2D cells stamp inline in pass 1
-static const uint VXGI_MAX_LARGE_TILES = 65535; // fits in a single 1D DispatchIndirect dimension (1 MB)
+static const uint VXGI_SMALL_TRIANGLE_MAX_CELLS = 16; // triangles covering <= 16 2D cells stamp inline; larger ones run wave-cooperatively
 
 struct alignas(16) VoxelClipMap
 {
@@ -57,14 +55,6 @@ struct alignas(16) VoxelizerCB
 	int clipmap_index;
 };
 CONSTANTBUFFER(g_xVoxelizer, VoxelizerCB, CBSLOT_RENDERER_VOXELIZER);
-
-struct VXGILargeTile
-{
-	uint instanceIndex;
-	uint geometryIndex;
-	uint primitiveIndex;
-	uint packedTile; // bits 0..1: dominant axis (0=X,1=Y,2=Z), bits 2..15: tileU, bits 16..29: tileV
-};
 
 struct VXGIVoxelizerPushConstants
 {

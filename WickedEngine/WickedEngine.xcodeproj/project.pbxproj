@@ -735,10 +735,7 @@
 		1ED578582F0115B40032621C /* vxgi_resolve_specularCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vxgi_resolve_specularCS.hlsl; sourceTree = "<group>"; };
 		1ED578592F0115B40032621C /* vxgi_sdf_jumpfloodCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vxgi_sdf_jumpfloodCS.hlsl; sourceTree = "<group>"; };
 		1ED5785A2F0115B40032621C /* vxgi_temporalCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vxgi_temporalCS.hlsl; sourceTree = "<group>"; };
-		1ED5778F2F0115B40032621C /* vxgi_indirectprepareCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vxgi_indirectprepareCS.hlsl; sourceTree = "<group>"; };
 		1ED577A42F0115B40032621C /* vxgi_voxelizeCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vxgi_voxelizeCS.hlsl; sourceTree = "<group>"; };
-		1ED577AE2F0115B40032621C /* vxgi_voxelize_largeCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vxgi_voxelize_largeCS.hlsl; sourceTree = "<group>"; };
-		1ED5785F2F0115B40032621C /* vxgi_voxelizeHF.hlsli */ = {isa = PBXFileReference; lastKnownFileType = text; path = vxgi_voxelizeHF.hlsli; sourceTree = "<group>"; };
 		1ED5785B2F0115B40032621C /* waveeffectPS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = waveeffectPS.hlsl; sourceTree = "<group>"; };
 		1ED5785C2F0115B40032621C /* wetmap_updateCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = wetmap_updateCS.hlsl; sourceTree = "<group>"; };
 		1ED5785D2F0115B40032621C /* windCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = windCS.hlsl; sourceTree = "<group>"; };
@@ -1657,10 +1654,7 @@
 				1ED578582F0115B40032621C /* vxgi_resolve_specularCS.hlsl */,
 				1ED578592F0115B40032621C /* vxgi_sdf_jumpfloodCS.hlsl */,
 				1ED5785A2F0115B40032621C /* vxgi_temporalCS.hlsl */,
-				1ED5778F2F0115B40032621C /* vxgi_indirectprepareCS.hlsl */,
 				1ED577A42F0115B40032621C /* vxgi_voxelizeCS.hlsl */,
-				1ED577AE2F0115B40032621C /* vxgi_voxelize_largeCS.hlsl */,
-				1ED5785F2F0115B40032621C /* vxgi_voxelizeHF.hlsli */,
 				1ED5785B2F0115B40032621C /* waveeffectPS.hlsl */,
 				1ED5785C2F0115B40032621C /* wetmap_updateCS.hlsl */,
 				1ED5785D2F0115B40032621C /* windCS.hlsl */,

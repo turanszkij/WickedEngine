@@ -59,8 +59,6 @@ wi::vector<ShaderEntry> shaders = {
 	{"depthoffield_tileMaxCOC_horizontalCS", wi::graphics::ShaderStage::CS},
 	{"vxgi_offsetprevCS", wi::graphics::ShaderStage::CS},
 	{"vxgi_voxelizeCS", wi::graphics::ShaderStage::CS},
-	{"vxgi_indirectprepareCS", wi::graphics::ShaderStage::CS},
-	{"vxgi_voxelize_largeCS", wi::graphics::ShaderStage::CS},
 	{"vxgi_temporalCS", wi::graphics::ShaderStage::CS},
 	{"vxgi_sdf_jumpfloodCS", wi::graphics::ShaderStage::CS},
 	{"vxgi_resolve_diffuseCS", wi::graphics::ShaderStage::CS},

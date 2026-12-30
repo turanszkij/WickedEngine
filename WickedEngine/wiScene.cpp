@@ -772,28 +772,6 @@ namespace wi::scene
 				device->CreateBuffer(&desc, nullptr, &vxgi.render_atomic);
 				device->SetName(&vxgi.render_atomic, "vxgi.render_atomic");
 			}
-			if (!vxgi.tile_buffer.IsValid())
-			{
-				GPUBufferDesc desc;
-				desc.stride = sizeof(VXGILargeTile);
-				desc.size = uint64_t(VXGI_MAX_LARGE_TILES) * desc.stride;
-				desc.usage = Usage::DEFAULT;
-				desc.bind_flags = BindFlag::UNORDERED_ACCESS | BindFlag::SHADER_RESOURCE;
-				desc.misc_flags = ResourceMiscFlag::BUFFER_STRUCTURED;
-				device->CreateBuffer(&desc, nullptr, &vxgi.tile_buffer);
-				device->SetName(&vxgi.tile_buffer, "vxgi.tile_buffer");
-			}
-			if (!vxgi.indirect_buffer.IsValid())
-			{
-				GPUBufferDesc desc;
-				desc.stride = sizeof(uint32_t);
-				desc.size = 4 * desc.stride;
-				desc.usage = Usage::DEFAULT;
-				desc.bind_flags = BindFlag::UNORDERED_ACCESS | BindFlag::SHADER_RESOURCE;
-				desc.misc_flags = ResourceMiscFlag::BUFFER_STRUCTURED | ResourceMiscFlag::INDIRECT_ARGS;
-				device->CreateBufferZeroed(&desc, &vxgi.indirect_buffer);
-				device->SetName(&vxgi.indirect_buffer, "vxgi.indirect_buffer");
-			}
 			if (!vxgi.sdf.IsValid())
 			{
 				TextureDesc desc;

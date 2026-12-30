@@ -1042,8 +1042,6 @@ void LoadShaders()
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_RESOLVEMSAADEPTHSTENCIL], "resolveMSAADepthStencilCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_VXGI_OFFSETPREV], "vxgi_offsetprevCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_VXGI_VOXELIZE], "vxgi_voxelizeCS.cso"); });
-	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_VXGI_INDIRECTPREPARE], "vxgi_indirectprepareCS.cso"); });
-	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_VXGI_VOXELIZE_LARGE], "vxgi_voxelize_largeCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_VXGI_TEMPORAL], "vxgi_temporalCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_VXGI_SDF_JUMPFLOOD], "vxgi_sdf_jumpfloodCS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_VXGI_RESOLVE_DIFFUSE], "vxgi_resolve_diffuseCS.cso"); });
@@ -10362,8 +10360,6 @@ void VXGI_Voxelize(
 			{
 				GPUBarrier barriers[] = {
 					GPUBarrier::Buffer(&scene.vxgi.render_atomic, ResourceState::SHADER_RESOURCE_COMPUTE, ResourceState::UNORDERED_ACCESS),
-					GPUBarrier::Buffer(&scene.vxgi.tile_buffer, ResourceState::SHADER_RESOURCE_COMPUTE, ResourceState::UNORDERED_ACCESS),
-					GPUBarrier::Buffer(&scene.vxgi.indirect_buffer, ResourceState::INDIRECT_ARGUMENT, ResourceState::UNORDERED_ACCESS),
 					GPUBarrier::Image(&scene.vxgi.prev_radiance, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
 					GPUBarrier::Image(&scene.vxgi.sdf, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
 					GPUBarrier::Image(&scene.vxgi.sdf_temp, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
@@ -10372,7 +10368,6 @@ void VXGI_Voxelize(
 			}
 			device->EventBegin("Atomic Clear", cmd);
 			device->ClearUAV(&scene.vxgi.render_atomic, 0, cmd);
-			device->ClearUAV(&scene.vxgi.indirect_buffer, 0, cmd);
 			device->EventEnd(cmd);
 
 			device->EventBegin("Offset Previous Voxels", cmd);
@@ -10387,7 +10382,6 @@ void VXGI_Voxelize(
 			{
 				GPUBarrier barriers[] = {
 					GPUBarrier::Memory(&scene.vxgi.render_atomic),
-					GPUBarrier::Memory(&scene.vxgi.indirect_buffer),
 					GPUBarrier::Image(&scene.vxgi.prev_radiance, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
 					GPUBarrier::Image(&scene.vxgi.radiance, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
 				};
@@ -10395,17 +10389,11 @@ void VXGI_Voxelize(
 			}
 		}
 
-		// Pass 1: Compute voxelize small triangles & classify large triangles into 8x8 tiles
 		{
-			device->EventBegin("Voxelize (Compute Pass 1)", cmd);
+			device->EventBegin("Voxelize", cmd);
 
 			device->BindComputeShader(&shaders[CSTYPE_VXGI_VOXELIZE], cmd);
-			const GPUResource* uavs[] = {
-				&scene.vxgi.render_atomic,
-				&scene.vxgi.tile_buffer,
-				&scene.vxgi.indirect_buffer,
-			};
-			device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
+			device->BindUAV(&scene.vxgi.render_atomic, 0, cmd);
 
 			for (size_t i = 0; i < scene.aabb_objects.size(); ++i)
 			{
@@ -10454,45 +10442,14 @@ void VXGI_Voxelize(
 				}
 			}
 
-			device->EventEnd(cmd);
-		}
-
-		// Indirect prepare for large triangle tiles
-		{
-			GPUBarrier barriers[] = {
-				GPUBarrier::Memory(&scene.vxgi.indirect_buffer),
-				GPUBarrier::Buffer(&scene.vxgi.tile_buffer, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE_COMPUTE),
-			};
-			device->Barrier(barriers, arraysize(barriers), cmd);
-
-			device->EventBegin("Voxelize (Indirect Prepare)", cmd);
-			device->BindComputeShader(&shaders[CSTYPE_VXGI_INDIRECTPREPARE], cmd);
-			device->BindUAV(&scene.vxgi.indirect_buffer, 0, cmd);
-			device->Dispatch(1, 1, 1, cmd);
-			device->EventEnd(cmd);
-		}
-
-		// Pass 2: DispatchIndirect over large triangle 8x8 tiles
-		{
-			GPUBarrier barriers[] = {
-				GPUBarrier::Buffer(&scene.vxgi.indirect_buffer, ResourceState::UNORDERED_ACCESS, ResourceState::INDIRECT_ARGUMENT),
-				GPUBarrier::Memory(&scene.vxgi.render_atomic),
-			};
-			device->Barrier(barriers, arraysize(barriers), cmd);
-
-			device->EventBegin("Voxelize (Large Triangles Indirect)", cmd);
-			device->BindComputeShader(&shaders[CSTYPE_VXGI_VOXELIZE_LARGE], cmd);
-			device->BindResource(&scene.vxgi.tile_buffer, 0, cmd);
-			device->BindUAV(&scene.vxgi.render_atomic, 0, cmd);
-			device->DispatchIndirect(&scene.vxgi.indirect_buffer, 0, cmd);
-			device->EventEnd(cmd);
-
 			{
-				GPUBarrier barriers2[] = {
+				GPUBarrier barriers[] = {
 					GPUBarrier::Buffer(&scene.vxgi.render_atomic, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE_COMPUTE),
 				};
-				device->Barrier(barriers2, arraysize(barriers2), cmd);
+				device->Barrier(barriers, arraysize(barriers), cmd);
 			}
+
+			device->EventEnd(cmd);
 		}
 
 		{
