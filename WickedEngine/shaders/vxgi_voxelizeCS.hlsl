@@ -26,7 +26,6 @@ struct VXGIVoxelTriangle
 	half3 emissiveBase;
 	float baseColorLod;
 	float emissiveLod;
-	bool doubleSided;
 	bool hasUVs;
 };
 
@@ -37,15 +36,6 @@ inline float3 vxgi_swizzle_to_uvw(float3 p, uint axis)
 	if (axis == 1)
 		return p.zxy;
 	return p.xyz;
-}
-
-inline int3 vxgi_unswizzle_from_uvw(int3 uvw, uint axis)
-{
-	if (axis == 0)
-		return int3(uvw.z, uvw.x, uvw.y);
-	if (axis == 1)
-		return int3(uvw.y, uvw.z, uvw.x);
-	return uvw;
 }
 
 inline float vxgi_cross2D(float2 a, float2 b)
@@ -123,7 +113,6 @@ inline void vxgi_load_triangle_attributes(
 	tri.P0 = P0;
 	tri.P1 = P1;
 	tri.P2 = P2;
-	tri.doubleSided = ((geometry.flags & SHADERMESH_FLAG_DOUBLE_SIDED) != 0) || material.IsDoubleSided();
 
 	[branch]
 	if (geometry.vb_nor >= 0)
@@ -268,59 +257,87 @@ inline void vxgi_stamp_face(
 	uint3 writecoord,
 	uint res,
 	uint face,
-	float weight,
+	float faceWeight,
+	float areaWeight,
 	float4 baseColor,
 	float3 selfRadiance,
-	float3 encN)
+	float3 encN,
+	bool opaqueSample)
 {
+	uint packedArea = PackVoxelChannel(areaWeight);
+	if (packedArea == 0)
+		return;
+
 	uint base = vxgi_atomic_offset(writecoord, face, res);
-	float4 bc = max(0, baseColor) * weight;
-	InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_R], PackVoxelChannel(bc.r));
-	InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_G], PackVoxelChannel(bc.g));
-	InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_B], PackVoxelChannel(bc.b));
-	InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_A], PackVoxelChannel(bc.a));
-	if (any(selfRadiance > 0))
+	if (opaqueSample)
 	{
-		float3 sr = max(0, selfRadiance) * weight;
-		InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_SELFRADIANCE_R], PackVoxelChannel(sr.r));
-		InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_SELFRADIANCE_G], PackVoxelChannel(sr.g));
-		InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_SELFRADIANCE_B], PackVoxelChannel(sr.b));
+		float w = faceWeight * areaWeight;
+		float4 bc = max(0, baseColor) * w;
+		InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_R], PackVoxelChannel(bc.r));
+		InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_G], PackVoxelChannel(bc.g));
+		InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_B], PackVoxelChannel(bc.b));
+		InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_A], PackVoxelChannel(bc.a));
+		if (any(selfRadiance > 0))
+		{
+			float3 sr = max(0, selfRadiance) * w;
+			InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_SELFRADIANCE_R], PackVoxelChannel(sr.r));
+			InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_SELFRADIANCE_G], PackVoxelChannel(sr.g));
+			InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_SELFRADIANCE_B], PackVoxelChannel(sr.b));
+		}
 	}
-	InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_NORMAL_X], PackVoxelChannel(encN.x));
-	InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_NORMAL_Y], PackVoxelChannel(encN.y));
-	InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_NORMAL_Z], PackVoxelChannel(encN.z));
-	InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_FRAGMENT_COUNTER], 1);
+	float3 encNW = encN * areaWeight;
+	InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_NORMAL_X], PackVoxelChannel(encNW.x));
+	InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_NORMAL_Y], PackVoxelChannel(encNW.y));
+	InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_NORMAL_Z], PackVoxelChannel(encNW.z));
+	InterlockedAdd(output_atomic[base + VOXELIZATION_CHANNEL_FRAGMENT_COUNTER], packedArea);
 }
 
 inline void vxgi_stamp_voxel_oriented(
 	uint3 writecoord,
 	uint res,
+	float areaWeight,
 	float4 baseColor,
 	float3 selfRadiance,
-	float3 N)
+	float3 N,
+	bool opaqueSample)
 {
 	float3 direction_weights = abs(N);
 	float3 encN = N * 0.5 + 0.5;
 	if (direction_weights.x > 1e-4)
 	{
-		vxgi_stamp_face(writecoord, res, N.x > 0 ? 0u : 1u, direction_weights.x, baseColor, selfRadiance, encN);
+		vxgi_stamp_face(writecoord, res, N.x > 0 ? 0u : 1u, direction_weights.x, areaWeight, baseColor, selfRadiance, encN, opaqueSample);
 	}
 	if (direction_weights.y > 1e-4)
 	{
-		vxgi_stamp_face(writecoord, res, N.y > 0 ? 2u : 3u, direction_weights.y, baseColor, selfRadiance, encN);
+		vxgi_stamp_face(writecoord, res, N.y > 0 ? 2u : 3u, direction_weights.y, areaWeight, baseColor, selfRadiance, encN, opaqueSample);
 	}
 	if (direction_weights.z > 1e-4)
 	{
-		vxgi_stamp_face(writecoord, res, N.z > 0 ? 4u : 5u, direction_weights.z, baseColor, selfRadiance, encN);
+		vxgi_stamp_face(writecoord, res, N.z > 0 ? 4u : 5u, direction_weights.z, areaWeight, baseColor, selfRadiance, encN, opaqueSample);
 	}
 }
 
 inline void vxgi_eval_and_stamp_bary(
 	in VXGIVoxelTriangle tri,
-	uint3 writecoord,
+	VoxelClipMap clipmap,
 	uint res,
+	float areaWeight,
 	float w0, float w1, float w2)
 {
+	if (PackVoxelChannel(areaWeight) == 0)
+		return;
+
+	float3 N = tri.n0 * w0 + tri.n1 * w1 + tri.n2 * w2;
+	if (!any(N))
+		return;
+	N = normalize(N);
+
+	float3 P = tri.P0 * w0 + tri.P1 * w1 + tri.P2 * w2;
+	float3 uvw = GetFrame().vxgi.world_to_clipmap(P, clipmap);
+	if (!is_saturated(uvw))
+		return;
+	uint3 writecoord = min((uint3)floor(uvw * res), res - 1);
+
 	float4 baseColor = tri.c0 * w0 + tri.c1 * w1 + tri.c2 * w2;
 	float4 uvsets = tri.hasUVs ? (tri.uv0 * w0 + tri.uv1 * w1 + tri.uv2 * w2) : 0;
 
@@ -330,8 +347,12 @@ inline void vxgi_eval_and_stamp_bary(
 		baseColor *= tri.material.textures[BASECOLORMAP].SampleLevel(sampler_linear_wrap, uvsets, tri.baseColorLod);
 	}
 
+	// Preserve partial voxel occupancy for alpha-tested materials (e.g. foliage):
 	if (tri.material.GetAlphaTest() > 0 && baseColor.a < tri.material.GetAlphaTest())
+	{
+		vxgi_stamp_voxel_oriented(writecoord, res, areaWeight, 0, 0, N, false);
 		return;
+	}
 
 	float3 emissive = tri.emissiveBase;
 	[branch]
@@ -341,25 +362,16 @@ inline void vxgi_eval_and_stamp_bary(
 		emissive *= emissiveMap.rgb * emissiveMap.a;
 	}
 
-	float3 N = tri.n0 * w0 + tri.n1 * w1 + tri.n2 * w2;
-	if (!any(N))
-		return;
-	N = normalize(N);
-
-	float3 P = tri.P0 * w0 + tri.P1 * w1 + tri.P2 * w2;
 	float3 directDiffuse = vxgi_compute_direct_lighting(P, N, tri.material, baseColor);
 	float3 selfRadiance = baseColor.rgb * (directDiffuse / PI) + emissive;
 
-	vxgi_stamp_voxel_oriented(writecoord, res, baseColor, selfRadiance, N);
-	if (tri.doubleSided)
-	{
-		float3 directDiffuseBack = vxgi_compute_direct_lighting(P, -N, tri.material, baseColor);
-		float3 selfRadianceBack = baseColor.rgb * (directDiffuseBack / PI) + emissive;
-		vxgi_stamp_voxel_oriented(writecoord, res, baseColor, selfRadianceBack, -N);
-	}
+	vxgi_stamp_voxel_oriented(writecoord, res, areaWeight, baseColor, selfRadiance, N, true);
 }
 
-// Exact 2D conservative triangle vs axis-aligned box [boxMin, boxMax] test (Schwarz-Seidel)
+// Exact 2D triangle vs inset cell box [uv + 0.125, uv + 0.875] overlap test:
+// Matches the 8x MSAA subsample footprint of the former hardware rasterizer
+// (catches thin beams/edges without +1-voxel bloat on exact voxel boundaries),
+// while stamping only a single voxel at the centroid-clamped surface point P.
 inline bool vxgi_triangle_overlaps_box2D(
 	float2 a, float2 b, float2 c,
 	float2 ne0, float2 ne1, float2 ne2,
@@ -379,27 +391,23 @@ inline bool vxgi_triangle_overlaps_box2D(
 
 inline void vxgi_stamp_cell_2D(
 	in VXGIVoxelTriangle tri,
-	uint axis,
+	VoxelClipMap clipmap,
 	uint res,
 	float3 p0, float3 p1, float3 p2,
 	float2 ne0, float2 ne1, float2 ne2,
 	float invArea2D,
-	float dw_du, float dw_dv,
-	float delta_w,
-	float tri_w_min, float tri_w_max,
 	int2 uv)
 {
-	float2 boxMin = (float2)uv;
-	float2 boxMax = boxMin + 1.0;
-	if (!vxgi_triangle_overlaps_box2D(p0.xy, p1.xy, p2.xy, ne0, ne1, ne2, boxMin, boxMax))
+	float2 cellMin = (float2)uv;
+	if (!vxgi_triangle_overlaps_box2D(p0.xy, p1.xy, p2.xy, ne0, ne1, ne2, cellMin + 0.125, cellMin + 0.875))
 		return;
 
-	float2 pt = boxMin + 0.5;
+	float2 pt = cellMin + 0.5;
 	float w0 = vxgi_cross2D(p1.xy - pt, p2.xy - pt) * invArea2D;
 	float w1 = vxgi_cross2D(p2.xy - pt, p0.xy - pt) * invArea2D;
 	float w2 = 1.0 - w0 - w1;
 
-	// Clamp barycentrics onto triangle for conservative edge cells:
+	// Clamp barycentrics onto triangle (centroid):
 	w0 = max(0.0, w0);
 	w1 = max(0.0, w1);
 	w2 = max(0.0, w2);
@@ -409,56 +417,7 @@ inline void vxgi_stamp_cell_2D(
 	w1 *= invSum;
 	w2 *= invSum;
 
-	float w_center = p0.z + dw_du * (pt.x - p0.x) + dw_dv * (pt.y - p0.y);
-	float w_lo = max(tri_w_min, w_center - delta_w);
-	float w_hi = min(tri_w_max, w_center + delta_w);
-	int iw_min = clamp((int)floor(w_lo), 0, (int)res - 1);
-	int iw_max = clamp((int)floor(w_hi), 0, (int)res - 1);
-
-	float4 baseColor = tri.c0 * w0 + tri.c1 * w1 + tri.c2 * w2;
-	float4 uvsets = tri.hasUVs ? (tri.uv0 * w0 + tri.uv1 * w1 + tri.uv2 * w2) : 0;
-
-	[branch]
-	if (tri.hasUVs && tri.material.textures[BASECOLORMAP].IsValid() && (GetFrame().options & OPTION_BIT_DISABLE_ALBEDO_MAPS) == 0)
-	{
-		baseColor *= tri.material.textures[BASECOLORMAP].SampleLevel(sampler_linear_wrap, uvsets, tri.baseColorLod);
-	}
-
-	if (tri.material.GetAlphaTest() > 0 && baseColor.a < tri.material.GetAlphaTest())
-		return;
-
-	float3 emissive = tri.emissiveBase;
-	[branch]
-	if (tri.hasUVs && any(emissive) && tri.material.textures[EMISSIVEMAP].IsValid())
-	{
-		float4 emissiveMap = tri.material.textures[EMISSIVEMAP].SampleLevel(sampler_linear_wrap, uvsets, tri.emissiveLod);
-		emissive *= emissiveMap.rgb * emissiveMap.a;
-	}
-
-	float3 N = tri.n0 * w0 + tri.n1 * w1 + tri.n2 * w2;
-	if (!any(N))
-		return;
-	N = normalize(N);
-
-	float3 P = tri.P0 * w0 + tri.P1 * w1 + tri.P2 * w2;
-	float3 directDiffuse = vxgi_compute_direct_lighting(P, N, tri.material, baseColor);
-	float3 selfRadiance = baseColor.rgb * (directDiffuse / PI) + emissive;
-	float3 selfRadianceBack = 0;
-	if (tri.doubleSided)
-	{
-		float3 directDiffuseBack = vxgi_compute_direct_lighting(P, -N, tri.material, baseColor);
-		selfRadianceBack = baseColor.rgb * (directDiffuseBack / PI) + emissive;
-	}
-
-	for (int iw = iw_min; iw <= iw_max; ++iw)
-	{
-		uint3 writecoord = (uint3)vxgi_unswizzle_from_uvw(int3(uv.x, uv.y, iw), axis);
-		vxgi_stamp_voxel_oriented(writecoord, res, baseColor, selfRadiance, N);
-		if (tri.doubleSided)
-		{
-			vxgi_stamp_voxel_oriented(writecoord, res, baseColor, selfRadianceBack, -N);
-		}
-	}
+	vxgi_eval_and_stamp_bary(tri, clipmap, res, 1.0, w0, w1, w2);
 }
 
 [numthreads(VXGI_VOXELIZE_GROUPSIZE, 1, 1)]
@@ -506,10 +465,14 @@ void main(uint3 DTid : SV_DispatchThreadID)
 
 				if (all(imin == imax))
 				{
-					// Fast path: triangle fits entirely inside a single voxel
-					VXGIVoxelTriangle tri;
-					vxgi_load_triangle_attributes(inst, geometry, material, indices, P0, P1, P2, abs(area2D), tri);
-					vxgi_eval_and_stamp_bary(tri, (uint3)imin, res, 1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0);
+					// Fast path: sub-voxel triangle weighted by its voxel-space area for proper partial occupancy
+					float areaWeight = saturate(abs(area2D) * 0.5);
+					if (PackVoxelChannel(areaWeight) > 0)
+					{
+						VXGIVoxelTriangle tri;
+						vxgi_load_triangle_attributes(inst, geometry, material, indices, P0, P1, P2, abs(area2D), tri);
+						vxgi_eval_and_stamp_bary(tri, clipmap, res, areaWeight, 1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0);
+					}
 				}
 				else
 				{
@@ -534,22 +497,11 @@ void main(uint3 DTid : SV_DispatchThreadID)
 						vxgi_load_triangle_attributes(inst, geometry, material, indices, P0, P1, P2, abs(area2D), tri);
 
 						float invArea2D = rcp(area2D);
-						float dw_du = -pn.x * invArea2D;
-						float dw_dv = -pn.y * invArea2D;
-						float delta_w = max(0.0, 0.5 * (abs(dw_du) + abs(dw_dv)) - 1e-4);
-						float tri_w_min = min(p0.z, min(p1.z, p2.z));
-						float tri_w_max = max(p0.z, max(p1.z, p2.z));
-
 						for (int v = uv_min.y; v <= uv_max.y; ++v)
 						{
 							for (int u = uv_min.x; u <= uv_max.x; ++u)
 							{
-								vxgi_stamp_cell_2D(
-									tri, axis, res,
-									p0, p1, p2, ne0, ne1, ne2,
-									invArea2D, dw_du, dw_dv, delta_w,
-									tri_w_min, tri_w_max, int2(u, v)
-								);
+								vxgi_stamp_cell_2D(tri, clipmap, res, p0, p1, p2, ne0, ne1, ne2, invArea2D, int2(u, v));
 							}
 						}
 					}
@@ -618,21 +570,10 @@ void main(uint3 DTid : SV_DispatchThreadID)
 			vxgi_load_triangle_attributes(inst, geometry, material, lIndices, lP0, lP1, lP2, abs(area2D), tri);
 
 			float invArea2D = rcp(area2D);
-			float dw_du = -pn.x * invArea2D;
-			float dw_dv = -pn.y * invArea2D;
-			float delta_w = max(0.0, 0.5 * (abs(dw_du) + abs(dw_dv)) - 1e-4);
-			float tri_w_min = min(p0.z, min(p1.z, p2.z));
-			float tri_w_max = max(p0.z, max(p1.z, p2.z));
-
 			for (uint cell = laneIndex; cell < cellCount; cell += laneCount)
 			{
 				int2 uv = uv_min + int2(cell % (uint)uv_size.x, cell / (uint)uv_size.x);
-				vxgi_stamp_cell_2D(
-					tri, axis, res,
-					p0, p1, p2, ne0, ne1, ne2,
-					invArea2D, dw_du, dw_dv, delta_w,
-					tri_w_min, tri_w_max, uv
-				);
+				vxgi_stamp_cell_2D(tri, clipmap, res, p0, p1, p2, ne0, ne1, ne2, invArea2D, uv);
 			}
 		}
 	}

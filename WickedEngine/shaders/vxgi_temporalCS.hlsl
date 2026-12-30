@@ -41,33 +41,36 @@ void main(uint3 DTid : SV_DispatchThreadID)
 		if (i < 6)
 		{
 			uint base = vxgi_atomic_offset(DTid, i, res);
-			uint count = input_render_atomic[base + VOXELIZATION_CHANNEL_FRAGMENT_COUNTER];
-			if (count > 0)
+			uint rawWeight = input_render_atomic[base + VOXELIZATION_CHANNEL_FRAGMENT_COUNTER];
+			if (rawWeight > 0)
 			{
-				half4 baseColor = 0;
-				half3 selfRadiance = 0;
+				float weightSum = UnpackVoxelChannel(rawWeight);
+
+				// Accumulate in float precision before normalizing to avoid FP16 overflow on dense voxels:
+				float4 baseColor = 0;
+				float3 selfRadiance = 0;
 				float3 N = 0;
 				baseColor.r = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_R]);
 				baseColor.g = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_G]);
 				baseColor.b = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_B]);
 				baseColor.a = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_A]);
-				baseColor /= count;
+				baseColor /= weightSum;
 				selfRadiance.r = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_SELFRADIANCE_R]);
 				selfRadiance.g = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_SELFRADIANCE_G]);
 				selfRadiance.b = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_SELFRADIANCE_B]);
-				selfRadiance /= count;
+				selfRadiance /= weightSum;
 				N.x = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_NORMAL_X]);
 				N.y = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_NORMAL_Y]);
 				N.z = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_NORMAL_Z]);
-				N = (N / count) * 2 - 1;
+				N = (N / weightSum) * 2 - 1;
 				N = any(N) ? normalize(N) : aniso_face_normals[i];
 
-				radiance = baseColor;
+				radiance = (half4)baseColor;
 
 				// Voxel indirect lighting (self-emitted direct light + emissive was precomputed per sample in vxgi_voxelizeCS):
 				half4 trace = ConeTraceDiffuse(input_previous_radiance, P, N, g_xVoxelizer.clipmap_index);
 				half3 indirect = trace.rgb + GetAmbient(N) * (1 - trace.a);
-				radiance.rgb = baseColor.rgb * indirect * 0.95 + selfRadiance;
+				radiance.rgb = (half3)(baseColor.rgb * indirect * 0.95 + selfRadiance);
 			}
 
 			if (radiance.a > 0)
