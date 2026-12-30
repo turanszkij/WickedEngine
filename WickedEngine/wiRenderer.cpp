@@ -7124,10 +7124,18 @@ void SetShadowPropsCube(int resolution)
 }
 
 static CustomShadowCallback customShadowCallback = nullptr;
+static CustomShadowBatchCallback customShadowBatchCallback = nullptr;
 static void* customShadowCallbackUserData = nullptr;
 void SetCustomShadowCallback(CustomShadowCallback callback, void* user_data)
 {
 	customShadowCallback = callback;
+	customShadowBatchCallback = nullptr;
+	customShadowCallbackUserData = user_data;
+}
+void SetCustomShadowCallback(CustomShadowBatchCallback callback, void* user_data)
+{
+	customShadowCallback = nullptr;
+	customShadowBatchCallback = callback;
 	customShadowCallbackUserData = user_data;
 }
 
@@ -7172,6 +7180,7 @@ void DrawShadowmaps(
 	// This light grouping is done to also quickly check object vs light in shadow batching and reject before object vs frustum checks:
 	struct LightGroup
 	{
+		uint32_t light_index;
 		Sphere boundingsphere;
 		uint32_t outputs[max_camera_count] = {};
 		uint32_t output_count = 0;
@@ -7354,13 +7363,30 @@ void DrawShadowmaps(
 			}
 		}
 
-		if (customShadowCallback != nullptr)
+		if (customShadowCallback != nullptr || customShadowBatchCallback != nullptr)
 		{
 			// Rebind: the draws above may have changed the camera buffer, viewports and scissors.
 			device->BindDynamicConstantBuffer(cb, CBSLOT_RENDERER_CAMERA, cmd);
 			device->BindViewports(view_count, viewports, cmd);
 			device->BindScissorRects(view_count, scissors, cmd);
-			customShadowCallback(vis, view_count, cmd, customShadowCallbackUserData);
+			if (customShadowBatchCallback != nullptr)
+			{
+				ShadowView views[max_camera_count];
+				for (uint32_t group = 0; group < light_group_count; ++group)
+				{
+					const LightGroup& light_group = light_groups[group];
+					for (uint32_t out = 0; out < light_group.output_count; ++out)
+					{
+						const uint32_t view = light_group.outputs[out];
+						views[view] = { light_group.light_index, &shcams[view].frustum, light_group.directional ? nullptr : &light_group.boundingsphere };
+					}
+				}
+				customShadowBatchCallback(vis, view_count, views, cmd, customShadowCallbackUserData);
+			}
+			else
+			{
+				customShadowCallback(vis, view_count, cmd, customShadowCallbackUserData);
+			}
 		}
 
 		// New view count batch is started after flushing current:
@@ -7401,6 +7427,8 @@ void DrawShadowmaps(
 		if (!shadow)
 			continue;
 		const wi::rectpacker::Rect& shadow_rect = vis.visibleLightShadowRects[lightIndex];
+		if (!shadow_rect.was_packed)
+			continue; // Too small or no room in the atlas. Don't submit empty views.
 
 		switch (light.GetType())
 		{
@@ -7422,6 +7450,7 @@ void DrawShadowmaps(
 
 			LightGroup& light_group = light_groups[light_group_count++];
 			light_group = {};
+			light_group.light_index = lightIndex;
 			light_group.directional = true;
 
 			for (uint32_t cascade = 0; cascade < cascade_count; ++cascade)
@@ -7487,6 +7516,7 @@ void DrawShadowmaps(
 
 			LightGroup& light_group = light_groups[light_group_count++];
 			light_group = {};
+			light_group.light_index = lightIndex;
 			light_group.boundingsphere = light.GetSphere();
 
 			const uint32_t output_index = view_count++;
@@ -7547,6 +7577,7 @@ void DrawShadowmaps(
 
 			LightGroup& light_group = light_groups[light_group_count++];
 			light_group = {};
+			light_group.light_index = lightIndex;
 			light_group.boundingsphere = light.GetSphere();
 
 			while (face_mask != 0) // for each visible face

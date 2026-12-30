@@ -322,6 +322,21 @@ namespace wi::renderer
 	//	The batch's view_count cameras are bound in CameraCB (CBSLOT_RENDERER_CAMERA) and its viewports and scissors are bound, as for RENDERPASS_SHADOW.
 	using CustomShadowCallback = void(*)(const Visibility& vis, uint32_t view_count, wi::graphics::CommandList cmd, void* user_data);
 	void SetCustomShadowCallback(CustomShadowCallback callback, void* user_data);
+	// Same callback with the culling volumes in CameraCB order. Valid only during the call.
+	struct ShadowView
+	{
+		uint32_t light_index; // index into vis.scene->lights
+		const wi::primitive::Frustum* frustum;
+		const wi::primitive::Sphere* light_bounds; // null for directional lights
+
+		bool IsVisible(const wi::primitive::AABB& bounds) const
+		{
+			return (light_bounds == nullptr || light_bounds->intersects(bounds)) && frustum->CheckBoxFast(bounds);
+		}
+	};
+	using CustomShadowBatchCallback = void(*)(const Visibility& vis, uint32_t view_count, const ShadowView* views, wi::graphics::CommandList cmd, void* user_data);
+	void SetCustomShadowCallback(CustomShadowBatchCallback callback, void* user_data);
+	inline void SetCustomShadowCallback(std::nullptr_t, void* user_data) { SetCustomShadowCallback(CustomShadowCallback(nullptr), user_data); }
 	// Draw debug world. You must also enable what parts to draw, eg. SetToDrawGridHelper, etc, see implementation for details what can be enabled.
 	void DrawDebugWorld(
 		const wi::scene::Scene& scene,
