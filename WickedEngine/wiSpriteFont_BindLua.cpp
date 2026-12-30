@@ -92,6 +92,10 @@ namespace wi::lua
 			std::string name = wi::lua::SGetString(L, 1);
 			font.fontStyleName = name;
 			font.fontStyleResource = wi::resourcemanager::Load(name);
+			if (!font.fontStyleResource.IsValid())
+			{
+				font.params.style = 0;
+			}
 		}
 		else
 		{

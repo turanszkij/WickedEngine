@@ -66,5 +66,6 @@ public:
 
 	void RefreshTheme();
 	void ReloadThemes();
+	bool HasUserTheme(const std::string& name) const;
 };
 
