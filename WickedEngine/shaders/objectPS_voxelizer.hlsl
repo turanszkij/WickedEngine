@@ -1,3 +1,4 @@
+#define OBJECTSHADER_LAYOUT_COMMON // skip DISABLE_SVT in objectHF.hlsli
 #include "objectHF.hlsli"
 #include "voxelHF.hlsli"
 #include "volumetricCloudsHF.hlsli"
