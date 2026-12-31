@@ -8,12 +8,11 @@
 // Bias used on GGX importance sample when denoising, to remove part of the tale that create a lot more noise.
 #define GGX_IMPORTANCE_SAMPLE_BIAS 0.1
 
-// Trace pixels select one full-resolution G-buffer sample per block. Use the
-// same sample in the trace and resolve passes, also for odd render sizes.
+// History is reprojected on a fixed grid. Moving the sample within each
+// block would shift the reflected image even with a stationary camera.
 uint2 GetRaySamplePixel(uint2 tracePixel, uint downsample)
 {
-	uint2 offset = uint2(blue_noise(uint2(0, 0)).xy * downsample);
-	return tracePixel * downsample + offset;
+	return tracePixel * downsample + downsample / 2;
 }
 
 // Shared Reflection settings:

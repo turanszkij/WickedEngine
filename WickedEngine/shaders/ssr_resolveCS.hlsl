@@ -120,8 +120,9 @@ void main(uint3 DTid : SV_DispatchThreadID)
 		compatibility *= saturate(1 - abs(roughness - guide.b) * 8);
 		compatibility *= saturate(10 * dot(N, decode_normal(guide.xy)) - 9);
 		float weight = GetWeight(tap, V, N, roughness, NdotV);
+		// Even the narrowest stochastic lobe needs neighbors to estimate variance.
 		if (i != 4)
-			weight *= sqr(compatibility) * smoothstep(0.05, 0.3, roughness) * exp2(-footprint * dot(offset, offset));
+			weight *= sqr(compatibility) * exp2(-footprint * dot(offset, offset));
 		if (weight <= 0 || !isfinite(weight))
 			continue;
 

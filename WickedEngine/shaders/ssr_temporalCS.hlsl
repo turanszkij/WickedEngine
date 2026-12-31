@@ -95,17 +95,17 @@ void main(uint3 Gid : SV_GroupID, uint3 GTid : SV_GroupThreadID, uint3 DTid : SV
 		float4 deviation = sqrt(max(0, second / 9 - mean * mean));
 		float4 extent = deviation * lerp(2.0, 1.0, moving * (1 - gloss));
 		// A single frame can contain no samples of a nearby emitter.
-		// Preserve the expected noise range of rough reflections.
+		// Preserve the measured noise range even at low roughness.
 		float sigma = sqrt(max(0, oldVariance + variance));
-		extent.rgb = max(extent.rgb, (1 - gloss) * sigma * (1 - 0.6 * moving));
+		extent.rgb = max(extent.rgb, sigma * (1 - 0.6 * moving));
 		history = clamp(history, mean - extent, mean + extent);
 		if (roughness <= 0.05 && ssr_downscalefactor == 1 && adjacent.a >= 3.99)
 			current.rgb = lerp(current.rgb, adjacent.rgb * 0.25, 0.4);
 		// Camera motion alone does not invalidate a reprojected reflection.
-		// Allow for subpixel coverage changes at high contrast edges, but
-		// respond quickly to an animated hit that has no motion vector.
+		// Allow for both edge contrast and ray noise before treating a
+		// change as an animated hit without a motion vector.
 		float delta = Luminance(abs(current.rgb - history.rgb));
-		float tolerance = 0.02 + Luminance(deviation.rgb);
+		float tolerance = 0.02 + 2 * Luminance(deviation.rgb) + 2 * sigma;
 		float mismatch = smoothstep(0.85, 1.75, delta / tolerance);
 		float mirrorResponse = lerp(0.95, 0.12, mismatch);
 		// Reduce lag on low-variance glossy surfaces.

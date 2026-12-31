@@ -70,11 +70,7 @@ void main(uint2 pixel : SV_DispatchThreadID)
 		return;
 	}
 
-	// For sharp reflections use the actual trace locations. Rough radiance
-	// has accumulated over several offsets and lives at the block center.
-	float2 center = (pixel + 0.5) / scale - 0.5;
-	float2 location = (float2(pixel) - GetRaySamplePixel(0, scale)) / scale;
-	float2 coord = lerp(location, center, smoothstep(0.05, 0.25, guide.b));
+	float2 coord = (float2(pixel) - GetRaySamplePixel(0, scale)) / scale;
 	int2 base = int2(floor(coord));
 	float2 fraction = frac(coord);
 	float3 N = decode_normal(guide.rg);
