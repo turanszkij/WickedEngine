@@ -22,9 +22,8 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uint3
 	uint2 pixel = DTid.xy;
 	const float2 uv = (pixel + 0.5f) * postprocess.resolution_rcp;
 
-	uint2 dim;
-	uint MAX_RTSHADOWS;
-	output.GetDimensions(dim.x, dim.y, MAX_RTSHADOWS);
+	if (any(pixel >= postprocess.resolution))
+		return;
 	
 	const uint2 tileIndex = uint2(floor(pixel / TILED_CULLING_BLOCKSIZE));
 	const uint flatTileIndex = flatten2D(tileIndex, camera.entity_culling_tilecount.xy) * SHADER_ENTITY_TILE_BUCKET_COUNT;
@@ -66,21 +65,22 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uint3
 		for (uint bucket = iterator.first_bucket(); bucket <= iterator.last_bucket(); ++bucket)
 		{
 			uint bucket_bits = load_entitytile(camera, flatTileIndex + bucket);
-			bucket_bits = iterator.mask_entity(bucket, bucket_bits);
 
 			// Bucket scalarizer - Siggraph 2017 - Improved Culling [Michal Drobot]:
 			bucket_bits = WaveReadLaneFirst(WaveActiveBitOr(bucket_bits));
+
+			bucket_bits = iterator.mask_entity(bucket, bucket_bits);
 
 			[loop]
 			while (bucket_bits != 0)
 			{
 				// Retrieve global entity index from local bucket, then remove bit from local bucket:
 				const uint bucket_bit_index = firstbitlow(bucket_bits);
-				bucket_bits ^= 1u << bucket_bit_index;
+				bucket_bits &= bucket_bits - 1;
 
 				const uint entity_index = bucket * 32 + bucket_bit_index;
 				shadow_index = entity_index - lights().first_item();
-				if (shadow_index >= MAX_RTSHADOWS)
+				if (shadow_index >= SHADOW_MASK_FILTERED_COUNT)
 					break;
 
 				ShaderEntity light = load_entity(entity_index);

@@ -2835,20 +2835,9 @@ namespace wi::gui
 	float ComboBox::GetDropOffset(const wi::Canvas& canvas) const
 	{
 		float screenheight = canvas.GetLogicalHeight();
-		int visible_items = std::min(maxVisibleItemCount, filteredItemCount - firstItemVisible);
-		if (!filterText.empty())
-		{
-			visible_items = 0;
-			for (int i = firstItemVisible; (i < (int)items.size()) && (visible_items < maxVisibleItemCount); ++i)
-			{
-				if (wi::helper::toUpper(items[i].name).find(filterText) != std::string::npos)
-				{
-					visible_items++;
-				}
-			}
-		}
+		const int visible_items = std::min(maxVisibleItemCount, filteredItemCount);
 		float total_height = scale.y + visible_items * combo_height();
-		if (translation.y + total_height > screenheight)
+		if (translation.y + total_height + combo_height() > screenheight) // include the filter row
 		{
 			return -total_height - 1;
 		}
@@ -2900,14 +2889,11 @@ namespace wi::gui
 		Widget::Update(canvas, dt);
 
 		const float drop_width = fixed_drop_width > 0 ? fixed_drop_width : (scale.x - 1 - scale.y);
-		const float drop_x = GetDropX(canvas);
 
 		if (dt > 0)
 		{
 			if (IsEnabled())
 			{
-				float drop_offset = GetDropOffset(canvas);
-
 				if (state == FOCUS)
 				{
 					state = IDLE;
@@ -2972,18 +2958,59 @@ namespace wi::gui
 
 				if (state == ACTIVE)
 				{
+					const std::string newFilterText = wi::helper::toUpper(filter.GetText());
+					if (newFilterText != filterText)
+					{
+						filterText = newFilterText;
+						firstItemVisible = 0;
+						scrollbar_delta = 0;
+					}
+
+					// Scroll in matches, but keep firstItemVisible and selection in original item indices.
+					auto matches_filter = [this](int index) {
+						return wi::helper::toUpper(items[index].name).find(filterText) != std::string::npos;
+					};
+					int scroll_offset = firstItemVisible;
 					filteredItemCount = int(items.size());
 					if (!filterText.empty())
 					{
 						filteredItemCount = 0;
+						scroll_offset = 0;
 						for (int i = 0; i < (int)items.size(); ++i)
 						{
-							if (wi::helper::toUpper(items[i].name).find(filterText) == std::string::npos)
+							if (!matches_filter(i))
 								continue;
 							filteredItemCount++;
+							if (i < firstItemVisible)
+								scroll_offset++;
 						}
 					}
 
+					const int max_scroll = std::max(0, filteredItemCount - maxVisibleItemCount);
+					auto scroll_to = [&](int offset) {
+						offset = std::max(0, std::min(max_scroll, offset));
+						if (offset == scroll_offset)
+							return;
+						scroll_offset = offset;
+						if (filterText.empty())
+						{
+							firstItemVisible = scroll_offset;
+							return;
+						}
+						int skip = scroll_offset;
+						firstItemVisible = 0;
+						while (skip > 0 && firstItemVisible < (int)items.size())
+						{
+							if (matches_filter(firstItemVisible))
+								skip--;
+							firstItemVisible++;
+						}
+					};
+					if (scroll_offset > max_scroll)
+						scroll_to(max_scroll);
+
+					const float drop_x = GetDropX(canvas);
+					const float drop_offset = GetDropOffset(canvas);
 					const float scrollbar_begin = translation.y + scale.y + drop_offset + scale.y * 0.5f;
 					const float scrollbar_end = scrollbar_begin + std::max(0.0f, (float)std::min(maxVisibleItemCount, filteredItemCount) - 1) * combo_height();
 
@@ -3000,8 +3027,7 @@ namespace wi::gui
 									combostate = COMBOSTATE_SCROLLBAR_GRABBED;
 									scrollbar_delta = wi::math::Clamp(pointerHitbox.pos.y, scrollbar_begin, scrollbar_end) - scrollbar_begin;
 									const float scrollbar_value = wi::math::InverseLerp(scrollbar_begin, scrollbar_end, scrollbar_begin + scrollbar_delta);
-									firstItemVisible = int(float(std::max(0, filteredItemCount - maxVisibleItemCount)) * scrollbar_value + 0.5f);
-									firstItemVisible = std::max(0, std::min(filteredItemCount - maxVisibleItemCount, firstItemVisible));
+									scroll_to(int(float(max_scroll) * scrollbar_value + 0.5f));
 								}
 								else
 								{
@@ -3013,6 +3039,11 @@ namespace wi::gui
 								combostate = COMBOSTATE_HOVER;
 							}
 						}
+					}
+					else if (combostate == COMBOSTATE_SCROLLBAR_GRABBED || combostate == COMBOSTATE_SCROLLBAR_HOVER)
+					{
+						// Filtering can remove the scrollbar while the pointer is over it.
+						combostate = COMBOSTATE_HOVER;
 					}
 
 					if (combostate == COMBOSTATE_INACTIVE)
@@ -3032,11 +3063,10 @@ namespace wi::gui
 						if (HasScrollbar())
 						{
 							int scroll = int(wi::input::GetPointer().z - wi::input::GetTouchPan().y * 0.1f);
-							firstItemVisible -= scroll;
-							firstItemVisible = std::max(0, std::min(filteredItemCount - maxVisibleItemCount, firstItemVisible));
 							if (scroll)
 							{
-								const float scrollbar_value = wi::math::InverseLerp(0, float(std::max(0, filteredItemCount - maxVisibleItemCount)), float(firstItemVisible));
+								scroll_to(scroll_offset - scroll);
+								const float scrollbar_value = wi::math::InverseLerp(0, float(max_scroll), float(scroll_offset));
 								scrollbar_delta = wi::math::Lerp(scrollbar_begin, scrollbar_end, scrollbar_value) - scrollbar_begin;
 							}
 						}
@@ -3045,7 +3075,7 @@ namespace wi::gui
 						int visible_items = 0;
 						for (int i = firstItemVisible; (i < (int)items.size()) && (visible_items < maxVisibleItemCount); ++i)
 						{
-							if (!filterText.empty() && wi::helper::toUpper(items[i].name).find(filterText) == std::string::npos)
+							if (!filterText.empty() && !matches_filter(i))
 								continue;
 							visible_items++;
 							Hitbox2D itembox;
@@ -3091,16 +3121,9 @@ namespace wi::gui
 					filter.Activate();
 					filter.scale_local.x = drop_width;
 					filter.scale_local.y = combo_height() - filter.GetShadowRadius() * 2;
-					filter.translation_local.x = drop_x;
-					filter.translation_local.y = translation.y + scale.y + drop_offset - combo_height() + filter.GetShadowRadius();
+					filter.translation_local.x = GetDropX(canvas);
+					filter.translation_local.y = translation.y + scale.y + GetDropOffset(canvas) - combo_height() + filter.GetShadowRadius();
 					filter.SetDirty();
-					std::string newFilterText = wi::helper::toUpper(filter.GetText());
-					if (newFilterText != filterText)
-					{
-						firstItemVisible = 0;
-						scrollbar_delta = 0;
-					}
-					filterText = newFilterText;
 					filter.font.params.size = int(filter.scale_local.y - 4);
 				}
 				else

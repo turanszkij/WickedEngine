@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "ThemeEditorWindow.h"
+#include <filesystem>
 
 using namespace wi::ecs;
 using namespace wi::scene;
@@ -162,40 +163,44 @@ void ThemeEditorWindow::Create(EditorComponent* _editor)
 	AddWidget(&colorpicker);
 
 	imageButton.Create("themeImage");
-	imageButton.SetText("");
+	imageButton.SetText("Click to select background image...");
 	imageButton.SetDescription("Background image: ");
+	imageButton.SetTooltip("Click to select a background image for editor windows.");
 	imageButton.font_description.params.v_align = wi::font::WIFALIGN_BOTTOM;
 	imageButton.font_description.params.h_align = wi::font::WIFALIGN_CENTER;
 	imageButton.OnClick([this](wi::gui::EventArgs args) {
-		if (imageResource.IsValid())
-		{
-			imageResource = {};
-			imageResourceName = {};
+		wi::helper::FileDialogParams params;
+		params.type = wi::helper::FileDialogParams::OPEN;
+		params.description = "Texture";
+		params.extensions = wi::resourcemanager::GetSupportedImageExtensions();
+		wi::helper::FileDialog(params, [this](std::string fileName) {
 			wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [=](uint64_t userdata) {
-				editor->generalWnd.themeCombo.SetSelectedByUserdata(~0ull);
-				});
-		}
-		else
-		{
-			wi::helper::FileDialogParams params;
-			params.type = wi::helper::FileDialogParams::OPEN;
-			params.description = "Texture";
-			params.extensions = wi::resourcemanager::GetSupportedImageExtensions();
-			wi::helper::FileDialog(params, [this](std::string fileName) {
+				wi::Resource res = wi::resourcemanager::Load(fileName, wi::resourcemanager::Flags::IMPORT_RETAIN_FILEDATA);
+				if (!res.IsValid())
+					return;
+				imageResource = res;
+				imageResourceName = wi::helper::GetFileNameFromPath(fileName);
 				wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [=](uint64_t userdata) {
-					wi::Resource res = wi::resourcemanager::Load(fileName, wi::resourcemanager::Flags::IMPORT_RETAIN_FILEDATA);
-					if (!res.IsValid())
-						return;
-					imageResource = res;
-					imageResourceName = wi::helper::GetFileNameFromPath(fileName);
-					wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [=](uint64_t userdata) {
-						editor->generalWnd.themeCombo.SetSelectedByUserdata(~0ull);
-						});
+					editor->generalWnd.themeCombo.SetSelectedByUserdata(~0ull);
 					});
 				});
-		}
+			});
 		});
 	AddWidget(&imageButton);
+
+	imageClearButton.Create("themeImageClear");
+	imageClearButton.SetText("Clear background image");
+	imageClearButton.SetTooltip("Remove the current background image.");
+	imageClearButton.SetColor(wi::Color::Error(), wi::gui::FOCUS);
+	imageClearButton.OnClick([this](wi::gui::EventArgs args) {
+		imageResource = {};
+		imageResourceName = {};
+		imageSlider.SetValue(0.5f);
+		wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [=](uint64_t userdata) {
+			editor->generalWnd.themeCombo.SetSelectedByUserdata(~0ull);
+			});
+		});
+	AddWidget(&imageClearButton);
 
 	imageSlider.Create(0, 1, 0.5f, 100, "themeImageSlider");
 	imageSlider.SetText("Background image tint: ");
@@ -207,12 +212,49 @@ void ThemeEditorWindow::Create(EditorComponent* _editor)
 		});
 	AddWidget(&imageSlider);
 
+	fontFileButton.Create("themeFontFile");
+	fontFileButton.SetDescription("Custom font: ");
+	fontFileButton.SetText("Default (Click to select .TTF)");
+	fontFileButton.SetTooltip("Click to select a custom TrueType font (.TTF) to embed in this theme.");
+	fontFileButton.OnClick([this](wi::gui::EventArgs args) {
+		wi::helper::FileDialogParams params;
+		params.type = wi::helper::FileDialogParams::OPEN;
+		params.description = "Font (*.TTF)";
+		params.extensions = wi::resourcemanager::GetSupportedFontStyleExtensions();
+		wi::helper::FileDialog(params, [this](std::string fileName) {
+			wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [=](uint64_t userdata) {
+				wi::Resource res = wi::resourcemanager::Load(fileName, wi::resourcemanager::Flags::IMPORT_RETAIN_FILEDATA);
+				if (!res.IsValid())
+					return;
+				fontResource = res;
+				fontResourceName = wi::helper::GetFileNameFromPath(fileName);
+				wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [=](uint64_t userdata) {
+					editor->generalWnd.themeCombo.SetSelectedByUserdata(~0ull);
+					});
+				});
+			});
+		});
+	AddWidget(&fontFileButton);
+
+	fontClearButton.Create("themeFontClear");
+	fontClearButton.SetText("Reset to default font");
+	fontClearButton.SetTooltip("Remove the custom font and revert to the default editor font.");
+	fontClearButton.SetColor(wi::Color::Error(), wi::gui::FOCUS);
+	fontClearButton.OnClick([this](wi::gui::EventArgs args) {
+		fontResource = {};
+		fontResourceName = {};
+		wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [=](uint64_t userdata) {
+			editor->generalWnd.themeCombo.SetSelectedByUserdata(~0ull);
+			});
+		});
+	AddWidget(&fontClearButton);
+
 	saveButton.Create("themeSave");
 	saveButton.SetText("Save theme");
 	saveButton.OnClick([this](wi::gui::EventArgs args) {
 		std::string directory = wi::helper::GetCurrentPath() + "/themes/";
 		wi::helper::DirectoryCreate(directory);
-		static const uint64_t version = 3;
+		static const uint64_t version = 4;
 		wi::Archive archive;
 		archive.SetReadModeAndResetPos(false);
 		archive << version;
@@ -242,6 +284,20 @@ void ThemeEditorWindow::Create(EditorComponent* _editor)
 		{
 			archive << waveColor.rgba;
 		}
+		if (version >= 4)
+		{
+			archive << imageSlider.GetValue();
+			archive << fontResourceName;
+			if (fontResource.IsValid())
+			{
+				archive << fontResource.GetFileData();
+			}
+			else
+			{
+				wi::vector<uint8_t> emptyfont;
+				archive << emptyfont;
+			}
+		}
 
 		std::string name = nameInput.GetCurrentInputValue();
 		if (name.empty())
@@ -252,6 +308,7 @@ void ThemeEditorWindow::Create(EditorComponent* _editor)
 			wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [=](uint64_t userdata) {
 				editor->PostSaveText("Saved theme:", filename);
 				editor->main->config.GetSection("options").Set("theme", name);
+				editor->main->config.Commit();
 				editor->generalWnd.ReloadThemes();
 			});
 		}
@@ -260,6 +317,51 @@ void ThemeEditorWindow::Create(EditorComponent* _editor)
 	saveButton.SetSize(XMFLOAT2(64, 64));
 	saveButton.font.params.scaling = 1.5f;
 	AddWidget(&saveButton);
+
+	revertButton.Create("themeRevert");
+	revertButton.SetText("Revert");
+	revertButton.SetTooltip("Discard unsaved changes and restore the active saved theme.");
+	revertButton.OnClick([this](wi::gui::EventArgs args) {
+		wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [=](uint64_t userdata) {
+			editor->generalWnd.ReloadThemes();
+			const std::string& active = editor->generalWnd.currentTheme;
+			nameInput.SetText(editor->generalWnd.HasUserTheme(active) ? active : active + " Custom");
+			});
+		});
+	AddWidget(&revertButton);
+
+	deleteButton.Create("themeDelete");
+	deleteButton.SetText("Delete");
+	deleteButton.SetTooltip("Delete the custom theme file matching the current theme name.");
+	deleteButton.SetColor(wi::Color::Error(), wi::gui::FOCUS);
+	deleteButton.OnClick([this](wi::gui::EventArgs args) {
+		std::string name = nameInput.GetCurrentInputValue();
+		if (name.empty() || !editor->generalWnd.HasUserTheme(name))
+			return;
+		std::string filename = wi::helper::GetCurrentPath() + "/themes/" + name + ".witheme";
+		std::error_code ec;
+#ifdef _WIN32
+		std::wstring wfilename;
+		wi::helper::StringConvert(filename, wfilename);
+		bool removed = std::filesystem::remove(std::filesystem::path(wfilename), ec);
+#else
+		bool removed = std::filesystem::remove(std::filesystem::path(filename), ec);
+#endif
+		if (removed)
+		{
+			wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [=](uint64_t userdata) {
+				if (editor->main->config.GetSection("options").GetText("theme") == name)
+				{
+					editor->main->config.GetSection("options").Set("theme", "Dark");
+					editor->main->config.Commit();
+				}
+				editor->generalWnd.ReloadThemes();
+				const std::string& active = editor->generalWnd.currentTheme;
+				nameInput.SetText(editor->generalWnd.HasUserTheme(active) ? active : active + " Custom");
+				});
+		}
+		});
+	AddWidget(&deleteButton);
 
 	SetVisible(false);
 }
@@ -395,18 +497,41 @@ void ThemeEditorWindow::Update(const wi::Canvas& canvas, float dt)
 		apply_round_corners(imageButton);
 	}
 
-	imageButton.SetShadowRadius(8);
-	imageButton.SetColor(wi::Color::White(), wi::gui::IDLE);
-	if (imageButton.sprites[wi::gui::IDLE].textureResource.IsValid())
+	imageButton.SetImage(imageResource);
+	if (imageResource.IsValid())
 	{
+		imageButton.SetShadowRadius(8);
+		imageButton.SetColor(wi::Color::White(), wi::gui::IDLE);
+		imageButton.SetText("");
+		imageButton.SetTooltip("Background image: " + imageResourceName + "\nClick to replace.");
+		imageClearButton.SetVisible(true);
 		imageSlider.SetVisible(true);
 	}
 	else
 	{
-		imageButton.SetSize(XMFLOAT2(10, 1));
+		imageButton.SetShadowRadius(1);
+		imageButton.SetColor(idleColor, wi::gui::IDLE);
+		imageButton.SetText("Click to select background image...");
+		imageButton.SetTooltip("Click to select a background image for editor windows.");
+		imageButton.SetSize(XMFLOAT2(100, 32));
+		imageClearButton.SetVisible(false);
 		imageSlider.SetVisible(false);
 	}
-	imageButton.SetImage(imageResource);
+
+	if (fontResource.IsValid())
+	{
+		fontFileButton.SetText(fontResourceName);
+		fontFileButton.SetTooltip("Custom font: " + fontResourceName + "\nClick to replace.");
+		fontClearButton.SetVisible(true);
+	}
+	else
+	{
+		fontFileButton.SetText("Default (Click to select .TTF)");
+		fontFileButton.SetTooltip("Click to select a custom TrueType font (.TTF) to embed in this theme.");
+		fontClearButton.SetVisible(false);
+	}
+
+	deleteButton.SetEnabled(editor->generalWnd.HasUserTheme(nameInput.GetCurrentInputValue()));
 
 	wi::gui::Window::Update(canvas, dt);
 }
@@ -426,10 +551,24 @@ void ThemeEditorWindow::ResizeLayout()
 
 	layout.jump();
 
-	layout.add_fullwidth_aspect(imageButton);
+	if (imageResource.IsValid())
+	{
+		layout.add_fullwidth_aspect(imageButton);
+	}
+	else
+	{
+		layout.add_fullwidth(imageButton);
+	}
+	layout.add_fullwidth(imageClearButton);
 	layout.add_fullwidth(imageSlider);
 
 	layout.jump();
 
+	layout.add_fullwidth(fontFileButton);
+	layout.add_fullwidth(fontClearButton);
+
+	layout.jump();
+
 	layout.add_fullwidth(saveButton);
+	layout.add(revertButton, deleteButton);
 }

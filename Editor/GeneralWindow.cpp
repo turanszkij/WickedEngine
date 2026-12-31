@@ -507,8 +507,27 @@ void GeneralWindow::Create(EditorComponent* _editor)
 	themeEditorButton.SetTooltip("Open the theme editor.");
 	themeEditorButton.SetSize(XMFLOAT2(themeEditorButton.GetSize().y, themeEditorButton.GetSize().y));
 	themeEditorButton.OnClick([this](wi::gui::EventArgs args) {
-		editor->themeEditorWnd.nameInput.SetText(currentTheme);
-		editor->themeEditorWnd.SetVisible(!editor->themeEditorWnd.IsVisible());
+		const bool opening = !editor->themeEditorWnd.IsVisible();
+		if (opening)
+		{
+			const Theme selectedTheme = (Theme)themeCombo.GetSelectedUserdata();
+			if (selectedTheme == Theme::User)
+			{
+				editor->themeEditorWnd.nameInput.SetText(currentTheme);
+			}
+			else if (selectedTheme == Theme::Custom)
+			{
+				if (editor->themeEditorWnd.nameInput.GetCurrentInputValue().empty())
+				{
+					editor->themeEditorWnd.nameInput.SetText(HasUserTheme(currentTheme) ? currentTheme : currentTheme + " Custom");
+				}
+			}
+			else
+			{
+				editor->themeEditorWnd.nameInput.SetText(currentTheme + " Custom");
+			}
+		}
+		editor->themeEditorWnd.SetVisible(opening);
 	});
 	AddWidget(&themeEditorButton);
 
@@ -516,8 +535,6 @@ void GeneralWindow::Create(EditorComponent* _editor)
 	themeCombo.Create("Theme: ");
 	themeCombo.SetTooltip("Choose a color theme...");
 	themeCombo.OnSelect([=](wi::gui::EventArgs args) {
-
-		currentTheme = themeCombo.GetItemText(args.iValue);
 
 		// Dark theme defaults:
 		wi::Color theme_color_idle = wi::Color(30, 40, 60, 200);
@@ -536,11 +553,17 @@ void GeneralWindow::Create(EditorComponent* _editor)
 		default:
 			break;
 		case Theme::Dark:
+			currentTheme = "Dark";
 			editor->main->config.GetSection("options").Set("theme", "Dark");
 			editor->themeEditorWnd.imageResource = {};
+			editor->themeEditorWnd.imageResourceName = {};
+			editor->themeEditorWnd.imageSlider.SetValue(0.5f);
+			editor->themeEditorWnd.fontResource = {};
+			editor->themeEditorWnd.fontResourceName = {};
 			theme_color_wave = wi::Color(99, 155, 220, 103);
 			break;
 		case Theme::Bright:
+			currentTheme = "Bright";
 			editor->main->config.GetSection("options").Set("theme", "Bright");
 			theme_color_idle = wi::Color(200, 210, 220, 230);
 			theme_color_focus = wi::Color(210, 230, 255, 250);
@@ -551,8 +574,13 @@ void GeneralWindow::Create(EditorComponent* _editor)
 			theme_color_wave = theme_color_focus;
 			theme_color_wave.w = 0.4f;
 			editor->themeEditorWnd.imageResource = {};
+			editor->themeEditorWnd.imageResourceName = {};
+			editor->themeEditorWnd.imageSlider.SetValue(0.5f);
+			editor->themeEditorWnd.fontResource = {};
+			editor->themeEditorWnd.fontResourceName = {};
 			break;
 		case Theme::Soft:
+			currentTheme = "Soft";
 			editor->main->config.GetSection("options").Set("theme", "Soft");
 			theme_color_idle = wi::Color(200, 180, 190, 190);
 			theme_color_focus = wi::Color(240, 190, 200, 230);
@@ -563,8 +591,13 @@ void GeneralWindow::Create(EditorComponent* _editor)
 			theme_color_wave = theme_color_focus;
 			theme_color_wave.w = 0.4f;
 			editor->themeEditorWnd.imageResource = {};
+			editor->themeEditorWnd.imageResourceName = {};
+			editor->themeEditorWnd.imageSlider.SetValue(0.5f);
+			editor->themeEditorWnd.fontResource = {};
+			editor->themeEditorWnd.fontResourceName = {};
 			break;
 		case Theme::Hacking:
+			currentTheme = "Hacking";
 			editor->main->config.GetSection("options").Set("theme", "Hacking");
 			theme_color_idle = wi::Color(0, 38, 0, 255);
 			theme_color_focus = wi::Color(0, 160, 60, 255);
@@ -576,8 +609,13 @@ void GeneralWindow::Create(EditorComponent* _editor)
 			theme_color_wave = theme_color_focus;
 			theme_color_wave.w = 0.4f;
 			editor->themeEditorWnd.imageResource = {};
+			editor->themeEditorWnd.imageResourceName = {};
+			editor->themeEditorWnd.imageSlider.SetValue(0.5f);
+			editor->themeEditorWnd.fontResource = {};
+			editor->themeEditorWnd.fontResourceName = {};
 			break;
 		case Theme::Nord:
+			currentTheme = "Nord";
 			editor->main->config.GetSection("options").Set("theme", "Nord");
 			theme_color_idle = wi::Color(46, 52, 64, 255);
 			theme_color_focus = wi::Color(59, 66, 82, 255);
@@ -587,9 +625,14 @@ void GeneralWindow::Create(EditorComponent* _editor)
 			theme_color_gradient = XMFLOAT4(1, 1, 1, 0.66f);
 			theme_color_wave = wi::Color(58, 75, 93, 153);
 			editor->themeEditorWnd.imageResource = {};
+			editor->themeEditorWnd.imageResourceName = {};
+			editor->themeEditorWnd.imageSlider.SetValue(0.5f);
+			editor->themeEditorWnd.fontResource = {};
+			editor->themeEditorWnd.fontResourceName = {};
 			break;
 		case Theme::User:
 			{
+				currentTheme = themeCombo.GetItemText(args.iValue);
 				editor->main->config.GetSection("options").Set("theme", currentTheme);
 				wi::Archive archive(wi::helper::GetCurrentPath() + "/themes/" + currentTheme + ".witheme");
 				if (archive.IsOpen())
@@ -628,6 +671,33 @@ void GeneralWindow::Create(EditorComponent* _editor)
 					{
 						theme_color_wave = theme_color_focus;
 						theme_color_wave.w = 0.4f;
+					}
+					if (version >= 4)
+					{
+						float tint = 0.5f;
+						archive >> tint;
+						editor->themeEditorWnd.imageSlider.SetValue(tint);
+
+						std::string fontresourcename;
+						archive >> fontresourcename;
+						wi::vector<uint8_t> fontdata;
+						archive >> fontdata;
+						if (fontdata.empty())
+						{
+							editor->themeEditorWnd.fontResource = {};
+							editor->themeEditorWnd.fontResourceName = {};
+						}
+						else
+						{
+							editor->themeEditorWnd.fontResource = wi::resourcemanager::Load(wi::helper::GetCurrentPath() + "/themes/" + currentTheme + "_" + fontresourcename, wi::resourcemanager::Flags::IMPORT_RETAIN_FILEDATA, fontdata.data(), fontdata.size());
+							editor->themeEditorWnd.fontResourceName = fontresourcename;
+						}
+					}
+					else
+					{
+						editor->themeEditorWnd.imageSlider.SetValue(0.5f);
+						editor->themeEditorWnd.fontResource = {};
+						editor->themeEditorWnd.fontResourceName = {};
 					}
 
 					if (imagedata.empty())
@@ -677,6 +747,8 @@ void GeneralWindow::Create(EditorComponent* _editor)
 		//theme.image.highlight_color = theme_color_focus;
 		//theme.image.highlight_spread = 0.3f;
 		//theme.image.highlight = true;
+
+		theme.font.style = editor->themeEditorWnd.fontResource.IsValid() ? editor->themeEditorWnd.fontResource.GetFontStyle() : 0;
 
 		theme.tooltipImage = theme.image;
 		theme.tooltipImage.color = theme_color_idle;
@@ -735,6 +807,8 @@ void GeneralWindow::Create(EditorComponent* _editor)
 		// customize individual elements:
 		editor->componentsWnd.SetRightAlignedImage(true);
 		editor->loadmodel_font.params.color = theme.font.color;
+		editor->loadmodel_font.params.style = theme.font.style;
+		editor->terrain_generation_font.params.style = theme.font.style;
 		XMFLOAT4 highlight = theme_color_focus;
 		highlight.x *= 2;
 		highlight.y *= 2;
@@ -743,6 +817,9 @@ void GeneralWindow::Create(EditorComponent* _editor)
 		editor->componentsWnd.newComponentCombo.SetAngularHighlightColor(highlight);
 		editor->projectCreatorWnd.createButton.SetAngularHighlightColor(highlight);
 		editor->themeEditorWnd.saveButton.SetAngularHighlightColor(highlight);
+		editor->themeEditorWnd.imageClearButton.SetColor(wi::Color::Error(), wi::gui::FOCUS);
+		editor->themeEditorWnd.fontClearButton.SetColor(wi::Color::Error(), wi::gui::FOCUS);
+		editor->themeEditorWnd.deleteButton.SetColor(wi::Color::Error(), wi::gui::FOCUS);
 		editor->componentsWnd.materialWnd.textureSlotImage.SetColor(wi::Color::White(), wi::gui::IDLE);
 		editor->componentsWnd.objectWnd.lightmapPreviewButton.SetColor(wi::Color::White());
 		for (auto& x : editor->componentsWnd.objectWnd.lightmapPreviewButton.sprites)
@@ -1568,6 +1645,17 @@ void GeneralWindow::ReloadThemes()
 
 	// add after!
 	themeCombo.AddItem("Custom " ICON_THEME_EDITOR, (uint64_t)Theme::Custom);
+}
+bool GeneralWindow::HasUserTheme(const std::string& name) const
+{
+	for (int i = 0; i < (int)themeCombo.GetItemCount(); ++i)
+	{
+		if (themeCombo.GetItemUserData(i) == (uint64_t)Theme::User && themeCombo.GetItemText(i) == name)
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 void GeneralWindow::ResizeLayout()

@@ -47,14 +47,26 @@ inline float vxgi_compute_texture_lod(in ShaderTextureSlot slot, float4 uv0, flo
 {
 	if (!slot.IsValid())
 		return 0;
-	Texture2D<half4> tex = slot.GetTexture();
-	uint w, h;
-	tex.GetDimensions(w, h);
+	float2 dim;
+#ifndef DISABLE_SVT
+	[branch]
+	if (slot.sparse_residencymap_descriptor >= 0)
+	{
+		Texture2D<uint4> residency_map = bindless_textures_uint4[MakeUniformResourceIndex(slot.sparse_residencymap_descriptor)];
+		residency_map.GetDimensions(dim.x, dim.y);
+		dim *= SVT_TILE_SIZE;
+	}
+	else
+#endif // DISABLE_SVT
+	{
+		Texture2D<half4> tex = slot.GetTexture();
+		tex.GetDimensions(dim.x, dim.y);
+	}
 	float2 t0 = slot.GetUVSet() == 0 ? uv0.xy : uv0.zw;
 	float2 t1 = slot.GetUVSet() == 0 ? uv1.xy : uv1.zw;
 	float2 t2 = slot.GetUVSet() == 0 ? uv2.xy : uv2.zw;
 	float areaUV = abs(vxgi_cross2D(t1 - t0, t2 - t0));
-	float texelsPerVoxelSq = (float(w) * float(h) * areaUV) / max(areaVoxel, 1e-6);
+	float texelsPerVoxelSq = (dim.x * dim.y * areaUV) / max(areaVoxel, 1e-6);
 	return 0.5 * log2(max(1.0, texelsPerVoxelSq));
 }
 

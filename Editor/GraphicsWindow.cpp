@@ -460,6 +460,17 @@ void GraphicsWindow::Create(EditorComponent* _editor)
 	debugLightCullingCheckBox.SetCheck(wi::renderer::GetDebugLightCulling());
 	AddWidget(&debugLightCullingCheckBox);
 
+	quadOverdrawDebugCheckBox.Create("Quad Overdraw: ");
+	quadOverdrawDebugCheckBox.SetTooltip("Toggle the quad overdraw debug view (opaque geometry only).\nShows a blue wireframe overlay and heatmap: blue -> cyan -> green -> yellow -> orange -> red -> magenta -> white.");
+	quadOverdrawDebugCheckBox.SetScriptTip("SetQuadOverdrawDebug(bool enabled)");
+	quadOverdrawDebugCheckBox.SetPos(XMFLOAT2(x, y += step));
+	quadOverdrawDebugCheckBox.SetSize(XMFLOAT2(itemheight, itemheight));
+	quadOverdrawDebugCheckBox.OnClick([](wi::gui::EventArgs args) {
+		wi::renderer::SetQuadOverdrawDebugEnabled(args.bValue);
+	});
+	quadOverdrawDebugCheckBox.SetCheck(wi::renderer::GetQuadOverdrawDebugEnabled());
+	AddWidget(&quadOverdrawDebugCheckBox);
+
 	tessellationCheckBox.Create("Tessellation: ");
 	tessellationCheckBox.SetTooltip("Enable tessellation feature. You also need to specify a tessellation factor for individual objects.");
 	tessellationCheckBox.SetPos(XMFLOAT2(x, y += step));
@@ -1793,6 +1804,7 @@ void GraphicsWindow::UpdateData()
 	clusterLODSlider.SetValue(wi::renderer::GetClusterLODErrorThreshold());
 	shadowLODCheckBox.SetCheck(wi::renderer::IsShadowLODOverrideEnabled());
 	meshletDebugCheckBox.SetCheck(wi::renderer::GetDebugMeshlets());
+	quadOverdrawDebugCheckBox.SetCheck(wi::renderer::GetQuadOverdrawDebugEnabled());
 	resolutionScaleSlider.SetValue(editor->resolutionScale);
 	streamingSlider.SetValue(wi::resourcemanager::GetStreamingMemoryThreshold());
 	if (editor->pathtracer == nullptr)
@@ -1949,6 +1961,7 @@ void GraphicsWindow::ResizeLayout()
 		clusterLODSlider.SetVisible(false);
 		shadowLODCheckBox.SetVisible(false);
 		meshletDebugCheckBox.SetVisible(false);
+		quadOverdrawDebugCheckBox.SetVisible(false);
 		tessellationCheckBox.SetVisible(false);
 		meshblendCheckBox.SetVisible(false);
 		reflectionsCheckBox.SetVisible(false);
@@ -1974,6 +1987,7 @@ void GraphicsWindow::ResizeLayout()
 		clusterLODSlider.SetVisible(true);
 		shadowLODCheckBox.SetVisible(true);
 		meshletDebugCheckBox.SetVisible(true);
+		quadOverdrawDebugCheckBox.SetVisible(true);
 		tessellationCheckBox.SetVisible(true);
 		meshblendCheckBox.SetVisible(true);
 		reflectionsCheckBox.SetVisible(true);
@@ -1987,6 +2001,7 @@ void GraphicsWindow::ResizeLayout()
 		layout.add_right(temporalAACheckBox, temporalAADebugCheckBox);
 		layout.add_right(variableRateShadingClassificationCheckBox, variableRateShadingClassificationDebugCheckBox);
 		layout.add_right(advancedLightCullingCheckBox, debugLightCullingCheckBox);
+		layout.add_right(quadOverdrawDebugCheckBox);
 		layout.add_right(occlusionCullingCheckBox);
 		layout.add_right(visibilityComputeShadingCheckBox);
 		layout.add_right(meshletDebugCheckBox, meshShaderCheckBox);
