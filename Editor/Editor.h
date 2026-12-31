@@ -84,6 +84,28 @@ public:
 	bool is_2D_mode = false;
 	wi::gui::Button is2DModeButton;
 
+	enum class SelectionMode : uint64_t
+	{
+		Box = 0,
+		Lasso = 1,
+	};
+	SelectionMode selection_mode = SelectionMode::Box;
+	wi::gui::ComboBox selectionModeCombo;
+
+	// Screen-space box / lasso selection state (coordinates are viewport-local logical pixels):
+	bool selection_drag_pending = false;
+	bool selection_dragging = false;
+	XMFLOAT2 selection_drag_start = XMFLOAT2(0, 0);
+	XMFLOAT2 selection_drag_current = XMFLOAT2(0, 0);
+	XMFLOAT4 selection_drag_color = XMFLOAT4(130.0f / 255.0f, 210.0f / 255.0f, 220.0f / 255.0f, 1.0f);
+	wi::vector<XMFLOAT2> selection_lasso_points;
+	wi::vector<wi::scene::PickResult> selection_drag_snapshot;
+	wi::scene::PickResult selection_click_hovered;
+	wi::Sprite selection_box_sprite;
+	bool selection_overlay_sprite_added = false;
+	void CancelSelectionDrag();
+	void ApplyMarqueeSelection(const wi::scene::Scene& scene, const wi::scene::CameraComponent& camera, bool additive, bool subtractive);
+
 	GeneralWindow generalWnd;
 	GraphicsWindow graphicsWnd;
 	CameraWindow cameraWnd;
