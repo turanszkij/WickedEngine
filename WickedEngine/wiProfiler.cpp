@@ -33,7 +33,7 @@ namespace wi::profiler
 	range_id cpu_frame;
 	range_id gpu_frame;
 	GPUQueryHeap queryHeap;
-	GPUBuffer queryResultBuffer[GraphicsDevice::GetBufferCount()];
+	GPUBuffer queryResultBuffer[GraphicsDevice::GetBufferCount() + 1];
 	std::atomic<uint32_t> nextQuery{ 0 };
 	uint32_t queryheap_idx = 0;
 	bool drawn_this_frame = false;
@@ -62,6 +62,15 @@ namespace wi::profiler
 
 		int gpuBegin[arraysize(queryResultBuffer)];
 		int gpuEnd[arraysize(queryResultBuffer)];
+
+		Range()
+		{
+			for (int i = 0; i < arraysize(gpuBegin); ++i)
+			{
+				gpuBegin[i] = -1;
+				gpuEnd[i] = -1;
+			}
+		}
 
 		bool IsCPURange() const { return !cmd.IsValid(); }
 	};
@@ -245,6 +254,7 @@ namespace wi::profiler
 			timeline_gpu.clear();
 			timeline_cpu.reserved_rows = 0;
 			timeline_gpu.reserved_rows = 0;
+			nextQuery.store(0);
 			ENABLED = ENABLED_REQUEST;
 		}
 
@@ -285,7 +295,7 @@ namespace wi::profiler
 		}
 
 		GraphicsDevice* device = wi::graphics::GetDevice();
-		queryheap_idx = device->GetBufferIndex();
+		queryheap_idx = device->GetFrameCount() % arraysize(queryResultBuffer);
 
 		// Timeline origins must be read before the new "CPU Frame" range begins, because that can reuse the previous frame's range:
 		const bool update_timeline = !timeline_freeze && timeline_refresh_timer.elapsed_seconds() >= timeline_refresh_interval;
@@ -391,6 +401,22 @@ namespace wi::profiler
 			range.in_use = false;
 		}
 
+		// Resolve previous frame's queries after end-of-frame cross-queue sync (captures late-frame async compute):
+		const uint32_t query_count = nextQuery.exchange(0);
+		if (query_count > 0)
+		{
+			const uint32_t prev_queryheap_idx = (queryheap_idx + arraysize(queryResultBuffer) - 1) % arraysize(queryResultBuffer);
+			device->QueryResolve(
+				&queryHeap,
+				0,
+				query_count,
+				&queryResultBuffer[prev_queryheap_idx],
+				0ull,
+				cmd
+			);
+			device->Barrier(GPUBarrier::Memory(), cmd);
+		}
+
 		device->QueryReset(
 			&queryHeap,
 			0,
@@ -420,17 +446,6 @@ namespace wi::profiler
 		device->QueryEnd(&queryHeap, gpu_range.gpuEnd[queryheap_idx], cmd);
 
 		EndRange(cpu_frame);
-
-		device->QueryResolve(
-			&queryHeap,
-			0,
-			nextQuery.load(),
-			&queryResultBuffer[queryheap_idx],
-			0ull,
-			cmd
-		);
-
-		nextQuery.store(0);
 	}
 
 	range_id BeginRangeCPU(const char* name)

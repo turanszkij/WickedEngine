@@ -1359,15 +1359,6 @@ namespace wi
 			});
 		}
 
-		if (wi::renderer::GetVXGIEnabled() && getSceneUpdateEnabled())
-		{
-			cmd = device->BeginCommandList();
-			device->WaitCommandList(cmd, cmd_prepareframe_async);
-			wi::jobsystem::Execute(ctx, [cmd, this](wi::jobsystem::JobArgs args) {
-				wi::renderer::VXGI_Voxelize(visibility_main, cmd);
-			});
-		}
-
 		// Updating textures:
 		CommandList cmd_updatetextures;
 		if (getSceneUpdateEnabled())
@@ -1943,6 +1934,21 @@ namespace wi
 		wi::jobsystem::Execute(ctx, [this, cmd](wi::jobsystem::JobArgs args) {
 			wi::renderer::TextureStreamingReadbackCopy(*scene, cmd);
 		});
+
+		if (wi::renderer::GetVXGIEnabled() && getSceneUpdateEnabled())
+		{
+			CommandList cmd_vxgi = device->BeginCommandList(QUEUE_COMPUTE);
+			device->WaitCommandList(cmd_vxgi, cmd_postprocess);
+			wi::jobsystem::Execute(ctx, [this, cmd_vxgi](wi::jobsystem::JobArgs args) {
+				wi::renderer::BindCameraCB(
+					*camera,
+					camera_previous,
+					camera_reflection,
+					cmd_vxgi
+				);
+				wi::renderer::VXGI_Voxelize(visibility_main, cmd_vxgi);
+			});
+		}
 
 		RenderPath2D::Render();
 

@@ -6,63 +6,90 @@
 #include "volumetricCloudsHF.hlsli"
 
 Texture3D<half4> input_previous_radiance : register(t0);
-Texture3D<uint> input_render_atomic : register(t1);
+StructuredBuffer<uint> input_render_atomic : register(t1);
+Texture3D<float> input_previous_sdf : register(t2);
 
 RWTexture3D<float4> output_radiance : register(u0);
 RWTexture3D<float> output_sdf : register(u1);
+RWTexture3D<float> output_sdf_init : register(u2);
+
+static const float VXGI_SDF_INF = 60000.0;
 
 static const float blend_speed = 0.5;
+static const float3 aniso_face_normals[6] = {
+	float3(1, 0, 0),
+	float3(-1, 0, 0),
+	float3(0, 1, 0),
+	float3(0, -1, 0),
+	float3(0, 0, 1),
+	float3(0, 0, -1),
+};
 
 [numthreads(8, 8, 8)]
 void main(uint3 DTid : SV_DispatchThreadID)
 {
 	float4 aniso_colors[6];
 
-	VoxelClipMap clipmap = GetFrame().vxgi.clipmaps[g_xVoxelizer.clipmap_index];
-	float sdf = clipmap.voxelSize * 2 * GetFrame().vxgi.resolution;
+	const uint res = GetFrame().vxgi.resolution;
+	VoxelClipMap clipmap = g_xVoxelizer.clipmap;
+	bool occupied = false;
+	const float3 P = GetFrame().vxgi.clipmap_to_world((DTid + 0.5) * GetFrame().vxgi.resolution_rcp, clipmap);
+
+	// Sync the clipmap slice updated on the previous frame from read -> write double buffer:
+	const uint prev_clipmap_index = (g_xVoxelizer.clipmap_index + VXGI_CLIPMAP_COUNT - 1) % VXGI_CLIPMAP_COUNT;
+	[branch]
+	if (g_xVoxelizer.has_sdf != 0)
+	{
+		uint3 prev_sdf_coord = DTid;
+		prev_sdf_coord.y += prev_clipmap_index * res;
+		output_sdf[prev_sdf_coord] = input_previous_sdf[prev_sdf_coord];
+	}
 
 	for (uint i = 0; i < 6 + DIFFUSE_CONE_COUNT; ++i)
 	{
-		uint3 src = DTid;
-		src.x += i * GetFrame().vxgi.resolution;
+		uint3 prev_dst = DTid;
+		prev_dst.x += i * res;
+		prev_dst.y += prev_clipmap_index * res;
+		output_radiance[prev_dst] = input_previous_radiance[prev_dst];
 
-		uint3 dst = src;
-		dst.y += g_xVoxelizer.clipmap_index * GetFrame().vxgi.resolution;
+		uint3 dst = DTid;
+		dst.x += i * res;
+		dst.y += g_xVoxelizer.clipmap_index * res;
 
 		half4 radiance = 0;
 		if (i < 6)
 		{
-			src.z *= VOXELIZATION_CHANNEL_COUNT;
-			uint count = input_render_atomic[src + uint3(0, 0, VOXELIZATION_CHANNEL_FRAGMENT_COUNTER)];
-			if (count > 0)
+			uint base = vxgi_atomic_offset(DTid, i, res);
+			uint rawWeight = g_xVoxelizer.has_objects != 0 ? input_render_atomic[base + VOXELIZATION_CHANNEL_FRAGMENT_COUNTER] : 0;
+			if (rawWeight > 0)
 			{
-				half4 baseColor = 0;
-				half3 selfRadiance = 0;
-				half3 N = 0;
-				baseColor.r = UnpackVoxelChannel(input_render_atomic[src + uint3(0, 0, VOXELIZATION_CHANNEL_BASECOLOR_R)]);
-				baseColor.g = UnpackVoxelChannel(input_render_atomic[src + uint3(0, 0, VOXELIZATION_CHANNEL_BASECOLOR_G)]);
-				baseColor.b = UnpackVoxelChannel(input_render_atomic[src + uint3(0, 0, VOXELIZATION_CHANNEL_BASECOLOR_B)]);
-				baseColor.a = UnpackVoxelChannel(input_render_atomic[src + uint3(0, 0, VOXELIZATION_CHANNEL_BASECOLOR_A)]);
-				baseColor /= count;
-				selfRadiance.r = UnpackVoxelChannel(input_render_atomic[src + uint3(0, 0, VOXELIZATION_CHANNEL_SELFRADIANCE_R)]);
-				selfRadiance.g = UnpackVoxelChannel(input_render_atomic[src + uint3(0, 0, VOXELIZATION_CHANNEL_SELFRADIANCE_G)]);
-				selfRadiance.b = UnpackVoxelChannel(input_render_atomic[src + uint3(0, 0, VOXELIZATION_CHANNEL_SELFRADIANCE_B)]);
-				selfRadiance /= count;
-				N.r = UnpackVoxelChannel(input_render_atomic[src + uint3(0, 0, VOXELIZATION_CHANNEL_NORMAL_R)]);
-				N.g = UnpackVoxelChannel(input_render_atomic[src + uint3(0, 0, VOXELIZATION_CHANNEL_NORMAL_G)]);
-				N /= count;
-				N = decode_oct(N.rg * 2 - 1);
+				float weightSum = UnpackVoxelChannel(rawWeight);
 
-				radiance = baseColor;
+				// Accumulate in float precision before normalizing to avoid FP16 overflow on dense voxels:
+				float4 baseColor = 0;
+				float3 selfRadiance = 0;
+				float3 N = 0;
+				baseColor.r = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_R]);
+				baseColor.g = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_G]);
+				baseColor.b = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_B]);
+				baseColor.a = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_BASECOLOR_A]);
+				baseColor /= weightSum;
+				selfRadiance.r = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_SELFRADIANCE_R]);
+				selfRadiance.g = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_SELFRADIANCE_G]);
+				selfRadiance.b = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_SELFRADIANCE_B]);
+				selfRadiance /= weightSum;
+				N.x = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_NORMAL_X]);
+				N.y = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_NORMAL_Y]);
+				N.z = UnpackVoxelChannel(input_render_atomic[base + VOXELIZATION_CHANNEL_NORMAL_Z]);
+				N = (N / weightSum) * 2 - 1;
+				N = any(N) ? normalize(N) : aniso_face_normals[i];
 
-				// Voxel indirect lighting. The self-emitted radiance (direct
-				// light
-				// + emissive) was precomputed at voxelization time, so here we
-				//   only add the indirect bounce (albedo * indirect).
-				float3 P = GetFrame().vxgi.clipmap_to_world((DTid + 0.5) * GetFrame().vxgi.resolution_rcp, clipmap);
+				radiance = (half4)baseColor;
+
+				// Voxel indirect lighting (self-emitted direct light + emissive was precomputed per sample in vxgi_voxelizeCS):
 				half4 trace = ConeTraceDiffuse(input_previous_radiance, P, N, g_xVoxelizer.clipmap_index);
 				half3 indirect = trace.rgb + GetAmbient(N) * (1 - trace.a);
-				radiance.rgb = baseColor.rgb * indirect * 0.95 + selfRadiance;
+				radiance.rgb = (half3)(baseColor.rgb * indirect * 0.95 + selfRadiance);
 			}
 
 			if (radiance.a > 0)
@@ -81,7 +108,7 @@ void main(uint3 DTid : SV_DispatchThreadID)
 						coord.z >= 0 && coord.z < GetFrame().vxgi.resolution
 						)
 					{
-						radiance = lerp(input_previous_radiance[dst], radiance, blend_speed);
+						radiance = lerp(input_previous_radiance[coord], radiance, blend_speed);
 					}
 				}
 				else
@@ -97,7 +124,7 @@ void main(uint3 DTid : SV_DispatchThreadID)
 
 			if (radiance.a > 0)
 			{
-				sdf = 0;
+				occupied = true;
 			}
 		}
 		else
@@ -122,7 +149,19 @@ void main(uint3 DTid : SV_DispatchThreadID)
 		output_radiance[dst] = radiance;
 	}
 
-	uint3 dst_sdf = DTid;
-	dst_sdf.y += g_xVoxelizer.clipmap_index * GetFrame().vxgi.resolution;
-	output_sdf[dst_sdf] = sdf;
+	[branch]
+	if (g_xVoxelizer.has_sdf != 0)
+	{
+		if (g_xVoxelizer.has_objects != 0)
+		{
+			// Seed single-clipmap scratch texture for 3-pass separable exact Euclidean distance transform:
+			output_sdf_init[DTid] = occupied ? 0.0 : VXGI_SDF_INF;
+		}
+		else
+		{
+			uint3 dst_sdf = DTid;
+			dst_sdf.y += g_xVoxelizer.clipmap_index * res;
+			output_sdf[dst_sdf] = clipmap.voxelSize * 2.0 * (float)res;
+		}
+	}
 }
