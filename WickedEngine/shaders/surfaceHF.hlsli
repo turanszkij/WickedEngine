@@ -400,19 +400,20 @@ struct Surface
 		for (uint bucket = iterator.first_bucket(); bucket <= iterator.last_bucket(); ++bucket)
 		{
 			uint bucket_bits = load_entitytile(camera, flatTileIndex + bucket);
-			bucket_bits = iterator.mask_entity(bucket, bucket_bits);
 
 #ifndef SURFACE_LOAD_QUAD_DERIVATIVES
 			// This is the wave scalarizer from Improved Culling - Siggraph 2017 [Drobot]:
 			bucket_bits = WaveReadLaneFirst(WaveActiveBitOr(bucket_bits));
 #endif // SURFACE_LOAD_QUAD_DERIVATIVES
 
+			bucket_bits = iterator.mask_entity(bucket, bucket_bits);
+
 			[loop]
 			while (WaveActiveAnyTrue(bucket_bits != 0 && decalAccumulation.a < 1 && decalBumpAccumulation.a < 1 && decalSurfaceAccumulationAlpha < 1))
 			{
 				// Retrieve global entity index from local bucket, then remove bit from local bucket:
 				const uint bucket_bit_index = firstbitlow(bucket_bits);
-				bucket_bits ^= 1u << bucket_bit_index;
+				bucket_bits &= bucket_bits - 1;
 
 				const uint entity_index = bucket * 32 + bucket_bit_index;
 				ShaderEntity decal = load_entity(entity_index);

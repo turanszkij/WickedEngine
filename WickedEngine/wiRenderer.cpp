@@ -3598,7 +3598,7 @@ void RenderMeshes(
 		while (camera_bits != 0)
 		{
 			const uint camera_index = firstbitlow(camera_bits);
-			camera_bits ^= 1u << camera_index;
+			camera_bits &= camera_bits - 1;
 
 			ShaderMeshInstancePointer poi;
 			poi.Create(instanceIndex, camera_index, dither);
@@ -3664,7 +3664,7 @@ void RenderImpostors(
 		while (camera_mask != 0)
 		{
 			push[0] = firstbitlow(camera_mask);
-			camera_mask ^= 1u << push[0];
+			camera_mask &= camera_mask - 1;
 			device->PushConstants(push, sizeof(push), cmd);
 			device->DrawIndexedInstancedIndirect(&vis.scene->impostorBuffer, vis.scene->impostor_indirect.offset, cmd);
 		}
@@ -7552,7 +7552,7 @@ void DrawShadowmaps(
 			while (face_mask != 0) // for each visible face
 			{
 				const uint32_t face = firstbitlow(face_mask);
-				face_mask ^= 1u << face;
+				face_mask &= face_mask - 1;
 
 				const uint32_t output_index = view_count;
 				light_group.outputs[light_group.output_count++] = output_index;

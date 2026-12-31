@@ -65,17 +65,18 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uint3
 		for (uint bucket = iterator.first_bucket(); bucket <= iterator.last_bucket(); ++bucket)
 		{
 			uint bucket_bits = load_entitytile(camera, flatTileIndex + bucket);
-			bucket_bits = iterator.mask_entity(bucket, bucket_bits);
 
 			// Bucket scalarizer - Siggraph 2017 - Improved Culling [Michal Drobot]:
 			bucket_bits = WaveReadLaneFirst(WaveActiveBitOr(bucket_bits));
+
+			bucket_bits = iterator.mask_entity(bucket, bucket_bits);
 
 			[loop]
 			while (bucket_bits != 0)
 			{
 				// Retrieve global entity index from local bucket, then remove bit from local bucket:
 				const uint bucket_bit_index = firstbitlow(bucket_bits);
-				bucket_bits ^= 1u << bucket_bit_index;
+				bucket_bits &= bucket_bits - 1;
 
 				const uint entity_index = bucket * 32 + bucket_bit_index;
 				shadow_index = entity_index - lights().first_item();

@@ -654,7 +654,7 @@ namespace wi
 		while (camera_bits != 0)
 		{
 			const uint camera_index = firstbitlow(camera_bits);
-			camera_bits ^= 1u << camera_index;
+			camera_bits &= camera_bits - 1;
 			device->PushConstants(&camera_index, sizeof(camera_index), cmd);
 
 			device->DrawIndexedInstancedIndirect(&generalBuffer, indirect_view.offset, cmd);

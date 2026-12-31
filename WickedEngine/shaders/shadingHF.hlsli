@@ -102,19 +102,20 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 		for (uint bucket = iterator.first_bucket(); bucket <= iterator.last_bucket(); ++bucket)
 		{
 			uint bucket_bits = load_entitytile(camera, flatTileIndex + bucket);
-			bucket_bits = iterator.mask_entity(bucket, bucket_bits);
 			
 #ifndef SURFACE_LOAD_QUAD_DERIVATIVES
 			// Bucket scalarizer - Siggraph 2017 - Improved Culling [Michal Drobot]:
 			bucket_bits = WaveReadLaneFirst(WaveActiveBitOr(bucket_bits));
 #endif // SURFACE_LOAD_QUAD_DERIVATIVES
 
+			bucket_bits = iterator.mask_entity(bucket, bucket_bits);
+
 			[loop]
 			while (WaveActiveAnyTrue(bucket_bits != 0 && envmapAccumulation.a < 0.99))
 			{
 				// Retrieve global entity index from local bucket, then remove bit from local bucket:
 				const uint bucket_bit_index = firstbitlow(bucket_bits);
-				bucket_bits ^= 1u << bucket_bit_index;
+				bucket_bits &= bucket_bits - 1;
 				
 				const uint entity_index = bucket * 32 + bucket_bit_index;
 				ShaderEntity probe = load_entity(entity_index);
@@ -229,6 +230,8 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 			if (surface.IsReceiveShadow() && light.IsCastingShadow() && (GetFrame().options & OPTION_BIT_SHADOW_MASK) && (camera.options & SHADERCAMERA_OPTION_USE_SHADOW_MASK) && camera.texture_rtshadow_index >= 0)
 			{
 				shadow_mask = LoadShadowMask(camera, surface.pixel, entity_index);
+				if (shadow_mask <= 0.001 && surface.sss.a <= 1)
+					continue;
 			}
 #endif // SHADOW_MASK_ENABLED && !TRANSPARENT
 
@@ -391,19 +394,20 @@ inline void TiledLighting(inout Surface surface, inout Lighting lighting, uint f
 		for (uint bucket = iterator.first_bucket(); bucket <= iterator.last_bucket(); ++bucket)
 		{
 			uint bucket_bits = load_entitytile(camera, flatTileIndex + bucket);
-			bucket_bits = iterator.mask_entity(bucket, bucket_bits);
 
 #ifndef SURFACE_LOAD_QUAD_DERIVATIVES
 			// Bucket scalarizer - Siggraph 2017 - Improved Culling [Michal Drobot]:
 			bucket_bits = WaveReadLaneFirst(WaveActiveBitOr(bucket_bits));
 #endif // SURFACE_LOAD_QUAD_DERIVATIVES
 
+			bucket_bits = iterator.mask_entity(bucket, bucket_bits);
+
 			[loop]
 			while (bucket_bits != 0)
 			{
 				// Retrieve global entity index from local bucket, then remove bit from local bucket:
 				const uint bucket_bit_index = firstbitlow(bucket_bits);
-				bucket_bits ^= 1u << bucket_bit_index;
+				bucket_bits &= bucket_bits - 1;
 				
 				const uint entity_index = bucket * 32 + bucket_bit_index;
 				ShaderEntity entity = load_entity(entity_index);
