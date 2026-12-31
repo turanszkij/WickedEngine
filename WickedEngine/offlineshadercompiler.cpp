@@ -329,7 +329,6 @@ wi::vector<ShaderEntry> shaders = {
 	{"envMapVS", wi::graphics::ShaderStage::VS },
 	{"occludeeVS", wi::graphics::ShaderStage::VS },
 	{"ddgi_debugVS", wi::graphics::ShaderStage::VS },
-	{"voxelGS", wi::graphics::ShaderStage::GS },
 	{"objectVS_simple", wi::graphics::ShaderStage::VS },
 	{"objectVS_common", wi::graphics::ShaderStage::VS },
 	{"objectVS_common_tessellation", wi::graphics::ShaderStage::VS },

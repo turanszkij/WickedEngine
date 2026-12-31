@@ -1049,8 +1049,6 @@ void LoadShaders()
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_POSTPROCESS_MESH_BLEND], "mesh_blendPS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::PS, shaders[PSTYPE_VOID], "voidPS.cso"); });
 
-	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::GS, shaders[GSTYPE_VOXEL], "voxelGS.cso"); });
-
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_LUMINANCE_PASS1], "luminancePass1CS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_LUMINANCE_PASS2], "luminancePass2CS.cso"); });
 	wi::jobsystem::Execute(ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_SHADINGRATECLASSIFICATION], "shadingRateClassificationCS.cso"); });
@@ -1898,11 +1896,10 @@ void LoadShaders()
 		case DEBUGRENDERING_VOXEL:
 			desc.vs = &shaders[VSTYPE_VOXEL];
 			desc.ps = &shaders[PSTYPE_VERTEXCOLOR];
-			desc.gs = &shaders[GSTYPE_VOXEL];
 			desc.dss = &depthStencils[DSSTYPE_SHADOW];
 			desc.rs = &rasterizers[RSTYPE_BACK];
 			desc.bs = &blendStates[BSTYPE_OPAQUE];
-			desc.pt = PrimitiveTopology::POINTLIST;
+			desc.pt = PrimitiveTopology::TRIANGLELIST;
 			break;
 		case DEBUGRENDERING_FORCEFIELD_POINT:
 			desc.vs = &shaders[VSTYPE_FORCEFIELDVISUALIZER_POINT];
@@ -8971,12 +8968,12 @@ void DrawDebugWorld(
 
 		device->BindDynamicConstantBuffer(sb, CB_GETBINDSLOT(MiscCB), cmd);
 
-		uint32_t vertexCount = scene.vxgi.res * scene.vxgi.res * scene.vxgi.res;
+		uint32_t voxelCount = scene.vxgi.res * scene.vxgi.res * scene.vxgi.res;
 		if (VXGI_DEBUG_CLIPMAP == VXGI_CLIPMAP_COUNT)
 		{
-			vertexCount *= VXGI_CLIPMAP_COUNT;
+			voxelCount *= VXGI_CLIPMAP_COUNT;
 		}
-		device->Draw(vertexCount, 0, cmd);
+		device->DrawInstanced(36, voxelCount, 0, 0, cmd);
 
 		device->EventEnd(cmd);
 	}

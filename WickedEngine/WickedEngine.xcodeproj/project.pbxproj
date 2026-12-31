@@ -724,7 +724,6 @@
 		1ED5784B2F0115B40032621C /* volumetriclight_spotVS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = volumetriclight_spotVS.hlsl; sourceTree = "<group>"; };
 		1ED5784C2F0115B40032621C /* volumetricLightHF.hlsli */ = {isa = PBXFileReference; lastKnownFileType = text; path = volumetricLightHF.hlsli; sourceTree = "<group>"; };
 		1ED5784D2F0115B40032621C /* voxelConeTracingHF.hlsli */ = {isa = PBXFileReference; lastKnownFileType = text; path = voxelConeTracingHF.hlsli; sourceTree = "<group>"; };
-		1ED5784E2F0115B40032621C /* voxelGS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = voxelGS.hlsl; sourceTree = "<group>"; };
 		1ED5784F2F0115B40032621C /* voxelHF.hlsli */ = {isa = PBXFileReference; lastKnownFileType = text; path = voxelHF.hlsli; sourceTree = "<group>"; };
 		1ED578502F0115B40032621C /* voxelPS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = voxelPS.hlsl; sourceTree = "<group>"; };
 		1ED578512F0115B40032621C /* voxelVS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = voxelVS.hlsl; sourceTree = "<group>"; };
@@ -1645,7 +1644,6 @@
 				1ED5784B2F0115B40032621C /* volumetriclight_spotVS.hlsl */,
 				1ED5784C2F0115B40032621C /* volumetricLightHF.hlsli */,
 				1ED5784D2F0115B40032621C /* voxelConeTracingHF.hlsli */,
-				1ED5784E2F0115B40032621C /* voxelGS.hlsl */,
 				1ED5784F2F0115B40032621C /* voxelHF.hlsli */,
 				1ED578502F0115B40032621C /* voxelPS.hlsl */,
 				1ED578512F0115B40032621C /* voxelVS.hlsl */,
