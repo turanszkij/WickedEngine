@@ -552,6 +552,11 @@ void EditorComponent::Load()
 	wi::Timer timer;
 
 	is_2D_mode = main->config.GetBool("2D_mode");
+	if (main->config.Has("selection_mode"))
+	{
+		const int saved = main->config.GetInt("selection_mode");
+		selection_mode = saved == (int)SelectionMode::Lasso ? SelectionMode::Lasso : SelectionMode::Box;
+	}
 
 	//Load hotkeys here
 	HotkeyRemap(main);
@@ -1390,6 +1395,7 @@ void EditorComponent::Load()
 		ss += "Move camera: " + GetInputString(EditorActions::MOVE_CAMERA_FORWARD) + ", " + GetInputString(EditorActions::MOVE_CAMERA_LEFT) + ", " + GetInputString(EditorActions::MOVE_CAMERA_BACKWARD) + ", " + GetInputString(EditorActions::MOVE_CAMERA_RIGHT) + ", or Controller left stick or D - pad\n";
 		ss += "Look: Right mouse button / arrow keys / controller right stick\n";
 		ss += "Select: Left mouse button\n";
+		ss += "Box / Lasso select: drag with Left mouse button (selection mode is selectable in bottom-left corner; hold Shift or Ctrl to add, hold Alt to subtract)\n";
 		ss += "Select top-level parent: Alt + Left mouse button\n";
 		ss += "Interact with physics/water/grass/spring/mesh-deform: Middle mouse button\n";
 		ss += "Faster camera: Left Shift button or controller R2/RT\n";
@@ -1539,6 +1545,21 @@ void EditorComponent::Load()
 	});
 	GetGUI().AddWidget(&is2DModeButton);
 
+	selectionModeCombo.Create("SelectionMode");
+	selectionModeCombo.SetDropArrowEnabled(false);
+	selectionModeCombo.SetFixedDropWidth(80);
+	selectionModeCombo.SetText("");
+	selectionModeCombo.SetTooltip("Selection drag mode:\nBox: drag a rectangle to select multiple entities.\nLasso: draw a freehand shape to select entities.\nHold Shift or Ctrl while dragging to add to selection, hold Alt to remove from selection.");
+	selectionModeCombo.AddItem("Box", (uint64_t)SelectionMode::Box);
+	selectionModeCombo.AddItem("Lasso", (uint64_t)SelectionMode::Lasso);
+	selectionModeCombo.SetSelectedByUserdataWithoutCallback((uint64_t)selection_mode);
+	selectionModeCombo.OnSelect([this](wi::gui::EventArgs args) {
+		selection_mode = (SelectionMode)args.userdata;
+		this->main->config.Set("selection_mode", (int)selection_mode);
+		CancelSelectionDrag();
+	});
+	GetGUI().AddWidget(&selectionModeCombo);
+
 	componentsWnd.Create(this);
 	GetGUI().AddWidget(&componentsWnd);
 
@@ -1623,6 +1644,16 @@ void EditorComponent::Load()
 	);
 	assert(success);
 	device->SetName(&spline_renderer.texture2, "editor.spline_renderer.texture2");
+
+	if (!selection_overlay_sprite_added)
+	{
+		selection_box_sprite.textureResource.SetTexture(*wi::texturehelper::getWhite());
+		selection_box_sprite.params.blendFlag = wi::enums::BLENDMODE_ALPHA;
+		selection_box_sprite.params.color = XMFLOAT4(130.0f / 255.0f, 210.0f / 255.0f, 220.0f / 255.0f, 0.14f);
+		selection_box_sprite.SetHidden(true);
+		AddSprite(&selection_box_sprite);
+		selection_overlay_sprite_added = true;
+	}
 
 	RenderPath2D::Load();
 
@@ -2028,22 +2059,12 @@ void EditorComponent::Update(float dt)
 		const bool is_alt_down = wi::input::Down(wi::input::KEYBOARD_BUTTON_ALT) || wi::input::Down(wi::input::KEYBOARD_BUTTON_ALTGR);
 
 		// This check whether pressing left mouse can modify selection:
-		const bool leftmouse_select =
+		bool leftmouse_select =
 			!translator.IsInteracting() && // translator shouldn't be active
 			paintToolWnd.GetMode() == PaintToolWindow::MODE::MODE_DISABLED && // paint tool shouldn't be active
 			(!componentsWnd.decalWnd.IsEnabled() || !componentsWnd.decalWnd.placementCheckBox.GetCheck()) && // decal placement shouldn't be active
 			!(is_ctrl_down && is_shift_down) && // instance placement shouldn't be active
 			!is_alt_down &&
-			mouse_in_viewport &&
-			wi::input::Press(wi::input::MOUSE_BUTTON_LEFT);
-
-		// Alt+Click to select parent entity:
-		const bool altmouse_select_parent =
-			!translator.IsInteracting() &&
-			paintToolWnd.GetMode() == PaintToolWindow::MODE::MODE_DISABLED &&
-			(!componentsWnd.decalWnd.IsEnabled() || !componentsWnd.decalWnd.placementCheckBox.GetCheck()) &&
-			!(is_ctrl_down && is_shift_down) && // Ctrl+Shift+Alt is full-copy object placement
-			is_alt_down &&
 			mouse_in_viewport &&
 			wi::input::Press(wi::input::MOUSE_BUTTON_LEFT);
 
@@ -2956,38 +2977,163 @@ void EditorComponent::Update(float dt)
 			}
 		}
 
-		// Select top-level parent...
-		if (altmouse_select_parent && hovered.entity != INVALID_ENTITY)
+		// Box / lasso selection input:
+		bool marquee_click_select = false;
+		wi::scene::PickResult marquee_click_pick;
 		{
-			const HierarchyComponent* hierarchy = scene.hierarchy.GetComponent(hovered.entity);
-			if (hierarchy != nullptr && hierarchy->parentID != INVALID_ENTITY)
+			const float vp_log_w = renderPath->PhysicalToLogical((uint32_t)viewport3D.width);
+			const float vp_log_h = renderPath->PhysicalToLogical((uint32_t)viewport3D.height);
+			const XMFLOAT2 marquee_pointer(
+				clamp(currentMouse.x, 0.0f, vp_log_w),
+				clamp(currentMouse.y, 0.0f, vp_log_h)
+			);
+			const bool selection_gesture_allowed =
+				!translator.IsInteracting() &&
+				paintToolWnd.GetMode() == PaintToolWindow::MODE::MODE_DISABLED &&
+				(!componentsWnd.decalWnd.IsEnabled() || !componentsWnd.decalWnd.placementCheckBox.GetCheck()) &&
+				!(is_ctrl_down && is_shift_down) &&
+				mouse_in_viewport &&
+				wi::input::Press(wi::input::MOUSE_BUTTON_LEFT);
+
+			if (selection_gesture_allowed)
 			{
-				Entity topParent = hierarchy->parentID;
-				const HierarchyComponent* parentHierarchy = scene.hierarchy.GetComponent(topParent);
-				while (parentHierarchy != nullptr && parentHierarchy->parentID != INVALID_ENTITY)
+				leftmouse_select = false;
+				selection_drag_pending = true;
+				selection_dragging = false;
+				selection_drag_start = marquee_pointer;
+				selection_drag_current = marquee_pointer;
+				selection_lasso_points.clear();
+				selection_lasso_points.push_back(marquee_pointer);
+				selection_drag_snapshot = translator.selected;
+				selection_click_hovered = {};
+				selection_box_sprite.SetHidden(true);
+			}
+
+			if (selection_drag_pending)
+			{
+				if (wi::input::Press(wi::input::MOUSE_BUTTON_RIGHT) || wi::input::Press(wi::input::KEYBOARD_BUTTON_ESCAPE))
 				{
-					topParent = parentHierarchy->parentID;
-					parentHierarchy = scene.hierarchy.GetComponent(topParent);
+					CancelSelectionDrag();
 				}
+				else
+				{
+					selection_drag_current = marquee_pointer;
+					if (selection_dragging && selection_mode == SelectionMode::Lasso)
+					{
+						const XMFLOAT2 last = selection_lasso_points.back();
+						const float dx = selection_drag_current.x - last.x;
+						const float dy = selection_drag_current.y - last.y;
+						if (dx * dx + dy * dy >= 1.5f * 1.5f && selection_lasso_points.size() < 4096)
+						{
+							selection_lasso_points.push_back(selection_drag_current);
+						}
+					}
 
-				wi::Archive& archive = AdvanceHistory(true);
-				archive << HISTORYOP_SELECTION;
-				// record PREVIOUS selection state...
-				RecordSelection(archive);
+					if (!selection_dragging && wi::input::Down(wi::input::MOUSE_BUTTON_LEFT))
+					{
+						const float dx = selection_drag_current.x - selection_drag_start.x;
+						const float dy = selection_drag_current.y - selection_drag_start.y;
+						if (dx * dx + dy * dy >= 4.0f * 4.0f)
+						{
+							selection_dragging = true;
+							if (selection_mode == SelectionMode::Lasso)
+							{
+								selection_lasso_points.clear();
+								selection_lasso_points.push_back(selection_drag_start);
+								selection_lasso_points.push_back(selection_drag_current);
+							}
+						}
+					}
 
-				// Select the top-level parent entity:
-				translator.selected.clear();
-				AddSelected(topParent);
+					if (wi::input::Release(wi::input::MOUSE_BUTTON_LEFT))
+					{
+						if (selection_dragging)
+						{
+							if (selection_mode == SelectionMode::Lasso && !selection_lasso_points.empty())
+							{
+								const XMFLOAT2 last = selection_lasso_points.back();
+								const float dx = selection_drag_current.x - last.x;
+								const float dy = selection_drag_current.y - last.y;
+								if (dx * dx + dy * dy > 0.01f && selection_lasso_points.size() < 4096)
+								{
+									selection_lasso_points.push_back(selection_drag_current);
+								}
+							}
+							CameraComponent marquee_camera = editorscene.camera;
+							marquee_camera.jitter = XMFLOAT2(0, 0);
+							marquee_camera.UpdateCamera();
+							ApplyMarqueeSelection(scene, marquee_camera, is_shift_down || is_ctrl_down, is_alt_down);
+						}
+						else if (is_alt_down)
+						{
+							// Alt+Click selects top-level parent (preserved existing behavior):
+							const wi::scene::PickResult& pick = selection_click_hovered;
+							if (pick.entity != INVALID_ENTITY)
+							{
+								const HierarchyComponent* hierarchy = scene.hierarchy.GetComponent(pick.entity);
+								if (hierarchy != nullptr && hierarchy->parentID != INVALID_ENTITY)
+								{
+									Entity topParent = hierarchy->parentID;
+									const HierarchyComponent* parentHierarchy = scene.hierarchy.GetComponent(topParent);
+									while (parentHierarchy != nullptr && parentHierarchy->parentID != INVALID_ENTITY)
+									{
+										topParent = parentHierarchy->parentID;
+										parentHierarchy = scene.hierarchy.GetComponent(topParent);
+									}
 
-				// record NEW selection state...
-				RecordSelection(archive);
+									wi::Archive& archive = AdvanceHistory(true);
+									archive << HISTORYOP_SELECTION;
+									RecordSelection(archive);
+									translator.selected.clear();
+									AddSelected(topParent);
+									RecordSelection(archive);
+									componentsWnd.RefreshEntityTree();
+								}
+							}
+						}
+						else
+						{
+							marquee_click_select = true;
+							marquee_click_pick = selection_click_hovered;
+						}
+						CancelSelectionDrag();
+					}
+				}
+			}
 
-				componentsWnd.RefreshEntityTree();
+			if (selection_drag_pending && wi::input::Down(wi::input::MOUSE_BUTTON_LEFT) && !selection_dragging && hovered.entity != INVALID_ENTITY)
+			{
+				selection_click_hovered = hovered;
+			}
+
+			if (selection_drag_pending && selection_dragging)
+			{
+				if (is_alt_down) selection_drag_color = XMFLOAT4(1.0f, 0.25f, 0.2f, 1.0f);
+				else if (is_shift_down || is_ctrl_down) selection_drag_color = XMFLOAT4(0.25f, 1.0f, 0.45f, 1.0f);
+				else selection_drag_color = XMFLOAT4(130.0f / 255.0f, 210.0f / 255.0f, 220.0f / 255.0f, 1.0f);
+			}
+
+			if (selection_drag_pending && selection_dragging && selection_mode == SelectionMode::Box)
+			{
+				const float x0 = std::min(selection_drag_start.x, selection_drag_current.x);
+				const float y0 = std::min(selection_drag_start.y, selection_drag_current.y);
+				const float w = std::max(1.0f, std::abs(selection_drag_current.x - selection_drag_start.x));
+				const float h = std::max(1.0f, std::abs(selection_drag_current.y - selection_drag_start.y));
+				const float vp_x = renderPath->PhysicalToLogical((uint32_t)viewport3D.top_left_x);
+				const float vp_y = renderPath->PhysicalToLogical((uint32_t)viewport3D.top_left_y);
+				selection_box_sprite.params.pos = XMFLOAT3(vp_x + x0, vp_y + y0, 0);
+				selection_box_sprite.params.siz = XMFLOAT2(w, h);
+				selection_box_sprite.params.color = XMFLOAT4(selection_drag_color.x, selection_drag_color.y, selection_drag_color.z, 0.14f);
+				selection_box_sprite.SetHidden(false);
+			}
+			else
+			{
+				selection_box_sprite.SetHidden(true);
 			}
 		}
 
 		// Select...
-		if (leftmouse_select || selectAll || clear_selected)
+		if (leftmouse_select || selectAll || clear_selected || marquee_click_select)
 		{
 			wi::Archive& archive = AdvanceHistory(true);
 			archive << HISTORYOP_SELECTION;
@@ -3007,8 +3153,9 @@ void EditorComponent::Update(float dt)
 					AddSelected(entity);
 				}
 			}
-			else if (hovered.entity != INVALID_ENTITY)
+			else if ((marquee_click_select ? marquee_click_pick.entity : hovered.entity) != INVALID_ENTITY)
 			{
+				const wi::scene::PickResult& clicked = marquee_click_select ? marquee_click_pick : hovered;
 				// Add the hovered item to the selection:
 
 				if (!translator.selected.empty() && (wi::input::Down(wi::input::KEYBOARD_BUTTON_LSHIFT) || wi::input::Down(wi::input::KEYBOARD_BUTTON_LCONTROL)))
@@ -3020,13 +3167,13 @@ void EditorComponent::Update(float dt)
 					{
 						AddSelected(picked);
 					}
-					AddSelected(hovered);
+					AddSelected(clicked);
 				}
 				else
 				{
 					// Replace selection:
 					translator.selected.clear();
-					AddSelected(hovered);
+					AddSelected(clicked);
 				}
 			}
 			else
@@ -3998,6 +4145,117 @@ void EditorComponent::Render() const
 			XMFLOAT4X4 selectionBox;
 			XMStoreFloat4x4(&selectionBox, selectedAABB.getAsBoxMatrix());
 			wi::renderer::DrawBox(selectionBox, XMFLOAT4(1, 1, 1, 1));
+		}
+	}
+
+	// Box / lasso selection overlay (box border and lasso outline):
+	if (selection_drag_pending && selection_dragging)
+	{
+		const XMFLOAT4 col = selection_drag_color;
+		// Thin dashed/striped outline (similar to Blender's selection outline):
+		auto draw_dashed_line = [&](const XMFLOAT2& a, const XMFLOAT2& b, float& phase)
+		{
+			const float dx = b.x - a.x;
+			const float dy = b.y - a.y;
+			const float len = std::sqrt(dx * dx + dy * dy);
+			if (len < 0.0001f)
+				return;
+			const float ux = dx / len;
+			const float uy = dy / len;
+			constexpr float dash_length = 6.0f;
+			constexpr float gap_length = 4.0f;
+			constexpr float period = dash_length + gap_length;
+			float dist = 0.0f;
+			while (dist < len)
+			{
+				const float p = std::fmod(phase, period);
+				if (p < dash_length)
+				{
+					const float seg_end = std::min(len, dist + (dash_length - p));
+					wi::renderer::RenderableLine2D line;
+					line.start = XMFLOAT2(a.x + ux * dist, a.y + uy * dist);
+					line.end = XMFLOAT2(a.x + ux * seg_end, a.y + uy * seg_end);
+					line.color_start = line.color_end = col;
+					wi::renderer::DrawLine(line);
+					phase += seg_end - dist;
+					dist = seg_end;
+				}
+				else
+				{
+					const float gap_end = std::min(len, dist + (period - p));
+					phase += gap_end - dist;
+					dist = gap_end;
+				}
+			}
+		};
+
+		if (selection_mode == SelectionMode::Box)
+		{
+			const float x0 = std::min(selection_drag_start.x, selection_drag_current.x);
+			const float y0 = std::min(selection_drag_start.y, selection_drag_current.y);
+			const float x1 = std::max(selection_drag_start.x, selection_drag_current.x);
+			const float y1 = std::max(selection_drag_start.y, selection_drag_current.y);
+			float phase = 0.0f;
+			draw_dashed_line(XMFLOAT2(x0, y0), XMFLOAT2(x1, y0), phase);
+			draw_dashed_line(XMFLOAT2(x1, y0), XMFLOAT2(x1, y1), phase);
+			draw_dashed_line(XMFLOAT2(x1, y1), XMFLOAT2(x0, y1), phase);
+			draw_dashed_line(XMFLOAT2(x0, y1), XMFLOAT2(x0, y0), phase);
+		}
+		else if (selection_mode == SelectionMode::Lasso)
+		{
+			// Fill the lasso polygon using horizontal scanlines (one line per physical pixel row):
+			if (selection_lasso_points.size() >= 3)
+			{
+				const XMFLOAT4 fill_color = XMFLOAT4(col.x, col.y, col.z, 0.14f);
+				float min_y = FLT_MAX;
+				float max_y = -FLT_MAX;
+				for (const XMFLOAT2& p : selection_lasso_points)
+				{
+					min_y = std::min(min_y, p.y);
+					max_y = std::max(max_y, p.y);
+				}
+				const float dpi_scale = std::max(1.0f, renderPath->GetDPIScaling());
+				const float step = 1.0f / dpi_scale;
+				const size_t n = selection_lasso_points.size();
+				wi::vector<float> intersections;
+				intersections.reserve(32);
+				float y = std::floor(min_y * dpi_scale) / dpi_scale + 0.5f / dpi_scale;
+				for (; y <= max_y; y += step)
+				{
+					intersections.clear();
+					for (size_t i = 0, j = n - 1; i < n; j = i++)
+					{
+						const XMFLOAT2& a = selection_lasso_points[i];
+						const XMFLOAT2& b = selection_lasso_points[j];
+						if ((a.y <= y && b.y > y) || (b.y <= y && a.y > y))
+						{
+							const float t = (y - a.y) / (b.y - a.y);
+							intersections.push_back(a.x + t * (b.x - a.x));
+						}
+					}
+					std::sort(intersections.begin(), intersections.end());
+					for (size_t i = 0; i + 1 < intersections.size(); i += 2)
+					{
+						if (intersections[i + 1] - intersections[i] > 0.01f)
+						{
+							wi::renderer::RenderableLine2D line;
+							line.start = XMFLOAT2(intersections[i], y);
+							line.end = XMFLOAT2(intersections[i + 1], y);
+							line.color_start = line.color_end = fill_color;
+							wi::renderer::DrawLine(line);
+						}
+					}
+				}
+			}
+			if (selection_lasso_points.size() >= 2)
+			{
+				float phase = 0.0f;
+				for (size_t i = 1; i < selection_lasso_points.size(); ++i)
+				{
+					draw_dashed_line(selection_lasso_points[i - 1], selection_lasso_points[i], phase);
+				}
+				draw_dashed_line(selection_lasso_points.back(), selection_lasso_points.front(), phase);
+			}
 		}
 	}
 
@@ -5535,6 +5793,310 @@ void EditorComponent::CreateEmptyParent()
 		*child = local[i];
 		child->UpdateTransform_Parented(*transform);
 	}
+	componentsWnd.RefreshEntityTree();
+}
+
+void EditorComponent::CancelSelectionDrag()
+{
+	selection_drag_pending = false;
+	selection_dragging = false;
+	selection_lasso_points.clear();
+	selection_drag_snapshot.clear();
+	selection_click_hovered = {};
+	if (selection_overlay_sprite_added)
+	{
+		selection_box_sprite.SetHidden(true);
+	}
+}
+
+void EditorComponent::ApplyMarqueeSelection(const wi::scene::Scene& scene, const wi::scene::CameraComponent& camera, bool additive, bool subtractive)
+{
+	const float vp_w = renderPath->PhysicalToLogical((uint32_t)viewport3D.width);
+	const float vp_h = renderPath->PhysicalToLogical((uint32_t)viewport3D.height);
+	if (vp_w <= 0.0f || vp_h <= 0.0f)
+		return;
+
+	const XMMATRIX VP = camera.GetViewProjection();
+
+	auto project = [&](const XMVECTOR& P, XMFLOAT2& out) -> bool
+	{
+		const XMVECTOR clip = XMVector4Transform(XMVectorSetW(P, 1.0f), VP);
+		const float w = XMVectorGetW(clip);
+		if (w <= 0.00001f)
+			return false;
+		const float ndc_x = XMVectorGetX(clip) / w;
+		const float ndc_y = XMVectorGetY(clip) / w;
+		out.x = (ndc_x * 0.5f + 0.5f) * vp_w;
+		out.y = (1.0f - (ndc_y * 0.5f + 0.5f)) * vp_h;
+		return std::isfinite(out.x) && std::isfinite(out.y);
+	};
+
+	const bool box_mode = selection_mode == SelectionMode::Box;
+	const float rect_x0 = std::min(selection_drag_start.x, selection_drag_current.x);
+	const float rect_y0 = std::min(selection_drag_start.y, selection_drag_current.y);
+	const float rect_x1 = std::max(selection_drag_start.x, selection_drag_current.x);
+	const float rect_y1 = std::max(selection_drag_start.y, selection_drag_current.y);
+
+	auto point_in_rect = [&](const XMFLOAT2& p) -> bool
+	{
+		return p.x >= rect_x0 && p.x <= rect_x1 && p.y >= rect_y0 && p.y <= rect_y1;
+	};
+
+	auto rects_intersect = [](const XMFLOAT2& amin, const XMFLOAT2& amax, float bx0, float by0, float bx1, float by1) -> bool
+	{
+		return amin.x <= bx1 && amax.x >= bx0 && amin.y <= by1 && amax.y >= by0;
+	};
+
+	auto point_in_polygon = [&](const XMFLOAT2& p) -> bool
+	{
+		const size_t n = selection_lasso_points.size();
+		if (n < 3)
+			return false;
+		bool inside = false;
+		for (size_t i = 0, j = n - 1; i < n; j = i++)
+		{
+			const XMFLOAT2& a = selection_lasso_points[i];
+			const XMFLOAT2& b = selection_lasso_points[j];
+			if (((a.y > p.y) != (b.y > p.y)) &&
+				(p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x))
+			{
+				inside = !inside;
+			}
+		}
+		return inside;
+	};
+
+	// Do not select individual rig bones with marquee selection:
+	wi::unordered_set<Entity> bone_entities;
+	for (size_t i = 0; i < scene.armatures.GetCount(); ++i)
+	{
+		for (Entity bone : scene.armatures[i].boneCollection)
+		{
+			bone_entities.insert(bone);
+		}
+	}
+	for (size_t i = 0; i < scene.humanoids.GetCount(); ++i)
+	{
+		const HumanoidComponent& humanoid = scene.humanoids[i];
+		for (Entity bone : humanoid.bones)
+		{
+			if (bone != INVALID_ENTITY)
+			{
+				bone_entities.insert(bone);
+			}
+		}
+	}
+
+	auto get_entity_aabb = [&](Entity entity, AABB& out_aabb) -> bool
+	{
+		if (scene.objects.Contains(entity))
+		{
+			const size_t index = scene.objects.GetIndex(entity);
+			if (index < scene.aabb_objects.size() && scene.aabb_objects[index].IsValid())
+			{
+				out_aabb = scene.aabb_objects[index];
+				return true;
+			}
+			const ObjectComponent& object = scene.objects[index];
+			const MeshComponent* mesh = scene.meshes.GetComponent(object.meshID);
+			if (mesh != nullptr && mesh->aabb.IsValid() && index < scene.matrix_objects.size())
+			{
+				out_aabb = mesh->aabb.transform(XMLoadFloat4x4(&scene.matrix_objects[index]));
+				if (out_aabb.IsValid())
+					return true;
+			}
+		}
+		if (scene.lights.Contains(entity))
+		{
+			const size_t index = scene.lights.GetIndex(entity);
+			if (scene.lights[index].GetType() != LightComponent::DIRECTIONAL && index < scene.aabb_lights.size() && scene.aabb_lights[index].IsValid())
+			{
+				out_aabb = scene.aabb_lights[index];
+				return true;
+			}
+		}
+		if (scene.decals.Contains(entity))
+		{
+			const size_t index = scene.decals.GetIndex(entity);
+			if (index < scene.aabb_decals.size() && scene.aabb_decals[index].IsValid())
+			{
+				out_aabb = scene.aabb_decals[index];
+				return true;
+			}
+		}
+		if (scene.probes.Contains(entity))
+		{
+			const size_t index = scene.probes.GetIndex(entity);
+			if (index < scene.aabb_probes.size() && scene.aabb_probes[index].IsValid())
+			{
+				out_aabb = scene.aabb_probes[index];
+				return true;
+			}
+		}
+		return false;
+	};
+
+	wi::vector<Entity> hits;
+	wi::unordered_set<Entity> hit_set;
+
+	for (size_t i = 0; i < scene.transforms.GetCount(); ++i)
+	{
+		const Entity entity = scene.transforms.GetEntity(i);
+		if (bone_entities.count(entity) > 0)
+			continue;
+		if (!componentsWnd.CheckEntityFilter(entity))
+			continue;
+
+		const TransformComponent& transform = scene.transforms[i];
+
+		const bool has_primary_component =
+			scene.objects.Contains(entity) ||
+			scene.lights.Contains(entity) ||
+			scene.decals.Contains(entity) ||
+			scene.probes.Contains(entity) ||
+			scene.emitters.Contains(entity) ||
+			scene.hairs.Contains(entity) ||
+			scene.forces.Contains(entity) ||
+			scene.ocean_exclusions.Contains(entity) ||
+			scene.cameras.Contains(entity) ||
+			scene.videos.Contains(entity) ||
+			scene.sounds.Contains(entity) ||
+			scene.springs.Contains(entity) ||
+			scene.colliders.Contains(entity) ||
+			scene.splines.Contains(entity) ||
+			scene.metadatas.Contains(entity) ||
+			scene.constraints.Contains(entity) ||
+			scene.terrains.Contains(entity) ||
+			scene.gaussian_splats.Contains(entity) ||
+			scene.sprites.Contains(entity) ||
+			scene.fonts.Contains(entity) ||
+			scene.voxel_grids.Contains(entity) ||
+			scene.armatures.Contains(entity) ||
+			scene.rigidbodies.Contains(entity) ||
+			scene.softbodies.Contains(entity) ||
+			scene.humanoids.Contains(entity) ||
+			scene.scripts.Contains(entity) ||
+			scene.expressions.Contains(entity) ||
+			scene.inverse_kinematics.Contains(entity) ||
+			scene.weathers.Contains(entity);
+
+		if (!has_primary_component)
+		{
+			// Include visible empty transform entities (e.g. "Empty Parent"), but skip internal data entities:
+			if (!scene.names.Contains(entity))
+				continue;
+			if (scene.meshes.Contains(entity) || scene.materials.Contains(entity) || scene.animations.Contains(entity) || scene.animation_datas.Contains(entity) || scene.impostors.Contains(entity))
+				continue;
+		}
+
+		AABB aabb;
+		const bool has_aabb = get_entity_aabb(entity, aabb);
+		const XMFLOAT3 aabb_center = aabb.getCenter();
+		const XMVECTOR center_world = has_aabb ? XMLoadFloat3(&aabb_center) : transform.GetPositionV();
+
+		XMFLOAT2 center_screen = XMFLOAT2(0, 0);
+		const bool center_valid = project(center_world, center_screen);
+
+		XMFLOAT2 bbmin = XMFLOAT2(FLT_MAX, FLT_MAX);
+		XMFLOAT2 bbmax = XMFLOAT2(-FLT_MAX, -FLT_MAX);
+		bool has_screen_bounds = false;
+		if (has_aabb)
+		{
+			for (int c = 0; c < 8; ++c)
+			{
+				XMFLOAT3 corner = aabb.corner(c);
+				XMFLOAT2 screen;
+				if (project(XMLoadFloat3(&corner), screen))
+				{
+					bbmin.x = std::min(bbmin.x, screen.x);
+					bbmin.y = std::min(bbmin.y, screen.y);
+					bbmax.x = std::max(bbmax.x, screen.x);
+					bbmax.y = std::max(bbmax.y, screen.y);
+					has_screen_bounds = true;
+				}
+			}
+		}
+		if (!has_screen_bounds && center_valid)
+		{
+			bbmin = bbmax = center_screen;
+			has_screen_bounds = true;
+		}
+		if (!has_screen_bounds)
+			continue;
+
+		bool selected = false;
+		if (box_mode)
+		{
+			selected = rects_intersect(bbmin, bbmax, rect_x0, rect_y0, rect_x1, rect_y1) || point_in_rect(center_screen);
+		}
+		else
+		{
+			selected = center_valid && point_in_polygon(center_screen);
+		}
+
+		if (selected && hit_set.insert(entity).second)
+		{
+			hits.push_back(entity);
+		}
+	}
+
+	wi::Archive& archive = AdvanceHistory(true);
+	archive << HISTORYOP_SELECTION;
+	RecordSelection(archive);
+
+	wi::vector<wi::scene::PickResult> new_selection;
+	auto make_pick = [&](Entity entity)
+	{
+		wi::scene::PickResult picked;
+		picked.entity = entity;
+		if (const TransformComponent* t = scene.transforms.GetComponent(entity))
+		{
+			picked.position = t->GetPosition();
+		}
+		return picked;
+	};
+
+	if (subtractive)
+	{
+		for (const wi::scene::PickResult& picked : selection_drag_snapshot)
+		{
+			if (picked.entity != INVALID_ENTITY && hit_set.count(picked.entity) == 0)
+			{
+				new_selection.push_back(picked);
+			}
+		}
+	}
+	else if (additive)
+	{
+		new_selection = selection_drag_snapshot;
+		wi::unordered_set<Entity> existing;
+		for (const auto& picked : new_selection)
+		{
+			existing.insert(picked.entity);
+		}
+		for (Entity entity : hits)
+		{
+			if (existing.count(entity) == 0)
+			{
+				new_selection.push_back(make_pick(entity));
+			}
+		}
+	}
+	else
+	{
+		for (Entity entity : hits)
+		{
+			new_selection.push_back(make_pick(entity));
+		}
+	}
+
+	translator.selected = std::move(new_selection);
+	if (!translator.selected.empty())
+	{
+		componentsWnd.entitytree_pending_focus = translator.selected.back().entity;
+	}
+
+	RecordSelection(archive);
 	componentsWnd.RefreshEntityTree();
 }
 
@@ -7196,6 +7758,10 @@ void EditorComponent::UpdateDynamicWidgets()
 	is2DModeButton.SetSize(XMFLOAT2(50, 18));
 	is2DModeButton.SetPos(XMFLOAT2(guiScalingCombo.GetPos().x + guiScalingCombo.GetSize().x + 10, guiScalingCombo.GetPos().y));
 	is2DModeButton.Update(*this, 0);
+
+	selectionModeCombo.SetSize(XMFLOAT2(50, 18));
+	selectionModeCombo.SetPos(XMFLOAT2(is2DModeButton.GetPos().x + is2DModeButton.GetSize().x + 10, guiScalingCombo.GetPos().y));
+	selectionModeCombo.Update(*this, 0);
 }
 
 void EditorComponent::StopInteractions()
