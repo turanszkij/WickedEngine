@@ -8,7 +8,6 @@ static const uint VXGI_CLIPMAP_COUNT = 6;
 
 // Compute voxelizer constants:
 static const uint VXGI_VOXELIZE_GROUPSIZE = 64;
-static const uint VXGI_SMALL_TRIANGLE_MAX_CELLS = 16; // triangles covering <= 16 2D cells stamp inline; larger ones run wave-cooperatively
 
 struct alignas(16) VoxelClipMap
 {

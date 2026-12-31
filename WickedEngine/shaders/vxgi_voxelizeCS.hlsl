@@ -4,13 +4,11 @@
 #include "voxelHF.hlsli"
 #include "volumetricCloudsHF.hlsli"
 
-// Single-pass wave-cooperative compute voxelizer:
+// Compute voxelizer:
 // - Dispatched per visible opaque subset with push constants (wave-uniform instance/geometry/material).
-// - Starts with 1 thread per triangle:
+// - One thread per triangle:
 //     - Sub-voxel (1x1) triangles stamp in O(1).
-//     - Small triangles (<= VXGI_SMALL_TRIANGLE_MAX_CELLS 2D cells) stamp inline per thread.
-//     - Large triangles are deferred to a wave-cooperative loop where ALL lanes in the wave
-//       (including culled and finished lanes) help rasterize them in parallel.
+//     - Multi-voxel triangles rasterize their dominant-axis 2D footprint directly per thread.
 
 PUSHCONSTANT(push, VXGIVoxelizerPushConstants);
 
@@ -445,148 +443,71 @@ void main(uint3 DTid : SV_DispatchThreadID)
 	const ShaderMaterial material = load_material(geometry.materialIndex);
 
 	const uint primitiveIndex = push.primitiveOffset + DTid.x;
-	bool isLarge = false;
 
-	// Stage 1: Per-thread triangle culling & immediate voxelization of sub-voxel / small triangles.
-	// Note: Do NOT early-return before Stage 2 so culled/finished lanes stay active to help with large triangles!
 	uint3 indices;
 	float3 P0, P1, P2;
 	float3 v0, v1, v2;
-	if (vxgi_load_triangle_positions(inst, geometry, primitiveIndex, clipmap, resF, indices, P0, P1, P2, v0, v1, v2))
+	if (!vxgi_load_triangle_positions(inst, geometry, primitiveIndex, clipmap, resF, indices, P0, P1, P2, v0, v1, v2))
+		return;
+
+	float3 geoN = cross(v1 - v0, v2 - v0);
+	float3 absN = abs(geoN);
+	if (dot(absN, absN) < 1e-12)
+		return;
+
+	uint axis = 2;
+	if (absN.x >= absN.y && absN.x >= absN.z)
+		axis = 0;
+	else if (absN.y >= absN.z)
+		axis = 1;
+
+	float3 p0 = vxgi_swizzle_to_uvw(v0, axis);
+	float3 p1 = vxgi_swizzle_to_uvw(v1, axis);
+	float3 p2 = vxgi_swizzle_to_uvw(v2, axis);
+
+	float3 pn = cross(p1 - p0, p2 - p0);
+	float area2D = pn.z;
+	if (abs(area2D) < 1e-8)
+		return;
+
+	int3 imin = clamp((int3)floor(min(v0, min(v1, v2))), 0, (int)res - 1);
+	int3 imax = clamp((int3)floor(max(v0, max(v1, v2))), 0, (int)res - 1);
+
+	if (all(imin == imax))
 	{
-		float3 geoN = cross(v1 - v0, v2 - v0);
-		float3 absN = abs(geoN);
-		if (dot(absN, absN) >= 1e-12)
+		// Fast path: sub-voxel triangle weighted by its voxel-space area for proper partial occupancy
+		float areaWeight = saturate(abs(area2D) * 0.5);
+		if (PackVoxelChannel(areaWeight) > 0)
 		{
-			uint axis = 2;
-			if (absN.x >= absN.y && absN.x >= absN.z)
-				axis = 0;
-			else if (absN.y >= absN.z)
-				axis = 1;
-
-			float3 p0 = vxgi_swizzle_to_uvw(v0, axis);
-			float3 p1 = vxgi_swizzle_to_uvw(v1, axis);
-			float3 p2 = vxgi_swizzle_to_uvw(v2, axis);
-
-			float3 pn = cross(p1 - p0, p2 - p0);
-			float area2D = pn.z;
-			if (abs(area2D) >= 1e-8)
-			{
-				int3 imin = clamp((int3)floor(min(v0, min(v1, v2))), 0, (int)res - 1);
-				int3 imax = clamp((int3)floor(max(v0, max(v1, v2))), 0, (int)res - 1);
-
-				if (all(imin == imax))
-				{
-					// Fast path: sub-voxel triangle weighted by its voxel-space area for proper partial occupancy
-					float areaWeight = saturate(abs(area2D) * 0.5);
-					if (PackVoxelChannel(areaWeight) > 0)
-					{
-						VXGIVoxelTriangle tri;
-						vxgi_load_triangle_attributes(inst, geometry, material, indices, P0, P1, P2, abs(area2D), tri);
-						vxgi_eval_and_stamp_bary(tri, clipmap, res, areaWeight, 1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0);
-					}
-				}
-				else
-				{
-					float2 triMin2D = min(p0.xy, min(p1.xy, p2.xy));
-					float2 triMax2D = max(p0.xy, max(p1.xy, p2.xy));
-					int2 uv_min = clamp((int2)floor(triMin2D), 0, (int)res - 1);
-					int2 uv_max = clamp((int2)floor(triMax2D), 0, (int)res - 1);
-					int2 uv_size = uv_max - uv_min + 1;
-					uint cellCount = (uint)(uv_size.x * uv_size.y);
-
-					if (cellCount <= VXGI_SMALL_TRIANGLE_MAX_CELLS)
-					{
-						float winding = area2D >= 0 ? 1.0 : -1.0;
-						float2 e01 = p1.xy - p0.xy;
-						float2 e12 = p2.xy - p1.xy;
-						float2 e20 = p0.xy - p2.xy;
-						float2 ne0 = float2(-e01.y, e01.x) * winding;
-						float2 ne1 = float2(-e12.y, e12.x) * winding;
-						float2 ne2 = float2(-e20.y, e20.x) * winding;
-
-						VXGIVoxelTriangle tri;
-						vxgi_load_triangle_attributes(inst, geometry, material, indices, P0, P1, P2, abs(area2D), tri);
-
-						float invArea2D = rcp(area2D);
-						for (int v = uv_min.y; v <= uv_max.y; ++v)
-						{
-							for (int u = uv_min.x; u <= uv_max.x; ++u)
-							{
-								vxgi_stamp_cell_2D(tri, clipmap, res, p0, p1, p2, ne0, ne1, ne2, invArea2D, int2(u, v));
-							}
-						}
-					}
-					else
-					{
-						// Defer to Stage 2 so the whole wave cooperates on this large triangle:
-						isLarge = true;
-					}
-				}
-			}
+			VXGIVoxelTriangle tri;
+			vxgi_load_triangle_attributes(inst, geometry, material, indices, P0, P1, P2, abs(area2D), tri);
+			vxgi_eval_and_stamp_bary(tri, clipmap, res, areaWeight, 1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0);
 		}
+		return;
 	}
 
-	// Stage 2: Wave-cooperative rasterization of any large triangles in this wave.
-	const uint laneIndex = WaveGetLaneIndex();
-	const uint laneCount = WaveGetLaneCount();
+	float2 triMin2D = min(p0.xy, min(p1.xy, p2.xy));
+	float2 triMax2D = max(p0.xy, max(p1.xy, p2.xy));
+	int2 uv_min = clamp((int2)floor(triMin2D), 0, (int)res - 1);
+	int2 uv_max = clamp((int2)floor(triMax2D), 0, (int)res - 1);
 
-	while (WaveActiveAnyTrue(isLarge))
+	float winding = area2D >= 0 ? 1.0 : -1.0;
+	float2 e01 = p1.xy - p0.xy;
+	float2 e12 = p2.xy - p1.xy;
+	float2 e20 = p0.xy - p2.xy;
+	float2 ne0 = float2(-e01.y, e01.x) * winding;
+	float2 ne1 = float2(-e12.y, e12.x) * winding;
+	float2 ne2 = float2(-e20.y, e20.x) * winding;
+
+	VXGIVoxelTriangle tri;
+	vxgi_load_triangle_attributes(inst, geometry, material, indices, P0, P1, P2, abs(area2D), tri);
+
+	float invArea2D = rcp(area2D);
+	for (int v = uv_min.y; v <= uv_max.y; ++v)
 	{
-		const uint srcLane = WaveActiveMin(isLarge ? laneIndex : ~0u);
-		if (laneIndex == srcLane)
+		for (int u = uv_min.x; u <= uv_max.x; ++u)
 		{
-			isLarge = false;
-		}
-
-		// Broadcast only the primitive index (keeps live VGPR pressure minimal);
-		// all lanes uniformly reload the shared triangle from L1 cache and divide its 2D cells:
-		const uint largePrim = WaveReadLaneAt(primitiveIndex, srcLane);
-
-		uint3 lIndices;
-		float3 lP0, lP1, lP2;
-		float3 lv0, lv1, lv2;
-		if (vxgi_load_triangle_positions(inst, geometry, largePrim, clipmap, resF, lIndices, lP0, lP1, lP2, lv0, lv1, lv2))
-		{
-			float3 geoN = cross(lv1 - lv0, lv2 - lv0);
-			float3 absN = abs(geoN);
-			uint axis = 2;
-			if (absN.x >= absN.y && absN.x >= absN.z)
-				axis = 0;
-			else if (absN.y >= absN.z)
-				axis = 1;
-
-			float3 p0 = vxgi_swizzle_to_uvw(lv0, axis);
-			float3 p1 = vxgi_swizzle_to_uvw(lv1, axis);
-			float3 p2 = vxgi_swizzle_to_uvw(lv2, axis);
-
-			float3 pn = cross(p1 - p0, p2 - p0);
-			float area2D = pn.z;
-
-			float2 triMin2D = min(p0.xy, min(p1.xy, p2.xy));
-			float2 triMax2D = max(p0.xy, max(p1.xy, p2.xy));
-			int2 uv_min = clamp((int2)floor(triMin2D), 0, (int)res - 1);
-			int2 uv_max = clamp((int2)floor(triMax2D), 0, (int)res - 1);
-			int2 uv_size = uv_max - uv_min + 1;
-			uint cellCount = (uint)(uv_size.x * uv_size.y);
-
-			float winding = area2D >= 0 ? 1.0 : -1.0;
-			float2 e01 = p1.xy - p0.xy;
-			float2 e12 = p2.xy - p1.xy;
-			float2 e20 = p0.xy - p2.xy;
-			float2 ne0 = float2(-e01.y, e01.x) * winding;
-			float2 ne1 = float2(-e12.y, e12.x) * winding;
-			float2 ne2 = float2(-e20.y, e20.x) * winding;
-
-			VXGIVoxelTriangle tri;
-			vxgi_load_triangle_attributes(inst, geometry, material, lIndices, lP0, lP1, lP2, abs(area2D), tri);
-
-			float invArea2D = rcp(area2D);
-			for (uint cell = laneIndex; cell < cellCount; cell += laneCount)
-			{
-				int2 uv = uv_min + int2(cell % (uint)uv_size.x, cell / (uint)uv_size.x);
-				vxgi_stamp_cell_2D(tri, clipmap, res, p0, p1, p2, ne0, ne1, ne2, invArea2D, uv);
-			}
+			vxgi_stamp_cell_2D(tri, clipmap, res, p0, p1, p2, ne0, ne1, ne2, invArea2D, int2(u, v));
 		}
 	}
 }
