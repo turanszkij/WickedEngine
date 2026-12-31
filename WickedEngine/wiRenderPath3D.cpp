@@ -1779,34 +1779,6 @@ namespace wi
 			});
 		}
 
-		// Async compute VXGI voxelization (double-buffered, 1 frame lag):
-		//	Runs on QUEUE_COMPUTE after weather effects, overlapping with opaque shading,
-		//	transparents, camera components, post-processing, 2D/UI, and compose.
-		if (wi::renderer::GetVXGIEnabled() && getSceneUpdateEnabled())
-		{
-			CommandList cmd_vxgi = device->BeginCommandList(QUEUE_COMPUTE);
-			if (!cmd_weathereffect.IsValid())
-			{
-				if (cmd_shadowmap.IsValid())
-				{
-					device->WaitCommandList(cmd_vxgi, cmd_shadowmap);
-				}
-				else
-				{
-					device->WaitCommandList(cmd_vxgi, cmd_prepareframe);
-				}
-			}
-			wi::jobsystem::Execute(ctx, [this, cmd_vxgi](wi::jobsystem::JobArgs args) {
-				wi::renderer::BindCameraCB(
-					*camera,
-					camera_previous,
-					camera_reflection,
-					cmd_vxgi
-				);
-				wi::renderer::VXGI_Voxelize(visibility_main, cmd_vxgi);
-			});
-		}
-
 		// Opaque color part 2 - blend weather effects or resolve MSAA (only if needed before transparents):
 		const bool need_pre_transparent_resolve = getMSAASampleCount() > 1 && getFSR2Enabled();
 		if (cmd_weathereffect.IsValid() || need_pre_transparent_resolve)
@@ -1962,6 +1934,21 @@ namespace wi
 		wi::jobsystem::Execute(ctx, [this, cmd](wi::jobsystem::JobArgs args) {
 			wi::renderer::TextureStreamingReadbackCopy(*scene, cmd);
 		});
+
+		if (wi::renderer::GetVXGIEnabled() && getSceneUpdateEnabled())
+		{
+			CommandList cmd_vxgi = device->BeginCommandList(QUEUE_COMPUTE);
+			device->WaitCommandList(cmd_vxgi, cmd_postprocess);
+			wi::jobsystem::Execute(ctx, [this, cmd_vxgi](wi::jobsystem::JobArgs args) {
+				wi::renderer::BindCameraCB(
+					*camera,
+					camera_previous,
+					camera_reflection,
+					cmd_vxgi
+				);
+				wi::renderer::VXGI_Voxelize(visibility_main, cmd_vxgi);
+			});
+		}
 
 		RenderPath2D::Render();
 
