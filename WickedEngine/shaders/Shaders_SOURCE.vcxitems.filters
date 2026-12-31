@@ -224,9 +224,6 @@
     <FxCompile Include="$(MSBuildThisFileDirectory)vxgi_temporalCS.hlsl">
       <Filter>CS</Filter>
     </FxCompile>
-    <FxCompile Include="$(MSBuildThisFileDirectory)vxgi_offsetprevCS.hlsl">
-      <Filter>CS</Filter>
-    </FxCompile>
     <FxCompile Include="$(MSBuildThisFileDirectory)vxgi_voxelizeCS.hlsl">
       <Filter>CS</Filter>
     </FxCompile>

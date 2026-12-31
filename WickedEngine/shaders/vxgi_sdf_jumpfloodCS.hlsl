@@ -17,8 +17,7 @@ void main(uint3 DTid : SV_DispatchThreadID)
 	uint clipmap_end = clipmap_start + GetFrame().vxgi.resolution;
 	DTid.y += clipmap_start;
 
-	VoxelClipMap clipmap = GetFrame().vxgi.clipmaps[g_xVoxelizer.clipmap_index];
-	float voxelSize = clipmap.voxelSize;
+	float voxelSize = g_xVoxelizer.clipmap.voxelSize;
 
 	float best_distance = input_sdf[DTid];
 

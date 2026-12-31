@@ -7,6 +7,7 @@
 
 Texture3D<half4> input_previous_radiance : register(t0);
 StructuredBuffer<uint> input_render_atomic : register(t1);
+Texture3D<float> input_previous_sdf : register(t2);
 
 RWTexture3D<float4> output_radiance : register(u0);
 RWTexture3D<float> output_sdf : register(u1);
@@ -27,12 +28,25 @@ void main(uint3 DTid : SV_DispatchThreadID)
 	float4 aniso_colors[6];
 
 	const uint res = GetFrame().vxgi.resolution;
-	VoxelClipMap clipmap = GetFrame().vxgi.clipmaps[g_xVoxelizer.clipmap_index];
+	VoxelClipMap clipmap = g_xVoxelizer.clipmap;
 	float sdf = clipmap.voxelSize * 2 * res;
 	const float3 P = GetFrame().vxgi.clipmap_to_world((DTid + 0.5) * GetFrame().vxgi.resolution_rcp, clipmap);
 
+	// Sync the clipmap slice updated on the previous frame from read -> write double buffer:
+	const uint prev_clipmap_index = (g_xVoxelizer.clipmap_index + VXGI_CLIPMAP_COUNT - 1) % VXGI_CLIPMAP_COUNT;
+	{
+		uint3 prev_sdf_coord = DTid;
+		prev_sdf_coord.y += prev_clipmap_index * res;
+		output_sdf[prev_sdf_coord] = input_previous_sdf[prev_sdf_coord];
+	}
+
 	for (uint i = 0; i < 6 + DIFFUSE_CONE_COUNT; ++i)
 	{
+		uint3 prev_dst = DTid;
+		prev_dst.x += i * res;
+		prev_dst.y += prev_clipmap_index * res;
+		output_radiance[prev_dst] = input_previous_radiance[prev_dst];
+
 		uint3 dst = DTid;
 		dst.x += i * res;
 		dst.y += g_xVoxelizer.clipmap_index * res;
@@ -41,7 +55,7 @@ void main(uint3 DTid : SV_DispatchThreadID)
 		if (i < 6)
 		{
 			uint base = vxgi_atomic_offset(DTid, i, res);
-			uint rawWeight = input_render_atomic[base + VOXELIZATION_CHANNEL_FRAGMENT_COUNTER];
+			uint rawWeight = g_xVoxelizer.has_objects != 0 ? input_render_atomic[base + VOXELIZATION_CHANNEL_FRAGMENT_COUNTER] : 0;
 			if (rawWeight > 0)
 			{
 				float weightSum = UnpackVoxelChannel(rawWeight);
@@ -89,7 +103,7 @@ void main(uint3 DTid : SV_DispatchThreadID)
 						coord.z >= 0 && coord.z < GetFrame().vxgi.resolution
 						)
 					{
-						radiance = lerp(input_previous_radiance[dst], radiance, blend_speed);
+						radiance = lerp(input_previous_radiance[coord], radiance, blend_speed);
 					}
 				}
 				else

@@ -731,7 +731,6 @@
 		1ED578532F0115B40032621C /* vRectLightPS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vRectLightPS.hlsl; sourceTree = "<group>"; };
 		1ED578542F0115B40032621C /* vRectLightVS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vRectLightVS.hlsl; sourceTree = "<group>"; };
 		1ED578552F0115B40032621C /* vSpotLightVS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vSpotLightVS.hlsl; sourceTree = "<group>"; };
-		1ED578562F0115B40032621C /* vxgi_offsetprevCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vxgi_offsetprevCS.hlsl; sourceTree = "<group>"; };
 		1ED578572F0115B40032621C /* vxgi_resolve_diffuseCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vxgi_resolve_diffuseCS.hlsl; sourceTree = "<group>"; };
 		1ED578582F0115B40032621C /* vxgi_resolve_specularCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vxgi_resolve_specularCS.hlsl; sourceTree = "<group>"; };
 		1ED578592F0115B40032621C /* vxgi_sdf_jumpfloodCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vxgi_sdf_jumpfloodCS.hlsl; sourceTree = "<group>"; };
@@ -1651,7 +1650,6 @@
 				1ED578532F0115B40032621C /* vRectLightPS.hlsl */,
 				1ED578542F0115B40032621C /* vRectLightVS.hlsl */,
 				1ED578552F0115B40032621C /* vSpotLightVS.hlsl */,
-				1ED578562F0115B40032621C /* vxgi_offsetprevCS.hlsl */,
 				1ED578572F0115B40032621C /* vxgi_resolve_diffuseCS.hlsl */,
 				1ED578582F0115B40032621C /* vxgi_resolve_specularCS.hlsl */,
 				1ED578592F0115B40032621C /* vxgi_sdf_jumpfloodCS.hlsl */,

@@ -437,7 +437,7 @@ void main(uint3 DTid : SV_DispatchThreadID)
 {
 	const uint res = GetFrame().vxgi.resolution;
 	const float resF = (float)res;
-	const VoxelClipMap clipmap = GetFrame().vxgi.clipmaps[g_xVoxelizer.clipmap_index];
+	const VoxelClipMap clipmap = g_xVoxelizer.clipmap;
 
 	// Wave-uniform subset data:
 	const ShaderMeshInstance inst = load_instance(push.instanceIndex);

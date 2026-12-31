@@ -982,11 +982,6 @@ namespace wi
 				);
 			}
 
-			if (wi::renderer::GetVXGIEnabled() && getSceneUpdateEnabled())
-			{
-				wi::renderer::VXGI_Voxelize(visibility_main, cmd);
-			}
-
 		});
 
 		static const uint32_t drawscene_flags =
@@ -1781,6 +1776,34 @@ namespace wi
 						cmd
 					);
 				}
+			});
+		}
+
+		// Async compute VXGI voxelization (double-buffered, 1 frame lag):
+		//	Runs on QUEUE_COMPUTE after weather effects, overlapping with opaque shading,
+		//	transparents, camera components, post-processing, 2D/UI, and compose.
+		if (wi::renderer::GetVXGIEnabled() && getSceneUpdateEnabled())
+		{
+			CommandList cmd_vxgi = device->BeginCommandList(QUEUE_COMPUTE);
+			if (!cmd_weathereffect.IsValid())
+			{
+				if (cmd_shadowmap.IsValid())
+				{
+					device->WaitCommandList(cmd_vxgi, cmd_shadowmap);
+				}
+				else
+				{
+					device->WaitCommandList(cmd_vxgi, cmd_prepareframe);
+				}
+			}
+			wi::jobsystem::Execute(ctx, [this, cmd_vxgi](wi::jobsystem::JobArgs args) {
+				wi::renderer::BindCameraCB(
+					*camera,
+					camera_previous,
+					camera_reflection,
+					cmd_vxgi
+				);
+				wi::renderer::VXGI_Voxelize(visibility_main, cmd_vxgi);
 			});
 		}
 
