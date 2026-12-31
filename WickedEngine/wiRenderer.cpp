@@ -4159,6 +4159,12 @@ void UpdateVisibility(Visibility& vis)
 	// finalize stream compaction:
 	vis.visibleObjects.resize((size_t)vis.object_counter.load());
 	vis.visibleLights.resize((size_t)vis.light_counter.load());
+	// Parallel groups append in completion order. Keep the shadow mask slots
+	// and their temporal history attached to the same lights between frames.
+	if (vis.scene->lights.GetCount() > groupSize && vis.visibleLights.size() > 1)
+	{
+		std::sort(vis.visibleLights.begin(), vis.visibleLights.end());
+	}
 
 	if ((vis.flags & Visibility::ALLOW_REQUEST_REFLECTION) && vis.closest_ref != INT64_MAX)
 	{
@@ -16060,7 +16066,8 @@ void Postprocess_RTShadow(
 	const GPUResource* uavs[] = {
 		&res.raytraced,
 		&res.normals,
-		&res.tiles
+		&res.tiles,
+		&output,
 	};
 	device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
 

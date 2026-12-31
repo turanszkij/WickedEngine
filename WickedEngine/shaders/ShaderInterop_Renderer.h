@@ -1231,6 +1231,7 @@ struct alignas(16) ShaderFrustumCorners
 static const float CAPSULE_SHADOW_AFFECTION_RANGE = 4; // how far away the capsule shadow can reach outside of their own radius
 static const float CAPSULE_SHADOW_BOLDEN = 1.1f; // multiplier for capsule shadow capsule radiuses globally
 
+static const uint SHADOW_MASK_FILTERED_COUNT = 16;
 static const uint SHADER_ENTITY_COUNT = 256;
 static const uint SHADER_ENTITY_TILE_BUCKET_COUNT = SHADER_ENTITY_COUNT / 32;
 
@@ -1423,6 +1424,7 @@ enum SHADERCAMERA_OPTIONS
 	SHADERCAMERA_OPTION_USE_SHADOW_MASK = 1 << 0,
 	SHADERCAMERA_OPTION_ORTHO = 1 << 1,
 	SHADERCAMERA_OPTION_DEDICATED_SHADOW_LODBIAS = 1 << 2,
+	SHADERCAMERA_OPTION_PACKED_SHADOWS = 1 << 3,
 };
 
 struct alignas(16) ShaderCamera
