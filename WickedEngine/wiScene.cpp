@@ -772,23 +772,36 @@ namespace wi::scene
 				device->CreateBuffer(&desc, nullptr, &vxgi.render_atomic);
 				device->SetName(&vxgi.render_atomic, "vxgi.render_atomic");
 			}
-			if (!vxgi.sdf[0].IsValid())
+			if (wi::renderer::GetVXGIReflectionsEnabled())
 			{
-				TextureDesc desc;
-				desc.type = TextureDesc::Type::TEXTURE_3D;
-				desc.width = vxgi.res;
-				desc.height = vxgi.res * VXGI_CLIPMAP_COUNT;
-				desc.depth = vxgi.res;
-				desc.mip_levels = 1;
-				desc.usage = Usage::DEFAULT;
-				desc.bind_flags = BindFlag::UNORDERED_ACCESS | BindFlag::SHADER_RESOURCE;
-				desc.format = Format::R16_FLOAT;
-				device->CreateTexture(&desc, nullptr, &vxgi.sdf[0]);
-				device->SetName(&vxgi.sdf[0], "vxgi.sdf[0]");
-				device->CreateTexture(&desc, nullptr, &vxgi.sdf[1]);
-				device->SetName(&vxgi.sdf[1], "vxgi.sdf[1]");
-				device->CreateTexture(&desc, nullptr, &vxgi.sdf_temp);
-				device->SetName(&vxgi.sdf_temp, "vxgi.sdf_temp");
+				if (!vxgi.sdf[0].IsValid())
+				{
+					TextureDesc desc;
+					desc.type = TextureDesc::Type::TEXTURE_3D;
+					desc.width = vxgi.res;
+					desc.height = vxgi.res * VXGI_CLIPMAP_COUNT;
+					desc.depth = vxgi.res;
+					desc.mip_levels = 1;
+					desc.usage = Usage::DEFAULT;
+					desc.bind_flags = BindFlag::UNORDERED_ACCESS | BindFlag::SHADER_RESOURCE;
+					desc.format = Format::R16_FLOAT;
+					device->CreateTexture(&desc, nullptr, &vxgi.sdf[0]);
+					device->SetName(&vxgi.sdf[0], "vxgi.sdf[0]");
+					device->CreateTexture(&desc, nullptr, &vxgi.sdf[1]);
+					device->SetName(&vxgi.sdf[1], "vxgi.sdf[1]");
+
+					desc.height = vxgi.res; // single-clipmap scratch for separable 3-pass EDT
+					device->CreateTexture(&desc, nullptr, &vxgi.sdf_temp);
+					device->SetName(&vxgi.sdf_temp, "vxgi.sdf_temp");
+
+					vxgi.sdf_clear = true;
+				}
+			}
+			else if (vxgi.sdf[0].IsValid())
+			{
+				vxgi.sdf[0] = {};
+				vxgi.sdf[1] = {};
+				vxgi.sdf_temp = {};
 			}
 			vxgi.read_index ^= 1;
 			vxgi.clipmap_to_update = (vxgi.clipmap_to_update + 1) % VXGI_CLIPMAP_COUNT;

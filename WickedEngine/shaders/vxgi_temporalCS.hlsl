@@ -11,6 +11,9 @@ Texture3D<float> input_previous_sdf : register(t2);
 
 RWTexture3D<float4> output_radiance : register(u0);
 RWTexture3D<float> output_sdf : register(u1);
+RWTexture3D<float> output_sdf_init : register(u2);
+
+static const float VXGI_SDF_INF = 60000.0;
 
 static const float blend_speed = 0.5;
 static const float3 aniso_face_normals[6] = {
@@ -29,11 +32,13 @@ void main(uint3 DTid : SV_DispatchThreadID)
 
 	const uint res = GetFrame().vxgi.resolution;
 	VoxelClipMap clipmap = g_xVoxelizer.clipmap;
-	float sdf = clipmap.voxelSize * 2 * res;
+	bool occupied = false;
 	const float3 P = GetFrame().vxgi.clipmap_to_world((DTid + 0.5) * GetFrame().vxgi.resolution_rcp, clipmap);
 
 	// Sync the clipmap slice updated on the previous frame from read -> write double buffer:
 	const uint prev_clipmap_index = (g_xVoxelizer.clipmap_index + VXGI_CLIPMAP_COUNT - 1) % VXGI_CLIPMAP_COUNT;
+	[branch]
+	if (g_xVoxelizer.has_sdf != 0)
 	{
 		uint3 prev_sdf_coord = DTid;
 		prev_sdf_coord.y += prev_clipmap_index * res;
@@ -119,7 +124,7 @@ void main(uint3 DTid : SV_DispatchThreadID)
 
 			if (radiance.a > 0)
 			{
-				sdf = 0;
+				occupied = true;
 			}
 		}
 		else
@@ -144,7 +149,19 @@ void main(uint3 DTid : SV_DispatchThreadID)
 		output_radiance[dst] = radiance;
 	}
 
-	uint3 dst_sdf = DTid;
-	dst_sdf.y += g_xVoxelizer.clipmap_index * GetFrame().vxgi.resolution;
-	output_sdf[dst_sdf] = sdf;
+	[branch]
+	if (g_xVoxelizer.has_sdf != 0)
+	{
+		if (g_xVoxelizer.has_objects != 0)
+		{
+			// Seed single-clipmap scratch texture for 3-pass separable exact Euclidean distance transform:
+			output_sdf_init[DTid] = occupied ? 0.0 : VXGI_SDF_INF;
+		}
+		else
+		{
+			uint3 dst_sdf = DTid;
+			dst_sdf.y += g_xVoxelizer.clipmap_index * res;
+			output_sdf[dst_sdf] = clipmap.voxelSize * 2.0 * (float)res;
+		}
+	}
 }

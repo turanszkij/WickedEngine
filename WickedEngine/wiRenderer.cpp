@@ -5782,39 +5782,62 @@ void UpdateRenderData(
 
 	FlushBarriers(cmd);
 
-	if (GetVXGIEnabled() && vis.scene->vxgi.pre_clear && vis.scene->vxgi.radiance[0].IsValid())
+	if (GetVXGIEnabled() && (vis.scene->vxgi.pre_clear || vis.scene->vxgi.sdf_clear))
 	{
-		device->EventBegin("VXGI Pre Clear", cmd);
+		if (vis.scene->vxgi.pre_clear && vis.scene->vxgi.radiance[0].IsValid())
 		{
-			GPUBarrier barriers[] = {
-				GPUBarrier::Buffer(&vis.scene->vxgi.render_atomic, ResourceState::SHADER_RESOURCE_COMPUTE, ResourceState::UNORDERED_ACCESS),
-				GPUBarrier::Image(&vis.scene->vxgi.radiance[0], ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
-				GPUBarrier::Image(&vis.scene->vxgi.radiance[1], ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
-				GPUBarrier::Image(&vis.scene->vxgi.sdf[0], ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
-				GPUBarrier::Image(&vis.scene->vxgi.sdf[1], ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
-				GPUBarrier::Image(&vis.scene->vxgi.sdf_temp, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
-			};
-			device->Barrier(barriers, arraysize(barriers), cmd);
+			device->EventBegin("VXGI Pre Clear", cmd);
+			{
+				GPUBarrier barriers[] = {
+					GPUBarrier::Buffer(&vis.scene->vxgi.render_atomic, ResourceState::SHADER_RESOURCE_COMPUTE, ResourceState::UNORDERED_ACCESS),
+					GPUBarrier::Image(&vis.scene->vxgi.radiance[0], ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
+					GPUBarrier::Image(&vis.scene->vxgi.radiance[1], ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
+				};
+				device->Barrier(barriers, arraysize(barriers), cmd);
+			}
+			device->ClearUAV(&vis.scene->vxgi.radiance[0], 0, cmd);
+			device->ClearUAV(&vis.scene->vxgi.radiance[1], 0, cmd);
+			device->ClearUAV(&vis.scene->vxgi.render_atomic, 0, cmd);
+			vis.scene->vxgi.pre_clear = false;
+			if (vis.scene->vxgi.sdf[0].IsValid())
+			{
+				vis.scene->vxgi.sdf_clear = true;
+			}
+			{
+				GPUBarrier barriers[] = {
+					GPUBarrier::Buffer(&vis.scene->vxgi.render_atomic, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE_COMPUTE),
+					GPUBarrier::Image(&vis.scene->vxgi.radiance[0], ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
+					GPUBarrier::Image(&vis.scene->vxgi.radiance[1], ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
+				};
+				device->Barrier(barriers, arraysize(barriers), cmd);
+			}
+			device->EventEnd(cmd);
 		}
-		device->ClearUAV(&vis.scene->vxgi.radiance[0], 0, cmd);
-		device->ClearUAV(&vis.scene->vxgi.radiance[1], 0, cmd);
-		device->ClearUAV(&vis.scene->vxgi.sdf[0], 0, cmd);
-		device->ClearUAV(&vis.scene->vxgi.sdf[1], 0, cmd);
-		device->ClearUAV(&vis.scene->vxgi.sdf_temp, 0, cmd);
-		device->ClearUAV(&vis.scene->vxgi.render_atomic, 0, cmd);
-		vis.scene->vxgi.pre_clear = false;
+		if (vis.scene->vxgi.sdf_clear && vis.scene->vxgi.sdf[0].IsValid())
 		{
-			GPUBarrier barriers[] = {
-				GPUBarrier::Buffer(&vis.scene->vxgi.render_atomic, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE_COMPUTE),
-				GPUBarrier::Image(&vis.scene->vxgi.radiance[0], ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
-				GPUBarrier::Image(&vis.scene->vxgi.radiance[1], ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
-				GPUBarrier::Image(&vis.scene->vxgi.sdf[0], ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
-				GPUBarrier::Image(&vis.scene->vxgi.sdf[1], ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
-				GPUBarrier::Image(&vis.scene->vxgi.sdf_temp, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
-			};
-			device->Barrier(barriers, arraysize(barriers), cmd);
+			device->EventBegin("VXGI SDF Clear", cmd);
+			{
+				GPUBarrier barriers[] = {
+					GPUBarrier::Image(&vis.scene->vxgi.sdf[0], ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
+					GPUBarrier::Image(&vis.scene->vxgi.sdf[1], ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
+					GPUBarrier::Image(&vis.scene->vxgi.sdf_temp, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
+				};
+				device->Barrier(barriers, arraysize(barriers), cmd);
+			}
+			device->ClearUAV(&vis.scene->vxgi.sdf[0], 0, cmd);
+			device->ClearUAV(&vis.scene->vxgi.sdf[1], 0, cmd);
+			device->ClearUAV(&vis.scene->vxgi.sdf_temp, 0, cmd);
+			vis.scene->vxgi.sdf_clear = false;
+			{
+				GPUBarrier barriers[] = {
+					GPUBarrier::Image(&vis.scene->vxgi.sdf[0], ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
+					GPUBarrier::Image(&vis.scene->vxgi.sdf[1], ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
+					GPUBarrier::Image(&vis.scene->vxgi.sdf_temp, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
+				};
+				device->Barrier(barriers, arraysize(barriers), cmd);
+			}
+			device->EventEnd(cmd);
 		}
-		device->EventEnd(cmd);
 	}
 
 	device->EventEnd(cmd);
@@ -10418,25 +10441,44 @@ void VXGI_Voxelize(
 				GPUBarrier::Buffer(&scene.vxgi.render_atomic, ResourceState::SHADER_RESOURCE_COMPUTE, ResourceState::UNORDERED_ACCESS),
 				GPUBarrier::Image(&scene.vxgi.radiance[0], ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
 				GPUBarrier::Image(&scene.vxgi.radiance[1], ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
+			};
+			device->Barrier(barriers, arraysize(barriers), cmd);
+		}
+		device->ClearUAV(&scene.vxgi.radiance[0], 0, cmd);
+		device->ClearUAV(&scene.vxgi.radiance[1], 0, cmd);
+		device->ClearUAV(&scene.vxgi.render_atomic, 0, cmd);
+		scene.vxgi.pre_clear = false;
+		if (scene.vxgi.sdf[0].IsValid())
+		{
+			scene.vxgi.sdf_clear = true;
+		}
+		{
+			GPUBarrier barriers[] = {
+				GPUBarrier::Buffer(&scene.vxgi.render_atomic, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE_COMPUTE),
+				GPUBarrier::Image(&scene.vxgi.radiance[0], ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
+				GPUBarrier::Image(&scene.vxgi.radiance[1], ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
+			};
+			device->Barrier(barriers, arraysize(barriers), cmd);
+		}
+		device->EventEnd(cmd);
+	}
+	if (scene.vxgi.sdf_clear && scene.vxgi.sdf[0].IsValid())
+	{
+		device->EventBegin("SDF Clear", cmd);
+		{
+			GPUBarrier barriers[] = {
 				GPUBarrier::Image(&scene.vxgi.sdf[0], ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
 				GPUBarrier::Image(&scene.vxgi.sdf[1], ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
 				GPUBarrier::Image(&scene.vxgi.sdf_temp, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
 			};
 			device->Barrier(barriers, arraysize(barriers), cmd);
 		}
-		device->ClearUAV(&scene.vxgi.radiance[0], 0, cmd);
-		device->ClearUAV(&scene.vxgi.radiance[1], 0, cmd);
 		device->ClearUAV(&scene.vxgi.sdf[0], 0, cmd);
 		device->ClearUAV(&scene.vxgi.sdf[1], 0, cmd);
 		device->ClearUAV(&scene.vxgi.sdf_temp, 0, cmd);
-		device->ClearUAV(&scene.vxgi.render_atomic, 0, cmd);
-		scene.vxgi.pre_clear = false;
-
+		scene.vxgi.sdf_clear = false;
 		{
 			GPUBarrier barriers[] = {
-				GPUBarrier::Buffer(&scene.vxgi.render_atomic, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE_COMPUTE),
-				GPUBarrier::Image(&scene.vxgi.radiance[0], ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
-				GPUBarrier::Image(&scene.vxgi.radiance[1], ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
 				GPUBarrier::Image(&scene.vxgi.sdf[0], ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
 				GPUBarrier::Image(&scene.vxgi.sdf[1], ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
 				GPUBarrier::Image(&scene.vxgi.sdf_temp, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
@@ -10450,6 +10492,7 @@ void VXGI_Voxelize(
 	const Texture& radiance_write = scene.vxgi.GetRadianceWrite();
 	const Texture& sdf_read = scene.vxgi.GetSDFRead();
 	const Texture& sdf_write = scene.vxgi.GetSDFWrite();
+	const bool has_sdf = VXGI_REFLECTIONS_ENABLED && sdf_write.IsValid() && scene.vxgi.sdf_temp.IsValid();
 
 	if (radiance_write.IsValid())
 	{
@@ -10461,6 +10504,7 @@ void VXGI_Voxelize(
 		cb.clipmap.center = clipmap.center;
 		cb.clipmap.voxelSize = clipmap.voxelsize;
 		cb.has_objects = has_objects ? 1u : 0u;
+		cb.has_sdf = has_sdf ? 1u : 0u;
 		device->BindDynamicConstantBuffer(cb, CBSLOT_RENDERER_VOXELIZER, cmd);
 
 		if (has_objects)
@@ -10541,71 +10585,104 @@ void VXGI_Voxelize(
 
 		{
 			device->EventBegin("Temporal Blend Voxels", cmd);
+			if (has_sdf)
 			{
 				GPUBarrier barriers[] = {
 					GPUBarrier::Image(&radiance_write, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
 					GPUBarrier::Image(&sdf_write, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
+					GPUBarrier::Image(&scene.vxgi.sdf_temp, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
 				};
 				device->Barrier(barriers, arraysize(barriers), cmd);
+			}
+			else
+			{
+				device->Barrier(GPUBarrier::Image(&radiance_write, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS), cmd);
 			}
 
 			device->BindComputeShader(&shaders[CSTYPE_VXGI_TEMPORAL], cmd);
 			device->BindResource(&radiance_read, 0, cmd);
 			device->BindResource(&scene.vxgi.render_atomic, 1, cmd);
-			device->BindResource(&sdf_read, 2, cmd);
 			device->BindUAV(&radiance_write, 0, cmd);
-			device->BindUAV(&sdf_write, 1, cmd);
+			if (has_sdf)
+			{
+				device->BindResource(&sdf_read, 2, cmd);
+				device->BindUAV(&sdf_write, 1, cmd);
+				device->BindUAV(&scene.vxgi.sdf_temp, 2, cmd);
+			}
 
 			device->Dispatch(scene.vxgi.res / 8, scene.vxgi.res / 8, scene.vxgi.res / 8, cmd);
 
+			if (has_sdf && has_objects)
 			{
 				GPUBarrier barriers[] = {
-					GPUBarrier::Image(&sdf_write, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
 					GPUBarrier::Image(&radiance_write, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
+					GPUBarrier::Image(&scene.vxgi.sdf_temp, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
+					GPUBarrier::Memory(&sdf_write),
 				};
 				device->Barrier(barriers, arraysize(barriers), cmd);
+			}
+			else if (has_sdf)
+			{
+				GPUBarrier barriers[] = {
+					GPUBarrier::Image(&radiance_write, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
+					GPUBarrier::Image(&sdf_write, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
+					GPUBarrier::Image(&scene.vxgi.sdf_temp, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
+				};
+				device->Barrier(barriers, arraysize(barriers), cmd);
+			}
+			else
+			{
+				device->Barrier(GPUBarrier::Image(&radiance_write, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE), cmd);
 			}
 			device->EventEnd(cmd);
 		}
 
-		if (has_objects)
+		if (has_sdf && has_objects)
 		{
-			device->EventBegin("SDF Jump Flood", cmd);
-			device->Barrier(GPUBarrier::Image(&scene.vxgi.sdf_temp, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS), cmd);
+			device->EventBegin("SDF Distance Transform", cmd);
 			device->BindComputeShader(&shaders[CSTYPE_VXGI_SDF_JUMPFLOOD], cmd);
 
-			const Texture* _write = &scene.vxgi.sdf_temp;
-			const Texture* _read = &sdf_write;
+			const uint32_t res = scene.vxgi.res;
 
-			int passcount = (int)std::ceil(std::log2((float)scene.vxgi.res));
-			for (int i = 0; i < passcount; ++i)
+			// Pass 0 (X): sdf_temp -> sdf_write
 			{
-				float jump_size = std::pow(2.0f, float(passcount - i - 1));
-				device->PushConstants(&jump_size, sizeof(jump_size), cmd);
+				uint32_t axis = 0;
+				device->PushConstants(&axis, sizeof(axis), cmd);
+				device->BindResource(&scene.vxgi.sdf_temp, 0, cmd);
+				device->BindUAV(&sdf_write, 0, cmd);
+				device->Dispatch(1, res, res, cmd);
 
-				device->BindUAV(_write, 0, cmd);
-				device->BindResource(_read, 0, cmd);
-
-				device->Dispatch(scene.vxgi.res / 8, scene.vxgi.res / 8, scene.vxgi.res / 8, cmd);
-
-				if (i < (passcount - 1))
-				{
-					{
-						GPUBarrier barriers[] = {
-							GPUBarrier::Image(_write, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
-							GPUBarrier::Image(_read, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
-						};
-						device->Barrier(barriers, arraysize(barriers), cmd);
-					}
-					std::swap(_read, _write);
-				}
-			}
-
-			{
 				GPUBarrier barriers[] = {
-					GPUBarrier::Image(_write, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
+					GPUBarrier::Image(&sdf_write, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
+					GPUBarrier::Image(&scene.vxgi.sdf_temp, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
 				};
 				device->Barrier(barriers, arraysize(barriers), cmd);
+			}
+
+			// Pass 1 (Y): sdf_write -> sdf_temp
+			{
+				uint32_t axis = 1;
+				device->PushConstants(&axis, sizeof(axis), cmd);
+				device->BindResource(&sdf_write, 0, cmd);
+				device->BindUAV(&scene.vxgi.sdf_temp, 0, cmd);
+				device->Dispatch(res, 1, res, cmd);
+
+				GPUBarrier barriers[] = {
+					GPUBarrier::Image(&scene.vxgi.sdf_temp, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE),
+					GPUBarrier::Image(&sdf_write, ResourceState::SHADER_RESOURCE, ResourceState::UNORDERED_ACCESS),
+				};
+				device->Barrier(barriers, arraysize(barriers), cmd);
+			}
+
+			// Pass 2 (Z): sdf_temp -> sdf_write (finalized world-space Euclidean distance)
+			{
+				uint32_t axis = 2;
+				device->PushConstants(&axis, sizeof(axis), cmd);
+				device->BindResource(&scene.vxgi.sdf_temp, 0, cmd);
+				device->BindUAV(&sdf_write, 0, cmd);
+				device->Dispatch(res, res, 1, cmd);
+
+				device->Barrier(GPUBarrier::Image(&sdf_write, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE), cmd);
 			}
 
 			device->EventEnd(cmd);

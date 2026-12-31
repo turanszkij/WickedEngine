@@ -54,7 +54,8 @@ struct alignas(16) VoxelizerCB
 	int clipmap_index;
 	VoxelClipMap clipmap;
 	uint has_objects;
-	uint3 padding;
+	uint has_sdf;
+	uint2 padding;
 };
 CONSTANTBUFFER(g_xVoxelizer, VoxelizerCB, CBSLOT_RENDERER_VOXELIZER);
 

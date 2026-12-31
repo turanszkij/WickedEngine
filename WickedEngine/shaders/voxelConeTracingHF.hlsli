@@ -116,6 +116,39 @@ inline half4 ConeTrace(in Texture3D<half4> voxels, in float3 P, in float3 N, in 
 			continue;
 		}
 
+		const float voxelFullSize = clipmap.voxelSize * 2;
+		const float baseStepDist = diameter * stepSize;
+
+		[branch]
+		if (use_sdf && GetFrame().vxgi.texture_sdf >= 0)
+		{
+			// Half-texel clamp so we don't bleed across adjacent clipmaps in the stacked Y layout:
+			const float half_texel = 0.5 * GetFrame().vxgi.resolution_rcp;
+			float3 tc0 = clamp(tc, half_texel, 1 - half_texel);
+			tc0.y = (tc0.y + clipmap_index) * VXGI_CLIPMAP_COUNT_RCP;
+			float sdf = bindless_textures3D_half4[descriptor_index(GetFrame().vxgi.texture_sdf)].SampleLevel(sampler_linear_clamp, tc0, 0).r;
+
+			// Empty-space skipping: account for cone radius + 1-voxel trilinear support before skipping radiance fetches:
+			float safeSkipDist = sdf - (diameter * 0.5 + voxelFullSize);
+			if (safeSkipDist > 0)
+			{
+				// Clamp jump to the current clipmap box boundary so an empty fine clipmap cannot leap past geometry just outside in the next coarser clipmap:
+				float3 dirTC = coneDirection * float3(1, -1, 1); // world_to_clipmap flips Y
+				float3 clipExtent = (float3)GetFrame().vxgi.resolution * voxelFullSize;
+				float3 distToEdge = float3(
+					dirTC.x > 1e-5 ? (1.0 - tc.x) * clipExtent.x / dirTC.x : (dirTC.x < -1e-5 ? -tc.x * clipExtent.x / dirTC.x : 1e9),
+					dirTC.y > 1e-5 ? (1.0 - tc.y) * clipExtent.y / dirTC.y : (dirTC.y < -1e-5 ? -tc.y * clipExtent.y / dirTC.y : 1e9),
+					dirTC.z > 1e-5 ? (1.0 - tc.z) * clipExtent.z / dirTC.z : (dirTC.z < -1e-5 ? -tc.z * clipExtent.z / dirTC.z : 1e9)
+				);
+				float edgeDist = min(distToEdge.x, min(distToEdge.y, distToEdge.z)) + voxelFullSize * 0.5;
+				float jumpDist = max(baseStepDist, min(safeSkipDist, edgeDist));
+
+				dist += jumpDist;
+				step_dist = baseStepDist;
+				continue;
+			}
+		}
+
 		// sample first clipmap level:
 		half4 sam = SampleVoxelClipMap(voxels, p0, clipmap_index, step_dist, face_offsets, direction_weights, precomputed_direction);
 
@@ -130,18 +163,7 @@ inline half4 ConeTrace(in Texture3D<half4> voxels, in float3 P, in float3 N, in 
 		color += a * sam.rgb;
 		alpha += a * sam.a;
 
-		float stepSizeCurrent = stepSize;
-		[branch]
-		if (use_sdf)
-		{
-			// half texel correction is applied to avoid sampling over current clipmap:
-			const float half_texel = 0.5 * GetFrame().vxgi.resolution_rcp;
-			float3 tc0 = clamp(tc, half_texel, 1 - half_texel);
-			tc0.y = (tc0.y + clipmap_index) * VXGI_CLIPMAP_COUNT_RCP; // remap into clipmap
-			half sdf = bindless_textures3D_half4[descriptor_index(GetFrame().vxgi.texture_sdf)].SampleLevel(sampler_linear_clamp, tc0, 0).r;
-			stepSizeCurrent = max(stepSize, sdf - diameter);
-		}
-		step_dist = diameter * stepSizeCurrent;
+		step_dist = baseStepDist;
 
 		// step along ray:
 		dist += step_dist;

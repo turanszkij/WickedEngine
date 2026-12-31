@@ -230,6 +230,7 @@ namespace wi::scene
 			wi::graphics::Texture sdf[2];
 			wi::graphics::Texture sdf_temp;
 			mutable bool pre_clear = true;
+			mutable bool sdf_clear = true;
 
 			const wi::graphics::Texture& GetRadianceRead() const { return radiance[read_index]; }
 			const wi::graphics::Texture& GetRadianceWrite() const { return radiance[read_index ^ 1]; }
