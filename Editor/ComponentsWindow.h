@@ -1,4 +1,5 @@
 #pragma once
+#include <map>
 #include "MaterialWindow.h"
 #include "WeatherWindow.h"
 #include "ObjectWindow.h"
@@ -43,10 +44,35 @@ class ComponentsWindow : public wi::gui::Window
 public:
 	void Create(EditorComponent* editor);
 	void UpdateData(float dt);
+	void Render(const wi::Canvas& canvas, wi::graphics::CommandList cmd) const override;
+	std::map<std::pair<wi::ecs::Entity, std::string>, std::string> overrideFields;
+	std::vector<wi::gui::Widget*> prefabMarkers;
 
 	void ResizeLayout() override;
 
 	EditorComponent* editor = nullptr;
+	wi::ecs::Entity prefabRoot = wi::ecs::INVALID_ENTITY;
+	wi::gui::Label prefabInfo, prefabValues;
+	wi::gui::Button prefabPreview, prefabBack, prefabSave, prefabDiscard, prefabAutoSave;
+	wi::gui::ComboBox prefabTools, prefabTrail, prefabParameters;
+	wi::gui::TextInputField prefabValue;
+	wi::gui::Button prefabExpose, prefabBrowse, prefabInspect, prefabBase;
+	struct Parameter
+	{
+		wi::ecs::Entity id;
+		std::string field;
+		float value;
+		bool exposed;
+	};
+	std::vector<Parameter> parameters;
+	std::vector<std::string> prefabValueText;
+	std::string previewPath;
+	int64_t previewStamp = 0;
+	wi::gui::Button prefabOpen, prefabReload, prefabAuto, prefabApply, prefabRevert;
+	wi::gui::Button prefabVariant, prefabUnpack, prefabUnpackAll;
+	wi::gui::ComboBox prefabProperties;
+	std::vector<std::string> prefabPropertyIDs;
+
 	wi::gui::ComboBox newComponentCombo;
 	MaterialWindow materialWnd;
 	WeatherWindow weatherWnd;

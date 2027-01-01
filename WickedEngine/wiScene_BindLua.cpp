@@ -483,6 +483,102 @@ MetadataPreset = {
 }
 )";
 
+class Prefab_BindLua
+{
+	wi::scene::Prefab prefab;
+public:
+	inline static constexpr char className[] = "Prefab";
+	static Luna<Prefab_BindLua>::FunctionType methods[];
+	static Luna<Prefab_BindLua>::PropertyType properties[];
+	Prefab_BindLua(lua_State*) {}
+
+	int Load(lua_State* L)
+	{
+		wi::lua::SSetBool(L, prefab.Load(luaL_checkstring(L, 1)));
+		return 1;
+	}
+	int LoadAsync(lua_State* L)
+	{
+		prefab.LoadAsync(luaL_checkstring(L, 1));
+		return 0;
+	}
+	int IsLoading(lua_State* L)
+	{
+		wi::lua::SSetBool(L, prefab.IsLoading());
+		return 1;
+	}
+	int Wait(lua_State* L)
+	{
+		wi::lua::SSetBool(L, prefab.Wait());
+		return 1;
+	}
+	int Reload(lua_State* L)
+	{
+		wi::lua::SSetBool(L, prefab.Reload());
+		return 1;
+	}
+	int Instantiate(lua_State* L)
+	{
+		auto* target = Luna<Scene_BindLua>::lightcheck(L, 1);
+		auto* p = Luna<Vector_BindLua>::lightcheck(L, 2);
+		if (!target || !p)
+			return luaL_error(L, "Prefab:Instantiate expects a scene and a position vector");
+		wi::lua::SSetLongLong(L, prefab.Instantiate(*target->scene, { p->data.x, p->data.y, p->data.z }));
+		return 1;
+	}
+	int InstantiateBatch(lua_State* L)
+	{
+		auto* target = Luna<Scene_BindLua>::lightcheck(L, 1);
+		if (!target || !lua_istable(L, 2))
+			return luaL_error(L, "Prefab:InstantiateBatch expects a scene and an array of position vectors");
+		const size_t count = lua_rawlen(L, 2);
+		wi::vector<XMFLOAT3> positions;
+		positions.reserve(count);
+		for (size_t i = 1; i <= count; ++i)
+		{
+			lua_rawgeti(L, 2, (lua_Integer)i);
+			auto* p = Luna<Vector_BindLua>::lightcheck(L, -1);
+			if (!p)
+			{
+				lua_pop(L, 1);
+				wi::lua::SError(L, "Prefab:InstantiateBatch requires position vectors");
+				return 0;
+			}
+			positions.emplace_back(p->data.x, p->data.y, p->data.z);
+			lua_pop(L, 1);
+		}
+		auto ids = prefab.InstantiateBatch(*target->scene, positions, lua_gettop(L) < 3 || wi::lua::SGetBool(L, 3));
+		lua_createtable(L, (int)ids.size(), 0);
+		for (size_t i = 0; i < ids.size(); ++i)
+		{
+			wi::lua::SSetLongLong(L, ids[i]);
+			lua_rawseti(L, -2, (lua_Integer)i + 1);
+		}
+		return 1;
+	}
+	int DestroyInstance(lua_State* L)
+	{
+		auto* target = Luna<Scene_BindLua>::lightcheck(L, 1);
+		if (!target)
+			return luaL_error(L, "Prefab:DestroyInstance expects a scene and a root");
+		wi::lua::SSetBool(L, prefab.DestroyInstance(*target->scene, (Entity)luaL_checkinteger(L, 2)));
+		return 1;
+	}
+};
+
+Luna<Prefab_BindLua>::FunctionType Prefab_BindLua::methods[] = {
+	lunamethod(Prefab_BindLua, Load),
+	lunamethod(Prefab_BindLua, LoadAsync),
+	lunamethod(Prefab_BindLua, IsLoading),
+	lunamethod(Prefab_BindLua, Wait),
+	lunamethod(Prefab_BindLua, Reload),
+	lunamethod(Prefab_BindLua, Instantiate),
+	lunamethod(Prefab_BindLua, InstantiateBatch),
+	lunamethod(Prefab_BindLua, DestroyInstance),
+	{ nullptr, nullptr }
+};
+Luna<Prefab_BindLua>::PropertyType Prefab_BindLua::properties[] = { { nullptr, nullptr } };
+
 void Bind()
 {
 	static bool initialized = false;
@@ -502,6 +598,7 @@ void Bind()
 		wi::lua::RegisterFunc("SceneIntersectCapsule", SceneIntersectCapsule);
 
 		Luna<Scene_BindLua>::Register(L);
+		Luna<Prefab_BindLua>::Register(L);
 		Luna<RayIntersectionResult_BindLua>::Register(L);
 		Luna<SphereIntersectionResult_BindLua>::Register(L);
 		Luna<NameComponent_BindLua>::Register(L);

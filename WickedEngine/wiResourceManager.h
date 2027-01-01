@@ -142,7 +142,7 @@ namespace wi
 		};
 
 		void Serialize_READ(wi::Archive& archive, ResourceSerializer& resources);
-		void Serialize_WRITE(wi::Archive& archive, const wi::unordered_set<std::string>& resource_names);
+		void Serialize_WRITE(wi::Archive& archive, const wi::unordered_set<std::string>& resource_names, Mode embedding = GetMode());
 	}
 
 }

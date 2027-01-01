@@ -1547,6 +1547,8 @@ void EditorComponent::Load()
 
 	contentBrowserWnd.Create(this);
 	GetGUI().AddWidget(&contentBrowserWnd);
+	prefabLibrary.Create(this);
+	GetGUI().AddWidget(&prefabLibrary);
 
 	projectCreatorWnd.Create(this);
 	GetGUI().AddWidget(&projectCreatorWnd);
@@ -1654,9 +1656,31 @@ void EditorComponent::FixedUpdate()
 
 	renderPath->FixedUpdate();
 }
+// Share the surface pick and Y-up ground fallback with clipboard placement.
+static bool GetPlacementPosition(const Scene& scene, const Ray& ray, const PickResult& hovered, XMFLOAT3& position)
+{
+	const auto hit = scene.objects.Contains(hovered.entity) ? hovered :
+		wi::scene::Pick(ray, wi::enums::FILTER_OBJECT_ALL, ~0u, scene);
+	if (hit.entity != INVALID_ENTITY)
+	{
+		position = hit.position;
+		return true;
+	}
+	if (std::abs(ray.direction.y) <= FLT_EPSILON)
+		return false;
+	const float t = -ray.origin.y / ray.direction.y;
+	if (t <= 0)
+		return false;
+	XMStoreFloat3(&position, XMLoadFloat3(&ray.origin) + XMLoadFloat3(&ray.direction) * t);
+	position.y = 0;
+	return true;
+}
+
 void EditorComponent::Update(float dt)
 {
 	wi::profiler::range_id profrange = wi::profiler::BeginRangeCPU("Editor Update");
+	UpdatePrefabs(dt);
+	UpdatePrefabTools(dt);
 
 	main->canvas.scaling = float(guiScalingCombo.GetSelectedUserdata()) / 100.0f;
 
@@ -1796,7 +1820,11 @@ void EditorComponent::Update(float dt)
 	bool clear_selected = false;
 	if (CheckInput(EditorActions::DESELECT_ALL_ENTITIES))
 	{
-		if (!GetGUI().IsVisible())
+		if (!pendingPrefab.empty())
+		{
+			pendingPrefab.clear();
+		}
+		else if (!GetGUI().IsVisible())
 		{
 			// Exit cinema mode:
 			wi::renderer::SetToDrawDebugEnvProbes(cinema_mode_saved_debugEnvProbes);
@@ -1824,7 +1852,8 @@ void EditorComponent::Update(float dt)
 
 	if (!wi::backlog::isActive() && paintToolWnd.GetMode() == PaintToolWindow::MODE::MODE_DISABLED)
 	{
-		translator.Update(camera, currentMouse, *renderPath);
+		if (pendingPrefab.empty())
+			translator.Update(camera, currentMouse, *renderPath);
 	}
 
 	// Vehicle driving controls:
@@ -2046,6 +2075,21 @@ void EditorComponent::Update(float dt)
 			is_alt_down &&
 			mouse_in_viewport &&
 			wi::input::Press(wi::input::MOUSE_BUTTON_LEFT);
+
+		if (!pendingPrefab.empty())
+		{
+			if (mouse_in_viewport)
+			{
+				if (currentMouse.z != 0)
+					prefabYaw += currentMouse.z > 0 ? XM_PI / 12 : -XM_PI / 12;
+				currentMouse.z = 0;
+				if (wi::input::Press(wi::input::BUTTON('G'))) prefabGrid = !prefabGrid;
+				if (wi::input::Press(wi::input::BUTTON('B'))) prefabBounds = !prefabBounds;
+				if (wi::input::Press(wi::input::BUTTON('N'))) prefabAlign = !prefabAlign;
+			}
+			else if (prefabDragging && !wi::input::Down(wi::input::MOUSE_BUTTON_LEFT))
+				pendingPrefab.clear();
+		}
 
 		// After originalMouse is saved, currentMouse is remapped inside 3D viewport:
 		//	originalMouse shouldn't be remapped, because that will be used to reset mouse position
@@ -2987,7 +3031,14 @@ void EditorComponent::Update(float dt)
 		}
 
 		// Select...
-		if (leftmouse_select || selectAll || clear_selected)
+		if (!pendingPrefab.empty() && mouse_in_viewport)
+		{
+			const bool drop = prefabDragging && !wi::input::Down(wi::input::MOUSE_BUTTON_LEFT);
+			PreviewPrefab(pickRay, drop || (leftmouse_select && !prefabDragging));
+			if (drop)
+				prefabDragging = false;
+		}
+		else if (leftmouse_select || selectAll || clear_selected)
 		{
 			wi::Archive& archive = AdvanceHistory(true);
 			archive << HISTORYOP_SELECTION;
@@ -3183,38 +3234,8 @@ void EditorComponent::Update(float dt)
 			viewport3D_hitbox.intersects(XMFLOAT2(wi::input::GetPointer().x, wi::input::GetPointer().y)) &&
 			clipboard.IsOpen() && clipboard.GetSize() > 0)
 		{
-			XMFLOAT3 place_position = hovered.position;
-			bool has_place_position = (hovered.entity != INVALID_ENTITY && scene.objects.Contains(hovered.entity));
-			if (!has_place_position)
-			{
-				// Try picking scene objects directly (in case a non-object icon was hovered):
-				wi::scene::PickResult surface_pick = wi::scene::Pick(pickRay, wi::enums::FILTER_OBJECT_ALL, ~0u, scene);
-				if (surface_pick.entity != INVALID_ENTITY)
-				{
-					place_position = surface_pick.position;
-					has_place_position = true;
-				}
-				else
-				{
-					// Fallback to floor plane at origin (0, 0, 0), Y-up:
-					const XMVECTOR rayOrigin = XMLoadFloat3(&pickRay.origin);
-					const XMVECTOR rayDir = XMVector3Normalize(XMLoadFloat3(&pickRay.direction));
-					const float oy = XMVectorGetY(rayOrigin);
-					const float dy = XMVectorGetY(rayDir);
-					if (std::abs(dy) > FLT_EPSILON)
-					{
-						const float t = -oy / dy;
-						if (t > 0.0f)
-						{
-							XMStoreFloat3(&place_position, rayOrigin + rayDir * t);
-							place_position.y = 0.0f;
-							has_place_position = true;
-						}
-					}
-				}
-			}
-
-			if (has_place_position)
+			XMFLOAT3 place_position;
+			if (GetPlacementPosition(scene, pickRay, hovered, place_position))
 			{
 				const bool full_copy = wi::input::Down(wi::input::KEYBOARD_BUTTON_ALT) || wi::input::Down(wi::input::KEYBOARD_BUTTON_ALTGR);
 				wi::vector<Entity> addedEntities;
@@ -5239,6 +5260,22 @@ void EditorComponent::Compose(CommandList cmd) const
 
 	RenderPath2D::Compose(cmd);
 
+	if (!pendingPrefab.empty() && GetGUI().IsVisible())
+	{
+		wi::font::Params hint;
+		hint.position = XMFLOAT3(PhysicalToLogical(viewport3D.top_left_x + viewport3D.width * 0.5f),
+			PhysicalToLogical(viewport3D.top_left_y) + 35, 0);
+		hint.h_align = wi::font::WIFALIGN_CENTER;
+		hint.size = 18;
+		hint.shadowColor = wi::Color::Black();
+		if (colorspace != ColorSpace::SRGB)
+			hint.enableLinearOutputMapping();
+		const std::string label = ICON_FA_CUBE "  " + wi::helper::GetFileNameFromPath(pendingPrefab) +
+			"   |   Wheel: rotate    Shift: repeat    Esc: cancel\nG: grid " + (prefabGrid ? "on" : "off") +
+			"    B: bounds " + (prefabBounds ? "on" : "off") + "    N: align " + (prefabAlign ? "on" : "off");
+		wi::font::Draw(label, hint, cmd);
+	}
+
 	if (save_text_alpha > 0)
 	{
 		wi::font::Params params;
@@ -6032,6 +6069,34 @@ void EditorComponent::RegisterRecentlyUsed(std::string filename)
 	contentBrowserWnd.RefreshContent();
 }
 
+void EditorComponent::DropFile(const std::string& filename)
+{
+	if (!IsPrefabFile(filename))
+	{
+		Open(filename);
+		return;
+	}
+	if (main->IsScriptReplacement())
+		return;
+
+	// A native drop has already released the mouse. Use the same linked
+	// placement and undo path as a drag from the Content Browser.
+	wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, filename](uint64_t) {
+		if (scenes.empty() || !renderPath)
+			return;
+		RegisterRecentlyUsed(filename);
+		BeginPrefabPlacement(filename, false);
+		if (pendingPrefab != filename)
+			return;
+		const auto pointer = wi::input::GetPointer();
+		if (!viewport3D_hitbox.intersects(XMFLOAT2(pointer.x, pointer.y)))
+			return; // Keep placement armed until a viewport click.
+		const long x = (long)(pointer.x - renderPath->PhysicalToLogical((uint32_t)viewport3D.top_left_x));
+		const long y = (long)(pointer.y - renderPath->PhysicalToLogical((uint32_t)viewport3D.top_left_y));
+		PreviewPrefab(wi::renderer::GetPickRay(x, y, *renderPath, GetCurrentEditorScene().camera), true);
+	});
+}
+
 void EditorComponent::Open(std::string filename)
 {
 	if (main->IsScriptReplacement())
@@ -6160,6 +6225,8 @@ void EditorComponent::Open(std::string filename)
 				target_editorscene.path = filename;
 			}
 
+			if (IsPrefabFile(filename))
+				PreparePrefab(*scene, filename);
 			target_scene.Merge(*scene);
 
 			// Place the imported model in front of the camera:
@@ -6232,6 +6299,8 @@ void EditorComponent::Save(const std::string& filename)
 		SetAndClearFlagOnExit(bool& flag) : flag(flag) { flag = true; }
 		~SetAndClearFlagOnExit() { flag = false; }
 	} scoped(save_in_progress);
+	if (IsPrefabFile(filename) && (!PreparePrefab(GetCurrentScene(), filename) || !BackupPrefabFile(filename)))
+		return;
 
 	const std::string extension = wi::helper::toUpper(wi::helper::GetExtensionFromFileName(filename));
 
@@ -6264,41 +6333,16 @@ void EditorComponent::Save(const std::string& filename)
 				Scene& currentScene = GetCurrentScene();
 				currentScene.Update(0);
 
-				// Create dedicated thumbnail renderpath with fixed dimensions
-				wi::RenderPath3D thumbnailRenderPath;
-				thumbnailRenderPath.width = 512;
-				thumbnailRenderPath.height = 256;
-				thumbnailRenderPath.scene = &currentScene;
-
-				Texture thumbnailScreenshot;
-
-				// Setup camera for single root entity scene thumbnail
-				if (SetupThumbnailCamera(thumbnailRenderPath))
-				{
-					// Render the thumbnail
-					thumbnailRenderPath.PreUpdate();
-					thumbnailRenderPath.Update(0);
-					thumbnailRenderPath.PostUpdate();
-					thumbnailRenderPath.PreRender();
-					thumbnailRenderPath.Render();
-					thumbnailScreenshot = CreateThumbnail(*thumbnailRenderPath.GetLastPostprocessRT(), 256, 128);
-				}
-				else
-				{
+				auto thumbnailScreenshot = RenderPrefabThumbnail(currentScene, IsPrefabFile(filename));
+				if (!thumbnailScreenshot.IsValid())
 					thumbnailScreenshot = CreateThumbnail(*renderPath->GetLastPostprocessRT(), 256, 128);
-				}
-
-				thumbnailRenderPath.DeleteGPUResources();
-
 				archive.SetThumbnailAndResetPos(thumbnailScreenshot);
 			}
 
 			Scene& scene = GetCurrentScene();
 
 			wi::resourcemanager::Mode embed_mode = (wi::resourcemanager::Mode)generalWnd.saveModeComboBox.GetItemUserData(generalWnd.saveModeComboBox.GetSelected());
-			wi::resourcemanager::SetMode(embed_mode);
-
-			scene.Serialize(archive);
+			scene.Serialize(archive, IsPrefabFile(filename) ? wi::resourcemanager::Mode::EMBED_FILE_DATA : embed_mode);
 
 			if (dump_to_header)
 			{
@@ -6320,6 +6364,7 @@ void EditorComponent::Save(const std::string& filename)
 		ExportModel_GLTF(filename, GetCurrentScene());
 	}
 
+	GetCurrentEditorScene().prefabEditStamp = 0;
 	GetCurrentEditorScene().path = filename;
 	GetCurrentEditorScene().has_unsaved_changes = false;
 	RefreshSceneList();
@@ -6327,6 +6372,192 @@ void EditorComponent::Save(const std::string& filename)
 	RegisterRecentlyUsed(filename);
 
 	PostSaveText("Scene saved: ", GetCurrentEditorScene().path);
+}
+
+// Prefabs are ordinary scene archives with a single placement root. Each load
+// gets a fresh entity remap, including the shared meshes and materials.
+bool EditorComponent::SavePrefab(const std::string& filename, const wi::vector<Entity>& selection)
+{
+	Scene& scene = GetCurrentScene();
+	wi::unordered_set<Entity> selected;
+	for (Entity id : selection)
+	{
+		if (scene.transforms.Contains(id))
+			selected.insert(id);
+	}
+
+	wi::vector<Entity> roots;
+	XMVECTOR pivot = XMVectorZero();
+	for (Entity id : selected)
+	{
+		auto* parent = scene.hierarchy.GetComponent(id);
+		while (parent && !selected.count(parent->parentID))
+			parent = scene.hierarchy.GetComponent(parent->parentID);
+		if (parent)
+			continue;
+		roots.push_back(id);
+		pivot += scene.transforms.GetComponent(id)->GetPositionV();
+	}
+	if (roots.empty())
+	{
+		PostSaveText("Select at least one transform to create a prefab.");
+		return false;
+	}
+	pivot /= float(roots.size());
+
+	// Keep IDs only in the isolated staging scene so external dependencies
+	// can be looked up by their original IDs without changing the open scene.
+	Scene prefab;
+	wi::Archive buffer;
+	EntitySerializer writer;
+	for (Entity id : roots)
+		scene.Entity_Serialize(buffer, writer, id);
+	buffer.SetReadModeAndResetPos(true);
+	EntitySerializer reader;
+	reader.allow_remap = false;
+	for (size_t i = 0; i < roots.size(); ++i)
+		prefab.Entity_Serialize(buffer, reader);
+
+	const Entity root = prefab.Entity_CreateTransform(wi::helper::RemoveExtension(
+		wi::helper::RemoveExtension(wi::helper::GetFileNameFromPath(filename))));
+	for (Entity id : roots)
+	{
+		auto& transform = *prefab.transforms.GetComponent(id);
+		if (prefab.hierarchy.Contains(id))
+		{
+			XMVECTOR scale, rotation, position;
+			if (!XMMatrixDecompose(&scale, &rotation, &position, scene.transforms.GetComponent(id)->GetWorldMatrix()))
+			{
+				PostSaveText("Cannot export a sheared transform. Select its parent instead.");
+				return false;
+			}
+			prefab.hierarchy.Remove(id);
+			XMStoreFloat3(&transform.translation_local, position);
+			XMStoreFloat4(&transform.rotation_local, rotation);
+			XMStoreFloat3(&transform.scale_local, scale);
+		}
+		transform.Translate(XMVectorNegate(pivot));
+		transform.UpdateTransform();
+		prefab.Component_Attach(id, root, true);
+	}
+
+	// Copy just the asset components. A mesh owner can itself be an unrelated
+	// visible object in the source scene. Parent dependencies for recursive undo.
+	auto attachAsset = [&](Entity id) {
+		if (!prefab.names.Contains(id))
+		{
+			if (const auto* name = scene.names.GetComponent(id))
+				prefab.names.Create(id) = name->name;
+		}
+		if (!prefab.hierarchy.Contains(id))
+			prefab.Component_Attach(id, root, true);
+	};
+	for (size_t i = 0; i < prefab.objects.GetCount(); ++i)
+	{
+		Entity id = prefab.objects[i].meshID;
+		if (id == INVALID_ENTITY || prefab.meshes.Contains(id))
+			continue;
+		const auto* mesh = scene.meshes.GetComponent(id);
+		if (!mesh)
+		{
+			PostSaveText("Missing prefab mesh.");
+			return false;
+		}
+		prefab.meshes.Create(id) = *mesh;
+		attachAsset(id);
+	}
+	for (size_t i = 0; i < prefab.meshes.GetCount(); ++i)
+	{
+		const auto& mesh = prefab.meshes[i];
+		if (mesh.IsSkinned())
+		{
+			const auto* armature = prefab.armatures.GetComponent(mesh.armatureID);
+			if (!armature || std::any_of(armature->boneCollection.begin(), armature->boneCollection.end(),
+				[&](Entity bone) { return !prefab.transforms.Contains(bone); }))
+			{
+				PostSaveText("Select the armature and bones with the skinned mesh.");
+				return false;
+			}
+		}
+		for (const auto& subset : mesh.subsets)
+		{
+			Entity id = subset.materialID;
+			if (id == INVALID_ENTITY || prefab.materials.Contains(id))
+				continue;
+			const auto* material = scene.materials.GetComponent(id);
+			if (!material)
+			{
+				PostSaveText("Missing prefab material.");
+				return false;
+			}
+			prefab.materials.Create(id) = *material;
+			attachAsset(id);
+		}
+	}
+
+	if (!PreparePrefab(prefab, filename))
+		return false;
+
+	if (!BackupPrefabFile(filename))
+		return false;
+	wi::Archive output(filename, false);
+	prefab.Update(0);
+	auto thumbnail = RenderPrefabThumbnail(prefab);
+	if (thumbnail.IsValid())
+		output.SetThumbnailAndResetPos(thumbnail);
+	// Imported assets can contain textures with no standalone file on disk.
+	prefab.Serialize(output, wi::resourcemanager::Mode::EMBED_FILE_DATA);
+	const bool saved = output.SaveFile(filename);
+	output.SetReadModeAndResetPos(true); // SaveFile already wrote the archive.
+	if (!saved)
+	{
+		PostSaveText("Failed to write prefab: ", filename);
+		return false;
+	}
+	RegisterRecentlyUsed(filename);
+	PostSaveText("Prefab saved: ", wi::helper::GetFileNameFromPath(filename));
+	return true;
+}
+
+void EditorComponent::SavePrefabAs()
+{
+	const uint64_t sceneID = GetCurrentEditorScene().id;
+	wi::vector<Entity> selection;
+	for (const auto& pick : translator.selected)
+		selection.push_back(pick.entity);
+	if (selection.empty())
+	{
+		PostSaveText("Select an object first.");
+		return;
+	}
+
+	wi::helper::FileDialogParams params;
+	params.type = wi::helper::FileDialogParams::SAVE;
+	params.description = "Wicked prefab (*.prefab.wiscene)";
+	params.extensions.push_back("wiscene");
+	wi::helper::FileDialog(params, [this, sceneID, selection](const std::string& path) {
+		wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, sceneID, selection, path](uint64_t) {
+			if (GetCurrentEditorScene().id != sceneID || path.empty())
+				return;
+			std::string filename = path;
+			if (wi::helper::toUpper(wi::helper::GetExtensionFromFileName(filename)) != "WISCENE")
+				filename += ".wiscene";
+			if (!IsPrefabFile(filename))
+				filename = wi::helper::RemoveExtension(filename) + ".prefab.wiscene";
+			if (filename != path && wi::helper::FileExists(filename))
+			{
+				PostSaveText("File exists. Select the exact filename to replace it: ", filename);
+				return;
+			}
+			SavePrefab(filename, selection);
+		});
+	});
+}
+
+bool EditorComponent::IsPrefabFile(const std::string& path)
+{
+	const std::string suffix = ".PREFAB.WISCENE";
+	return path.size() > suffix.size() && wi::helper::toUpper(path.substr(path.size() - suffix.size())) == suffix;
 }
 
 void EditorComponent::SaveAs()
@@ -6459,30 +6690,24 @@ Texture EditorComponent::CreateThumbnail(Texture texture, uint32_t target_width,
 	return thumbnail;
 }
 
-bool EditorComponent::SetupThumbnailCamera(wi::RenderPath3D& thumbnailRenderPath)
+bool EditorComponent::SetupThumbnailCamera(wi::RenderPath3D& thumbnailRenderPath, bool requireSingleRoot, float yaw, float zoom)
 {
-	Scene& scene = GetCurrentScene();
+	Scene& scene = *thumbnailRenderPath.scene;
 
-	// Check if scene has exactly one root entity
-	wi::unordered_set<Entity> all_entities;
-	scene.FindAllEntities(all_entities);
-
-	Entity root_entity = INVALID_ENTITY;
-	for (Entity entity : all_entities)
+	if (requireSingleRoot)
 	{
-		const HierarchyComponent* hierarchy_component = scene.hierarchy.GetComponent(entity);
-		if (hierarchy_component == nullptr || hierarchy_component->parentID == INVALID_ENTITY)
+		wi::unordered_set<Entity> entities;
+		scene.FindAllEntities(entities);
+		size_t roots = 0;
+		for (Entity entity : entities)
 		{
-			if (root_entity != INVALID_ENTITY)
-			{
-				return false; // More than one root entity found
-			}
-			root_entity = entity;
+			const auto* parent = scene.hierarchy.GetComponent(entity);
+			if ((!parent || parent->parentID == INVALID_ENTITY) && ++roots > 1)
+				return false;
 		}
+		if (roots != 1)
+			return false;
 	}
-
-	if (root_entity == INVALID_ENTITY)
-		return false;
 
 	AABB combined_bounds;
 	bool has_bounds = false;
@@ -6503,11 +6728,8 @@ bool EditorComponent::SetupThumbnailCamera(wi::RenderPath3D& thumbnailRenderPath
 		}
 	};
 
-	add_entity_bounds(root_entity);
-
-	scene.ForEachChild(root_entity, [&](const Entity child) {
-		add_entity_bounds(child);
-	});
+	for (size_t i = 0; i < scene.objects.GetCount(); ++i)
+		add_entity_bounds(scene.objects.GetEntity(i));
 
 	// Only adjust camera if we have valid bounds
 	if (!has_bounds || combined_bounds.getArea() <= 0)
@@ -6516,9 +6738,9 @@ bool EditorComponent::SetupThumbnailCamera(wi::RenderPath3D& thumbnailRenderPath
 	// Create temp camera for thumbnail
 	XMFLOAT3 bounds_center = combined_bounds.getCenter();
 	float bounds_radius = combined_bounds.getRadius();
-	float camera_distance = bounds_radius * 2.0f; // Distance multiplier for framing
+	float camera_distance = bounds_radius * 2.0f / zoom; // Distance multiplier for framing
 
-	float horizontal_angle = wi::math::DegreesToRadians(-50.0f);
+	float horizontal_angle = wi::math::DegreesToRadians(-50.0f) + yaw;
 	float elevation_angle = wi::math::DegreesToRadians(20.0f);
 	float horizontal_distance = camera_distance * std::cos(elevation_angle);
 	float vertical_offset = camera_distance * std::sin(elevation_angle);
@@ -6552,6 +6774,50 @@ bool EditorComponent::SetupThumbnailCamera(wi::RenderPath3D& thumbnailRenderPath
 	thumbnailRenderPath.camera = &thumbnail_saved_camera;
 
 	return true;
+}
+
+Texture EditorComponent::RenderPrefabThumbnail(Scene& scene, bool isolate, float yaw, float zoom)
+{
+	// A newly deserialized scene has no GPU geometry allocations until a
+	// nonzero update. Build a render-only snapshot so thumbnail creation
+	// cannot execute scripts or advance the source simulation.
+	std::unique_ptr<Scene> isolated;
+	if (isolate)
+	{
+		isolated = std::make_unique<Scene>();
+		isolated->transforms.Copy(scene.transforms);
+		isolated->hierarchy.Copy(scene.hierarchy);
+		isolated->layers.Copy(scene.layers);
+		isolated->meshes.Copy(scene.meshes);
+		isolated->objects.Copy(scene.objects);
+		isolated->materials.Copy(scene.materials);
+		isolated->armatures.Copy(scene.armatures);
+		isolated->Update(0.001f);
+	}
+	wi::RenderPath3D preview;
+	preview.width = 512;
+	preview.height = 256;
+	preview.scene = isolated ? isolated.get() : &scene;
+	if (!SetupThumbnailCamera(preview, !isolate, yaw, zoom))
+		return {};
+	const bool grid = wi::renderer::GetToDrawGridHelper();
+	wi::renderer::SetToDrawGridHelper(false);
+	if (isolated)
+	{
+		auto& studio = isolated->weathers.Create(wi::ecs::CreateEntity());
+		studio.ambient = XMFLOAT3(0.75f, 0.75f, 0.75f);
+		studio.horizon = studio.zenith = XMFLOAT3(0.04f, 0.05f, 0.08f);
+	}
+	preview.setOcclusionCullingEnabled(false);
+	preview.PreUpdate();
+	preview.Update(isolated ? 1.0f / 60.0f : 0);
+	preview.PostUpdate();
+	preview.PreRender();
+	preview.Render();
+	auto result = CreateThumbnail(*preview.GetLastPostprocessRT(), 256, 128);
+	preview.DeleteGPUResources();
+	wi::renderer::SetToDrawGridHelper(grid);
+	return result;
 }
 
 void EditorComponent::PostSaveText(const std::string& message, const std::string& filename, float time_seconds)
@@ -7221,6 +7487,7 @@ void EditorComponent::StopInteractions()
 
 void EditorComponent::SetCurrentScene(int index)
 {
+	pendingPrefab.clear();
 	StopInteractions();
 	current_scene = index;
 	this->renderPath->scene = &scenes[current_scene].get()->scene;
@@ -7339,6 +7606,9 @@ void EditorComponent::RefreshSceneList()
 
 			componentsWnd.RefreshEntityTree();
 			ResetHistory();
+			scenes[i]->prefabBreadcrumbs.clear();
+			scenes[i]->prefabAutoSave = false;
+			scenes[i]->prefabEditStamp = 0;
 			scenes[i]->path.clear();
 			scenes[i]->untitled_camera_reset_once = false;
 
@@ -7423,9 +7693,14 @@ bool EditorComponent::CheckUnsavedChanges(int scene_index)
 		}
 		else
 		{
-			// Save to existing path
+			// A failed prefab validation must leave the unsaved tab open.
+			const int previous = current_scene;
+			if (scene_index != previous)
+				SetCurrentScene(scene_index);
 			Save(editorscene.path);
-			return true;
+			if (scene_index != previous)
+				SetCurrentScene(previous);
+			return !editorscene.has_unsaved_changes;
 		}
 	}
 	else if (result == wi::helper::MessageBoxResult::No)

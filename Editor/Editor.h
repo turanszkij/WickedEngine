@@ -1,9 +1,11 @@
 #pragma once
 #include "Translator.h"
+#include <map>
 #include "wiScene_BindLua.h"
 #include "ComponentsWindow.h"
 #include "ProfilerWindow.h"
 #include "ContentBrowserWindow.h"
+#include "PrefabLibrary.h"
 #include "ProjectCreatorWindow.h"
 #include "ThemeEditorWindow.h"
 #include "GraphicsWindow.h"
@@ -69,6 +71,7 @@ public:
 	ComponentsWindow componentsWnd;
 	ProfilerWindow profilerWnd;
 	ContentBrowserWindow contentBrowserWnd;
+	PrefabLibraryWindow prefabLibrary;
 	ProjectCreatorWindow projectCreatorWnd;
 	ThemeEditorWindow themeEditorWnd;
 	wi::gui::Window topmenuWnd;
@@ -209,13 +212,54 @@ public:
 	void RegisterRecentlyUsed(std::string filename);
 
 	void Open(std::string filename);
+	void DropFile(const std::string& filename);
 	void Save(const std::string& filename);
 	void SaveAs();
+	static bool IsPrefabFile(const std::string& path);
+	bool SavePrefab(const std::string& filename, const wi::vector<wi::ecs::Entity>& selection);
+	void SavePrefabAs();
+	wi::ecs::Entity PlacePrefab(const std::string& filename, const XMFLOAT3& position, const XMFLOAT4* rotation = nullptr);
+	void BeginPrefabPlacement(const std::string& file, bool dragging);
+	void PreviewPrefab(const wi::primitive::Ray& ray, bool commit);
+	bool prefabGrid = false;
+	bool prefabBounds = false;
+	bool prefabAlign = false;
+	bool prefabDragging = false;
+	float prefabYaw = 0;
+	std::string pendingPrefab;
+	enum class PrefabAction { Refresh, Reload, Revert, Apply, Unpack, UnpackAll, ToggleAuto, Open, Variant, Restore, Relink, Replace, SelectAll, Locate, Dependencies };
+	void PreloadPrefab(const std::string& filename);
+	struct PrefabCacheEntry;
+	std::map<std::string, std::shared_ptr<PrefabCacheEntry>> prefabCache;
+	bool ReplacePrefabs(const wi::vector<wi::ecs::Entity>& roots, const std::string& file, bool preserve = true);
+	void ChooseReplacement(wi::ecs::Entity root, bool relink);
+	bool BackupPrefabFile(const std::string& path);
+	void ShowPrefabDependencies(wi::ecs::Entity root);
+	void SelectPrefabInstances(wi::ecs::Entity root);
+	void OpenPrefabSource(const std::string& filename);
+	void UpdatePrefabTools(float dt);
+	void UpdatePrefabParameters();
+	bool SetPrefabParameter(wi::ecs::Entity id, const std::string& field, float value, bool toggleExposure = false);
+	wi::graphics::Texture RenderPrefabThumbnail(wi::scene::Scene& scene, bool isolate = true, float yaw = 0, float zoom = 1);
+	wi::ecs::Entity PrefabRoot(wi::ecs::Entity entity) const;
+	bool EditPrefab(wi::ecs::Entity root, PrefabAction action, const std::string& property = "", const std::string& variant = "");
+	void UpdatePrefabs(float dt);
+	wi::Color GetPrefabColor(wi::ecs::Entity root) const;
+	void SaveVariantAs(wi::ecs::Entity root);
+	bool PreparePrefab(wi::scene::Scene& scene, const std::string& filename);
+	float prefabTimer = 0;
+	struct PrefabWatch
+	{
+		std::string source;
+		std::map<std::string, int64_t> files;
+		std::string error;
+	};
+
 	bool deleting = false;
 	bool save_in_progress = false;
 
 	wi::graphics::Texture CreateThumbnail(wi::graphics::Texture texture, uint32_t target_width, uint32_t target_height, bool mipmaps = false) const;
-	bool SetupThumbnailCamera(wi::RenderPath3D& thumbnailRenderPath);
+	bool SetupThumbnailCamera(wi::RenderPath3D& thumbnailRenderPath, bool requireSingleRoot, float yaw, float zoom);
 	wi::scene::CameraComponent thumbnail_saved_camera;
 
 	std::string save_text_message = "";
@@ -235,6 +279,12 @@ public:
 	{
 		uint64_t id = 0; // unique ID for scene tabs
 		std::string path;
+		std::map<wi::ecs::Entity, PrefabWatch> prefabWatches;
+		std::vector<uint64_t> prefabBreadcrumbs;
+		int64_t prefabEditStamp = 0;
+		float prefabSaveDelay = 0;
+		int prefabEditHistory = -1;
+		bool prefabAutoSave = false;
 		wi::scene::Scene scene;
 		XMFLOAT3 cam_move = {};
 		wi::scene::CameraComponent camera;

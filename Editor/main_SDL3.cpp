@@ -78,7 +78,7 @@ int sdl_loop()
 					}
 					break;
 				case SDL_EVENT_DROP_FILE:
-					editor.renderComponent.Open(event.drop.data);
+					editor.renderComponent.DropFile(event.drop.data);
 					editor.is_window_active = true;
 					break;
 				default:

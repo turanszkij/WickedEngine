@@ -24,6 +24,7 @@
 		1E50AFD02FD044D5000EE545 /* ComponentsWindow.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1E73E6582F0510A90090D1DA /* ComponentsWindow.cpp */; };
 		1E50AFD12FD044D5000EE545 /* ConstraintWindow.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1E73E65B2F0510A90090D1DA /* ConstraintWindow.cpp */; };
 		1E50AFD22FD044D5000EE545 /* ContentBrowserWindow.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1E73E65D2F0510A90090D1DA /* ContentBrowserWindow.cpp */; };
+		D1FEAD001000000000000001 /* Prefab.cpp in Sources */ = {isa = PBXBuildFile; fileRef = D1FEAD001000000000000003 /* Prefab.cpp */; };
 		1E50AFD32FD044D5000EE545 /* DecalWindow.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1E73E65F2F0510A90090D1DA /* DecalWindow.cpp */; };
 		1E50AFD42FD044D5000EE545 /* DummyVisualizer.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1E73E6682F0510A90090D1DA /* DummyVisualizer.cpp */; };
 		1E50AFD52FD044D5000EE545 /* Editor.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1E73E66A2F0510A90090D1DA /* Editor.cpp */; };
@@ -114,6 +115,7 @@
 		1E73E7012F0510A90090D1DA /* MetadataWindow.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1E73E6A12F0510A90090D1DA /* MetadataWindow.cpp */; };
 		1E73E7022F0510A90090D1DA /* ThemeEditorWindow.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1E73E6C62F0510A90090D1DA /* ThemeEditorWindow.cpp */; };
 		1E73E7032F0510A90090D1DA /* ContentBrowserWindow.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1E73E65D2F0510A90090D1DA /* ContentBrowserWindow.cpp */; };
+		D1FEAD001000000000000002 /* Prefab.cpp in Sources */ = {isa = PBXBuildFile; fileRef = D1FEAD001000000000000003 /* Prefab.cpp */; };
 		1E73E7042F0510A90090D1DA /* ProjectCreatorWindow.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1E73E6AF2F0510A90090D1DA /* ProjectCreatorWindow.cpp */; };
 		1E73E7052F0510A90090D1DA /* MeshWindow.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1E73E69F2F0510A90090D1DA /* MeshWindow.cpp */; };
 		1E73E7062F0510A90090D1DA /* SplineWindow.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1E73E6B92F0510A90090D1DA /* SplineWindow.cpp */; };
@@ -190,6 +192,7 @@
 		1E73E65B2F0510A90090D1DA /* ConstraintWindow.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = ConstraintWindow.cpp; sourceTree = "<group>"; };
 		1E73E65C2F0510A90090D1DA /* ContentBrowserWindow.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ContentBrowserWindow.h; sourceTree = "<group>"; };
 		1E73E65D2F0510A90090D1DA /* ContentBrowserWindow.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = ContentBrowserWindow.cpp; sourceTree = "<group>"; };
+		D1FEAD001000000000000003 /* Prefab.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = Prefab.cpp; sourceTree = "<group>"; };
 		1E73E65E2F0510A90090D1DA /* DecalWindow.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = DecalWindow.h; sourceTree = "<group>"; };
 		1E73E65F2F0510A90090D1DA /* DecalWindow.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = DecalWindow.cpp; sourceTree = "<group>"; };
 		1E73E6602F0510A90090D1DA /* dummy_direction.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = dummy_direction.h; sourceTree = "<group>"; };
@@ -372,6 +375,7 @@
 				1E73E65B2F0510A90090D1DA /* ConstraintWindow.cpp */,
 				1E73E65C2F0510A90090D1DA /* ContentBrowserWindow.h */,
 				1E73E65D2F0510A90090D1DA /* ContentBrowserWindow.cpp */,
+				D1FEAD001000000000000003 /* Prefab.cpp */,
 				1E73E65E2F0510A90090D1DA /* DecalWindow.h */,
 				1E73E65F2F0510A90090D1DA /* DecalWindow.cpp */,
 				1E73E6602F0510A90090D1DA /* dummy_direction.h */,
@@ -671,6 +675,7 @@
 				1E50AFD02FD044D5000EE545 /* ComponentsWindow.cpp in Sources */,
 				1E50AFD12FD044D5000EE545 /* ConstraintWindow.cpp in Sources */,
 				1E50AFD22FD044D5000EE545 /* ContentBrowserWindow.cpp in Sources */,
+				D1FEAD001000000000000001 /* Prefab.cpp in Sources */,
 				1E50AFD32FD044D5000EE545 /* DecalWindow.cpp in Sources */,
 				1E50AFD42FD044D5000EE545 /* DummyVisualizer.cpp in Sources */,
 				1E50AFD52FD044D5000EE545 /* Editor.cpp in Sources */,
@@ -769,6 +774,7 @@
 				1E73E7012F0510A90090D1DA /* MetadataWindow.cpp in Sources */,
 				1E73E7022F0510A90090D1DA /* ThemeEditorWindow.cpp in Sources */,
 				1E73E7032F0510A90090D1DA /* ContentBrowserWindow.cpp in Sources */,
+				D1FEAD001000000000000002 /* Prefab.cpp in Sources */,
 				1E73E7042F0510A90090D1DA /* ProjectCreatorWindow.cpp in Sources */,
 				1E73E7052F0510A90090D1DA /* MeshWindow.cpp in Sources */,
 				1E73E7142F0510C10090D1DA /* main_MacOS.mm in Sources */,

@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "ContentBrowserWindow.h"
+#include <filesystem>
 
 using namespace wi::ecs;
 using namespace wi::scene;
@@ -36,6 +37,23 @@ void ContentBrowserWindow::Create(EditorComponent* _editor)
 	});
 	AddWidget(&sortingComboBox);
 
+	savePrefabButton.Create(ICON_FA_CUBE " Save selection as prefab");
+	savePrefabButton.SetSize(XMFLOAT2(218, 25));
+	savePrefabButton.SetTooltip("Save selected objects and children as an independent .prefab.wiscene file.");
+	savePrefabButton.OnClick([this](wi::gui::EventArgs) {
+		SetVisible(false);
+		editor->SavePrefabAs();
+	});
+	AddWidget(&savePrefabButton);
+	libraryButton.Create("Prefab library");
+	libraryButton.SetTooltip("Browse inheritance, search, preview and manage prefab assets");
+	libraryButton.OnClick([this](wi::gui::EventArgs) {
+		wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this](uint64_t) {
+			editor->prefabLibrary.Show();
+		});
+	});
+	AddWidget(&libraryButton, wi::gui::Window::AttachmentOptions::NONE);
+
 	SetVisible(false);
 }
 
@@ -57,6 +75,7 @@ void ContentBrowserWindow::Render(const wi::Canvas& canvas, wi::graphics::Comman
 
 void ContentBrowserWindow::Update(const wi::Canvas& canvas, float dt)
 {
+	savePrefabButton.SetEnabled(!editor->translator.selected.empty());
 	wi::gui::Window::Update(canvas, dt);
 
 	SetShadowRadius(6);
@@ -154,6 +173,14 @@ void ContentBrowserWindow::ResizeLayout()
 	sortingComboBox.SetPos(XMFLOAT2(translation.x + separator + 10, translation.y + control_size + padding));
 	sortingComboBox.SetSize(XMFLOAT2(separator, 25));
 	sortingComboBox.AttachTo(this);
+
+	savePrefabButton.Detach();
+	savePrefabButton.SetPos(XMFLOAT2(translation.x + 2 * separator + 20, translation.y + control_size + padding));
+	savePrefabButton.AttachTo(this);
+	libraryButton.Detach();
+	libraryButton.SetPos(XMFLOAT2(translation.x + 2 * separator + 244, translation.y + control_size + padding));
+	libraryButton.SetSize(XMFLOAT2(120, 25));
+	libraryButton.AttachTo(this);
 
 	openFolderButton.Detach();
 	openFolderButton.SetPos(XMFLOAT2(translation.x + padding, translation.y + scale.y - openFolderButton.GetSize().y - padding));
@@ -256,6 +283,19 @@ void ContentBrowserWindow::RefreshContent()
 		}
 	}
 
+	{
+		wi::gui::Button& button = folderButtons[SELECTION_PREFABS];
+		button.Create("Prefabs");
+		button.SetTooltip("Show prefabs in Content/prefabs, Content/models and recent folders.");
+		button.SetSize(XMFLOAT2(wid, hei));
+		button.OnClick([this](wi::gui::EventArgs) {
+			SetSelection(SELECTION_PREFABS);
+		});
+		AddWidget(&button, wi::gui::Window::AttachmentOptions::NONE);
+		if (current_selection == SELECTION_COUNT)
+			current_selection = SELECTION_PREFABS;
+	}
+
 	for (size_t i = 0; i < editor->recentFolders.size(); ++i)
 	{
 		wi::gui::Button& button = folderButtons[SELECTION_RECENTFOLDER_BEGIN + i];
@@ -306,6 +346,14 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 
 		switch (selection)
 		{
+		case SELECTION_PREFABS:
+			for (auto it = editor->recentFilenames.rbegin(); it != editor->recentFilenames.rend(); ++it)
+				AddItem(*it, ICON_FA_CUBE);
+			AddItems(content_folder + "prefabs/", "wiscene", ICON_FA_CUBE);
+			AddItems(content_folder + "models/", "wiscene", ICON_FA_CUBE);
+			for (const auto& folder : editor->recentFolders)
+				AddItems(folder, "wiscene", ICON_FA_CUBE);
+			break;
 		case SELECTION_SCRIPTS:
 			AddItems(content_folder + "scripts/", "lua", ICON_SCRIPT);
 			openFolderButton.OnClick([this](wi::gui::EventArgs args) {
@@ -424,17 +472,32 @@ void ContentBrowserWindow::AddItems(const std::string& folder, const std::string
 
 void ContentBrowserWindow::AddItem(const std::string& fileName, const std::string& icon)
 {
+	if (current_selection == SELECTION_PREFABS && !EditorComponent::IsPrefabFile(fileName))
+		return;
 	if (!wi::helper::FileExists(fileName))
 		return;
 
+	// Recent entries and built-in directories can reach the same prefab
+	// through symlinks or relative paths. Keep the newest entry's sort index.
+	std::string path = fileName;
+	if (current_selection == SELECTION_PREFABS)
+	{
+		std::error_code ec;
+		const auto canonical = std::filesystem::canonical(std::filesystem::u8path(fileName), ec);
+		if (!ec)
+		{
+			const auto bytes = canonical.generic_u8string();
+			path.assign(bytes.begin(), bytes.end());
+		}
+	}
 	for (const auto& item : added_items)
 	{
-		if (item.fileName == fileName)
+		if (item.fileName == path)
 			return;
 	}
 
 	ItemInfo info;
-	info.fileName = fileName;
+	info.fileName = path;
 	info.icon = icon;
 	info.file_size = wi::helper::FileSize(fileName);
 
@@ -500,11 +563,31 @@ void ContentBrowserWindow::CreateItemButton(const std::string& fileName, const s
 	const std::string extension = wi::helper::toUpper(wi::helper::GetExtensionFromFileName(fileName));
 
 	wi::gui::Button& button = itemButtons.emplace_back();
-	button.Create(icon);
+	const bool prefab = EditorComponent::IsPrefabFile(fileName);
+	button.Create(prefab ? ICON_FA_CUBE : icon);
 	button.SetSize(siz);
 	button.SetLocalizationEnabled(false);
 	button.SetDescription(itemName);
-	button.OnClick([this, fileName](wi::gui::EventArgs args) {
+	if (prefab)
+	{
+		button.OnDragStart([this, fileName](wi::gui::EventArgs) {
+			editor->PreloadPrefab(fileName);
+		});
+		button.OnDrag([this, fileName, &button](wi::gui::EventArgs) {
+			const auto p = wi::input::GetPointer();
+			if (!button.hitBox.intersects(XMFLOAT2(p.x, p.y)))
+			{
+				button.DisableClickForCurrentDragOperation();
+				editor->BeginPrefabPlacement(fileName, true);
+			}
+		});
+	}
+	button.OnClick([this, fileName, prefab](wi::gui::EventArgs args) {
+		if (prefab)
+		{
+			editor->BeginPrefabPlacement(fileName, false);
+			return;
+		}
 		wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, fileName](uint64_t userdata) {
 			editor->Open(fileName);
 			});
@@ -512,8 +595,13 @@ void ContentBrowserWindow::CreateItemButton(const std::string& fileName, const s
 		});
 	button.OnRightClick([this, fileName](wi::gui::EventArgs args) {
 		wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, fileName](uint64_t userdata) {
-			editor->NewScene();
-			editor->Open(fileName);
+			if (EditorComponent::IsPrefabFile(fileName))
+				editor->OpenPrefabSource(fileName);
+			else
+			{
+				editor->NewScene();
+				editor->Open(fileName);
+			}
 			});
 		this->SetVisible(false);
 		});
@@ -551,5 +639,7 @@ void ContentBrowserWindow::CreateItemButton(const std::string& fileName, const s
 			}
 		}
 	}
-	button.SetTooltip(button.GetTooltip() + "\n\nLeft-click: Merge into current scene\nRight-click: Open in new scene tab");
+	button.SetTooltip(button.GetTooltip() + (prefab ?
+		"\n\nClick or drag into the viewport to place\nRight-click: Open prefab in new tab" :
+		"\n\nLeft-click: Merge into current scene\nRight-click: Open in new scene tab"));
 }

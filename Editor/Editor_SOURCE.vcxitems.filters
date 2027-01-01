@@ -48,6 +48,7 @@
     <ClCompile Include="$(MSBuildThisFileDirectory)FontWindow.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)VoxelGridWindow.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)ContentBrowserWindow.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)Prefab.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)ModelImporter_FBX.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)MetadataWindow.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)DummyVisualizer.cpp" />
