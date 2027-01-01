@@ -158,6 +158,62 @@ bool CAPSULE_SHADOW_ENABLED = false;
 float CAPSULE_SHADOW_ANGLE = XM_PIDIV4;
 float CAPSULE_SHADOW_FADE = 0.2f;
 bool SHADOW_LOD_OVERRIDE = true;
+static bool SHADOW_CACHE = false;
+// Local shadow views are square. Keep their original raster size even when the
+// live atlas is repacked. Only the allocation is rounded to a multiple of 64.
+struct ShadowCache
+{
+	static constexpr uint32_t cell_size = 64;
+	static constexpr uint32_t extent = cell_size * 64; // 32 MiB at D16
+	struct Tile
+	{
+		uint32_t x = 0, y = 0, cells = 0;
+	};
+	Texture depth;
+	wi::unordered_map<size_t, Tile> previous;
+	wi::unordered_map<size_t, Tile> current;
+	uint64_t occupied[64] = {};
+
+	void reserve(const Tile& tile)
+	{
+		const uint64_t mask = (~0ull >> (64 - tile.cells)) << tile.x;
+		for (uint32_t i = 0; i < tile.cells; ++i)
+			occupied[tile.y + i] |= mask;
+	}
+
+	// Protect last frame's tiles until all batches have had a chance to reuse them.
+	void begin_frame()
+	{
+		previous.swap(current);
+		current.clear();
+		memset(occupied, 0, sizeof(occupied));
+		for (const auto& entry : previous)
+			if (entry.second.cells)
+				reserve(entry.second);
+	}
+
+	bool allocate(uint32_t resolution, Tile& tile)
+	{
+		const uint32_t cells = (resolution + cell_size - 1) / cell_size;
+		for (uint32_t y = 0; y + cells <= 64; ++y)
+		{
+			uint64_t free_mask = ~0ull;
+			for (uint32_t i = 0; i < cells; ++i)
+				free_mask &= ~occupied[y + i];
+			uint64_t starts = free_mask;
+			for (uint32_t i = 1; i < cells && starts; ++i)
+				starts &= free_mask >> i;
+			if (starts)
+			{
+				tile = { uint32_t(firstbitlow(starts)), y, cells };
+				reserve(tile);
+				return true;
+			}
+		}
+		return false;
+	}
+};
+static ShadowCache shadow_cache;
 bool DEBUG_DRAW_ENABLED = true;
 bool DEBUG_MESHLETS = false;
 
@@ -361,6 +417,7 @@ union ObjectRenderingVariant
 		uint32_t alphatest : 1;		// bool
 		uint32_t sample_count : 4;	// 1, 2, 4, 8
 		uint32_t mesh_shader : 1;	// bool
+		uint32_t shadow_depth_only : 1;
 	} bits;
 	uint32_t value;
 };
@@ -697,6 +754,7 @@ PipelineState PSO_volumetricclouds_upsample_msaa;
 PipelineState PSO_aerialperspective_blend_msaa;
 PipelineState PSO_outline;
 PipelineState PSO_copyDepth;
+PipelineState PSO_clearShadowDepth;
 PipelineState PSO_copyStencilBit[8];
 PipelineState PSO_copyStencilBit_MSAA[8];
 PipelineState PSO_extractStencilBit[8];
@@ -1675,6 +1733,9 @@ void LoadShaders()
 		desc.dss = &depthStencils[DSSTYPE_WRITEONLY];
 		device->CreatePipelineState(&desc, &PSO_copyDepth);
 
+		desc.ps = nullptr;
+		device->CreatePipelineState(&desc, &PSO_clearShadowDepth);
+
 		desc.ps = &shaders[PSTYPE_COPY_STENCIL_BIT];
 		for (int i = 0; i < 8; ++i)
 		{
@@ -2264,6 +2325,17 @@ void LoadShaders()
 										wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [=](uint64_t userdata) {
 											SetObjectPSO(variant, pso);
 											});
+										if (!transparency && !alphatest)
+										{
+											variant.bits.shadow_depth_only = 1;
+											RenderPassInfo depth_info;
+											depth_info.ds_format = format_depthbuffer_shadowmap;
+											PipelineState depth_pso;
+											device->CreatePipelineState(&desc, &depth_pso, &depth_info);
+											wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [=](uint64_t userdata) {
+												SetObjectPSO(variant, depth_pso);
+												});
+										}
 									}
 									break;
 
@@ -2945,6 +3017,7 @@ void SetShaderSourcePath(const std::string& path)
 }
 void ReloadShaders()
 {
+	shadow_cache = {};
 	wi::jobsystem::Wait(raytracing_ctx);
 	wi::jobsystem::Wait(objectps_ctx);
 	wi::jobsystem::Wait(mesh_shader_ctx);
@@ -3394,6 +3467,7 @@ void RenderMeshes(
 					variant.bits.alphatest = (renderPass == RENDERPASS_PREPASS || renderPass == RENDERPASS_PREPASS_DEPTHONLY || renderPass == RENDERPASS_SHADOW) ? alphatestRequested : 0;
 					variant.bits.sample_count = renderpass_info.sample_count;
 					variant.bits.mesh_shader = meshShaderRequested;
+					variant.bits.shadow_depth_only = renderPass == RENDERPASS_SHADOW && renderpass_info.rt_count == 0;
 
 					pso = GetObjectPSO(variant);
 
@@ -7137,6 +7211,50 @@ void SetCustomShadowCallback(CustomShadowBatchCallback callback, void* user_data
 	customShadowCallbackUserData = user_data;
 }
 
+// Only opaque draws with immutable vertex data can be shared across frames.
+// The transparent pass, procedural casters and extension callbacks always draw into the live atlas.
+static size_t GetShadowCasterKey(const Scene& scene, size_t i)
+{
+	const ObjectComponent& object = scene.objects[i];
+	const MeshComponent& mesh = scene.meshes[object.mesh_index];
+	if (i >= scene.matrix_objects.size() || i >= scene.matrix_objects_prev.size() ||
+		object.IsDynamic() || object.GetTransparency() > 0 || object.alphaRef < 1 ||
+		mesh.IsDynamic() || mesh.IsSkinned() || !mesh.morph_targets.empty() ||
+		mesh.streamoutBuffer.IsValid() || !mesh.generalBuffer.IsValid() ||
+		memcmp(&scene.matrix_objects[i], &scene.matrix_objects_prev[i], sizeof(XMFLOAT4X4)) != 0)
+		return 0;
+
+	size_t key = 0;
+	wi::helper::hash_combine(key, mesh.generalBuffer.internal_state.get());
+	wi::helper::hash_combine(key, mesh.generalBufferOffsetAllocation.byte_offset);
+	wi::helper::hash_combine(key, scene.meshes.GetEntity(object.mesh_index));
+	wi::helper::hash_combine(key, mesh.vb_clu.IsValid());
+	wi::helper::hash_combine(key, mesh.ib.offset);
+	wi::helper::hash_combine(key, mesh.vb_pos_wind.offset);
+	wi::helper::hash_combine(key, mesh.IsDoubleSided() || mesh.IsDoubleSidedShadow());
+	wi::helper::hash_combine(key, mesh.subsets_per_lod);
+	for (size_t j = 0; j < mesh.subsets.size(); ++j)
+	{
+		const auto& subset = mesh.subsets[j];
+		if (subset.indexCount == 0 || subset.materialIndex >= scene.materials.GetCount())
+			continue;
+		const MaterialComponent& material = scene.materials[subset.materialIndex];
+		if (!(material.GetFilterMask() & FILTER_OPAQUE) || !material.IsCastingShadow() || material.IsCoplanarBlending())
+			continue;
+		if (material.IsAlphaTestEnabled() || material.IsCustomShader() || material.IsUsingWind())
+			return 0;
+
+		wi::helper::hash_combine(key, j);
+		wi::helper::hash_combine(key, subset.indexOffset);
+		wi::helper::hash_combine(key, subset.indexCount);
+		wi::helper::hash_combine(key, material.IsDoubleSided());
+	}
+	for (const auto& row : scene.matrix_objects[i].m)
+		for (float value : row)
+			wi::helper::hash_combine(key, value);
+	return key;
+}
+
 void DrawShadowmaps(
 	const Visibility& vis,
 	CommandList cmd
@@ -7190,6 +7308,45 @@ void DrawShadowmaps(
 	uint32_t light_group_count = 0;
 	uint32_t impostor_camera_mask = 0;
 
+	// A second view rendered in the same frame uses normal draws. The cache
+	// follows the same submission order and lifetime as the shared shadow atlas.
+	static std::atomic<uint64_t> last_frame{ ~0ull };
+	static const Scene* last_scene = nullptr;
+	static uint64_t last_update = ~0ull;
+	const uint64_t frame = device->GetFrameCount();
+	const bool cache_enabled = SHADOW_CACHE && !IsWireRender() && !IsPipelineCreationActive() &&
+		sizeof(size_t) >= 8 && last_frame.exchange(frame) != frame;
+	if (cache_enabled)
+	{
+		if (last_scene != vis.scene || last_update + 1 != frame)
+			shadow_cache.current.clear();
+		last_scene = vis.scene;
+		last_update = frame;
+		shadow_cache.begin_frame();
+	}
+	wi::vector<size_t> caster_keys;
+	RenderQueue static_queue;
+
+	RenderPassImage rp[] = {
+		RenderPassImage::DepthStencil(
+			&shadowMapAtlas,
+			RenderPassImage::LoadOp::CLEAR,
+			RenderPassImage::StoreOp::STORE,
+			ResourceState::SHADER_RESOURCE,
+			ResourceState::DEPTHSTENCIL,
+			ResourceState::SHADER_RESOURCE
+		),
+		RenderPassImage::RenderTarget(
+			&shadowMapAtlas_Transparent,
+			RenderPassImage::LoadOp::CLEAR,
+			RenderPassImage::StoreOp::STORE,
+			ResourceState::SHADER_RESOURCE,
+			ResourceState::SHADER_RESOURCE
+		),
+	};
+	device->RenderPassBegin(rp, arraysize(rp), cmd);
+	rp[0].loadop = rp[1].loadop = RenderPassImage::LoadOp::LOAD;
+
 	auto flush_shadows = [&] {
 		if (view_count == 0)
 			return;
@@ -7198,6 +7355,21 @@ void DrawShadowmaps(
 
 		renderQueue.init();
 		renderQueue_transparent.init();
+		static_queue.init();
+		uint32_t local_mask = 0;
+		size_t keys[max_camera_count] = {};
+		if (cache_enabled)
+		{
+			for (uint32_t group = 0; group < light_group_count; ++group)
+			{
+				const LightGroup& light = light_groups[group];
+				if (!light.directional)
+					for (uint32_t j = 0; j < light.output_count; ++j)
+						local_mask |= 1u << light.outputs[j];
+			}
+			if (local_mask && caster_keys.empty())
+				caster_keys.resize(vis.scene->objects.GetCount(), ~size_t(0));
+		}
 
 		for (size_t i = 0; i < vis.scene->aabb_objects.size(); ++i)
 		{
@@ -7251,7 +7423,30 @@ void DrawShadowmaps(
 					const uint32_t filterMask = object.GetFilterMask();
 					if (filterMask & FILTER_OPAQUE)
 					{
-						renderQueue.add(batch);
+						uint32_t mask = camera_mask & local_mask;
+						if (mask != 0)
+						{
+							size_t& key = caster_keys[i];
+							if (key == ~size_t(0))
+								key = GetShadowCasterKey(*vis.scene, i);
+							if (key != 0)
+							{
+								RenderBatch stationary = batch;
+								stationary.camera_mask = uint16_t(mask);
+								static_queue.add(stationary);
+								batch.camera_mask &= ~mask;
+								while (mask)
+								{
+									const uint32_t v = firstbitlow(mask);
+									mask &= mask - 1;
+									wi::helper::hash_combine(keys[v], key);
+									wi::helper::hash_combine(keys[v], shadow_lod == 0xFF ? object.lod : shadow_lod);
+								}
+							}
+						}
+						if (batch.camera_mask)
+							renderQueue.add(batch);
+						batch.camera_mask = camera_mask;
 					}
 					if ((filterMask & FILTER_TRANSPARENT) || (filterMask & FILTER_WATER))
 					{
@@ -7259,6 +7454,127 @@ void DrawShadowmaps(
 					}
 				}
 			}
+		}
+
+		// A new projection or caster set renders normally until it repeats. That
+		// keeps moving lights and continuously resizing views out of the cache.
+		Viewport cache_views[max_camera_count];
+		wi::graphics::Rect cache_rects[max_camera_count];
+		uint32_t cached = 0;
+		uint32_t dirty = 0;
+		for (uint32_t mask = local_mask; mask; mask &= mask - 1)
+		{
+			const uint32_t v = firstbitlow(mask);
+			const Viewport& vp = viewports[v];
+			if (keys[v] == 0 || vp.width > ShadowCache::extent || vp.width != vp.height)
+				continue;
+			size_t key = keys[v];
+			wi::helper::hash_combine(key, vp.width);
+			wi::helper::hash_combine(key, IsMeshShaderAllowed());
+			for (const auto& row : cb.cameras[v].view_projection.m)
+				for (float value : row)
+					wi::helper::hash_combine(key, value);
+
+			auto result = shadow_cache.current.emplace(key, ShadowCache::Tile{});
+			auto it = shadow_cache.previous.find(key);
+			if (!result.second || it == shadow_cache.previous.end())
+				continue;
+			ShadowCache::Tile& tile = result.first->second;
+			tile = it->second;
+			if (tile.cells == 0)
+			{
+				if (!shadow_cache.allocate(uint32_t(vp.width), tile))
+					continue;
+				dirty |= 1u << v;
+			}
+			cached |= 1u << v;
+			cache_views[v] = vp;
+			cache_views[v].top_left_x = float(tile.x * ShadowCache::cell_size);
+			cache_views[v].top_left_y = float(tile.y * ShadowCache::cell_size);
+			cache_rects[v].from_viewport(cache_views[v]);
+		}
+
+		const bool allocate = dirty && !shadow_cache.depth.IsValid();
+		if (allocate)
+		{
+			TextureDesc desc = shadowMapAtlas.desc;
+			desc.width = desc.height = ShadowCache::extent;
+			if (device->CreateTexture(&desc, nullptr, &shadow_cache.depth))
+				device->SetName(&shadow_cache.depth, "shadowMapAtlas_Static");
+			else
+			{
+				cached = dirty = 0;
+				shadow_cache.current.clear();
+			}
+		}
+
+		size_t count = 0;
+		for (RenderBatch batch : static_queue.batches)
+		{
+			if (batch.camera_mask & ~cached)
+			{
+				RenderBatch live = batch;
+				live.camera_mask &= ~cached;
+				renderQueue.add(live);
+			}
+			batch.camera_mask &= dirty;
+			if (batch.camera_mask)
+				static_queue.batches[count++] = batch;
+		}
+		static_queue.batches.resize(count);
+
+		auto draw_tiles = [&](uint32_t mask, bool copy) {
+			while (mask)
+			{
+				const uint32_t v = firstbitlow(mask);
+				mask &= mask - 1;
+				if (copy)
+				{
+					const int2 offset = int2(
+						int(cache_views[v].top_left_x - viewports[v].top_left_x),
+						int(cache_views[v].top_left_y - viewports[v].top_left_y));
+					device->PushConstants(&offset, sizeof(offset), cmd);
+				}
+				device->BindViewports(1, copy ? &viewports[v] : &cache_views[v], cmd);
+				device->BindScissorRects(1, copy ? &scissors[v] : &cache_rects[v], cmd);
+				device->Draw(3, 0, cmd);
+			}
+		};
+		if (dirty)
+		{
+			device->RenderPassEnd(cmd);
+			const RenderPassImage layer = RenderPassImage::DepthStencil(
+				&shadow_cache.depth, allocate ? RenderPassImage::LoadOp::CLEAR : RenderPassImage::LoadOp::LOAD,
+				RenderPassImage::StoreOp::STORE, ResourceState::SHADER_RESOURCE,
+				ResourceState::DEPTHSTENCIL, ResourceState::SHADER_RESOURCE);
+			device->RenderPassBegin(&layer, 1, cmd);
+			if (!allocate)
+			{
+				// The screen triangle writes zero (reversed Z) only inside each dirty tile.
+				device->BindPipelineState(&PSO_clearShadowDepth, cmd);
+				draw_tiles(dirty, false);
+			}
+			device->BindDynamicConstantBuffer(cb, CBSLOT_RENDERER_CAMERA, cmd);
+			for (uint32_t i = 0; i < view_count; ++i)
+			{
+				if (!(cached & (1u << i)))
+				{
+					cache_views[i] = cache_views[firstbitlow(dirty)];
+					cache_rects[i] = cache_rects[firstbitlow(dirty)];
+				}
+			}
+			device->BindViewports(view_count, cache_views, cmd);
+			device->BindScissorRects(view_count, cache_rects, cmd);
+			static_queue.sort_opaque();
+			RenderMeshes(vis, static_queue, RENDERPASS_SHADOW, FILTER_OPAQUE, cmd, 0, view_count);
+			device->RenderPassEnd(cmd);
+			device->RenderPassBegin(rp, arraysize(rp), cmd);
+		}
+		if (cached)
+		{
+			device->BindPipelineState(&PSO_copyDepth, cmd);
+			device->BindResource(&shadow_cache.depth, 0, cmd);
+			draw_tiles(cached, true);
 		}
 
 		device->BindDynamicConstantBuffer(cb, CBSLOT_RENDERER_CAMERA, cmd);
@@ -7394,25 +7710,6 @@ void DrawShadowmaps(
 
 		device->EventEnd(cmd);
 	};
-
-	const RenderPassImage rp[] = {
-		RenderPassImage::DepthStencil(
-			&shadowMapAtlas,
-			RenderPassImage::LoadOp::CLEAR,
-			RenderPassImage::StoreOp::STORE,
-			ResourceState::SHADER_RESOURCE,
-			ResourceState::DEPTHSTENCIL,
-			ResourceState::SHADER_RESOURCE
-		),
-		RenderPassImage::RenderTarget(
-			&shadowMapAtlas_Transparent,
-			RenderPassImage::LoadOp::CLEAR,
-			RenderPassImage::StoreOp::STORE,
-			ResourceState::SHADER_RESOURCE,
-			ResourceState::SHADER_RESOURCE
-		),
-	};
-	device->RenderPassBegin(rp, arraysize(rp), cmd);
 
 	// Light shadows will be heavily batched by view instancing into all available viewports:
 	for (uint32_t lightIndex : vis.visibleLights)
@@ -19558,6 +19855,8 @@ void CopyDepthStencil(
 			device->BindPipelineState(&PSO_copyDepth, cmd);
 			PushBarrier(GPUBarrier::Image(input_depth, input_depth->desc.layout, ResourceState::SHADER_RESOURCE));
 			device->BindResource(input_depth, 0, cmd);
+			const int2 offset = {};
+			device->PushConstants(&offset, sizeof(offset), cmd);
 			device->Draw(3, 0, cmd);
 			PushBarrier(GPUBarrier::Image(input_depth, ResourceState::SHADER_RESOURCE, input_depth->desc.layout));
 			device->EventEnd(cmd);
@@ -20338,6 +20637,16 @@ void SetCapsuleShadowFade(float value)
 float GetCapsuleShadowFade()
 {
 	return CAPSULE_SHADOW_FADE;
+}
+void SetShadowCacheEnabled(bool value)
+{
+	SHADOW_CACHE = value;
+	if (!value)
+		shadow_cache = {};
+}
+bool IsShadowCacheEnabled()
+{
+	return SHADOW_CACHE;
 }
 void SetShadowLODOverrideEnabled(bool value)
 {

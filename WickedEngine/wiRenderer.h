@@ -1348,6 +1348,10 @@ namespace wi::renderer
 	float GetCapsuleShadowFade();
 	void SetShadowLODOverrideEnabled(bool value); // Allow shadowmap rendering to request custom LOD for objects (can result in shadow mismatch, but increased GPU performance)
 	bool IsShadowLODOverrideEnabled();
+
+	// Cache stationary opaque depth for local shadow maps. Off by default. Uses up to 32 MiB.
+	void SetShadowCacheEnabled(bool value);
+	bool IsShadowCacheEnabled();
 	void SetDebugMeshlets(bool enabled);
 	bool GetDebugMeshlets();
 
