@@ -78,6 +78,12 @@
     <None Include="$(MSBuildThisFileDirectory)uvsphere.hlsli">
       <Filter>HF</Filter>
     </None>
+    <None Include="$(MSBuildThisFileDirectory)rtdiffuseHF.hlsli">
+      <Filter>HF</Filter>
+    </None>
+    <None Include="$(MSBuildThisFileDirectory)reflectionMotionHF.hlsli">
+      <Filter>HF</Filter>
+    </None>
     <None Include="$(MSBuildThisFileDirectory)stochasticSSRHF.hlsli">
       <Filter>HF</Filter>
     </None>
@@ -846,6 +852,9 @@
       <Filter>CS</Filter>
     </FxCompile>
     <FxCompile Include="$(MSBuildThisFileDirectory)rtdiffuseCS.hlsl">
+      <Filter>CS</Filter>
+    </FxCompile>
+    <FxCompile Include="$(MSBuildThisFileDirectory)rtdiffuse_lightsCS.hlsl">
       <Filter>CS</Filter>
     </FxCompile>
     <FxCompile Include="$(MSBuildThisFileDirectory)rtdiffuse_spatialCS.hlsl">

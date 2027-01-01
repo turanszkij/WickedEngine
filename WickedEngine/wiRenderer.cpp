@@ -1177,6 +1177,7 @@ void LoadShaders()
 	if (device->CheckCapability(GraphicsDeviceCapability::RAYTRACING))
 	{
 		wi::jobsystem::Execute(raytracing_ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_RTDIFFUSE], "rtdiffuseCS.cso", ShaderModel::SM_6_5); });
+		wi::jobsystem::Execute(raytracing_ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_RTDIFFUSE_LIGHTS], "rtdiffuse_lightsCS.cso"); });
 
 		wi::jobsystem::Execute(raytracing_ctx, [](wi::jobsystem::JobArgs args) { LoadShader(ShaderStage::CS, shaders[CSTYPE_POSTPROCESS_RTREFLECTION], "rtreflectionCS.cso", ShaderModel::SM_6_5); });
 
@@ -14505,8 +14506,8 @@ void CreateRTDiffuseResources(RTDiffuseResources& res, XMUINT2 resolution, PostP
 
 	TextureDesc desc;
 	desc.type = TextureDesc::Type::TEXTURE_2D;
-	desc.width = resolution.x / downscale;
-	desc.height = resolution.y / downscale;
+	desc.width = (resolution.x + downscale - 1) / downscale;
+	desc.height = (resolution.y + downscale - 1) / downscale;
 	desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
 	desc.layout = ResourceState::SHADER_RESOURCE_COMPUTE;
 
@@ -14517,6 +14518,8 @@ void CreateRTDiffuseResources(RTDiffuseResources& res, XMUINT2 resolution, PostP
 	desc.format = Format::R11G11B10_FLOAT;
 	device->CreateTexture(&desc, nullptr, &res.texture_spatial);
 	device->SetName(&res.texture_spatial, "rtdiffuse.texture_spatial");
+	// Store the accumulated spatial variance alongside the filtered radiance.
+	desc.format = Format::R16G16B16A16_FLOAT;
 	device->CreateTexture(&desc, nullptr, &res.texture_temporal[0]);
 	device->SetName(&res.texture_temporal[0], "rtdiffuse.texture_temporal[0]");
 	device->CreateTexture(&desc, nullptr, &res.texture_temporal[1]);
@@ -14524,11 +14527,94 @@ void CreateRTDiffuseResources(RTDiffuseResources& res, XMUINT2 resolution, PostP
 	desc.format = Format::R16_FLOAT;
 	device->CreateTexture(&desc, nullptr, &res.texture_spatial_variance);
 	device->SetName(&res.texture_spatial_variance, "rtdiffuse.texture_spatial_variance");
-	device->CreateTexture(&desc, nullptr, &res.texture_temporal_variance[0]);
-	device->SetName(&res.texture_temporal_variance[0], "rtdiffuse.texture_temporal_variance[0]");
-	device->CreateTexture(&desc, nullptr, &res.texture_temporal_variance[1]);
-	device->SetName(&res.texture_temporal_variance[1], "rtdiffuse.texture_temporal_variance[1]");
+	// Linear depth, octahedral normal and history length (see rtdiffuseHF.hlsli).
+	desc.format = Format::R32_UINT;
+	device->CreateTexture(&desc, nullptr, &res.texture_history_metadata[0]);
+	device->SetName(&res.texture_history_metadata[0], "rtdiffuse.texture_history_metadata[0]");
+	device->CreateTexture(&desc, nullptr, &res.texture_history_metadata[1]);
+	device->SetName(&res.texture_history_metadata[1], "rtdiffuse.texture_history_metadata[1]");
 }
+// Only enumerate subsets on the CPU. The GPU samples current vertices, materials
+// and transforms, including emitters outside the camera frustum.
+static void PrepareDiffuseLights(const Scene& scene, const RTDiffuseResources& res, PostProcess& postprocess, CommandList cmd)
+{
+	postprocess.params1.y = 0;
+	wi::vector<XMUINT4> batches;
+	constexpr uint32_t batchSize = 64;
+	for (uint32_t i = 0; i < scene.objects.GetCount(); ++i)
+	{
+		const auto& object = scene.objects[i];
+		if (!object.IsRenderable() || object.mesh_index >= scene.meshes.GetCount() || object.emissiveColor.w <= 0)
+			continue;
+
+		const auto& mesh = scene.meshes[object.mesh_index];
+		if (!mesh.IsRenderable())
+			continue;
+
+		uint32_t first, end;
+		mesh.GetLODSubsetRange(object.lod, first, end);
+		for (uint32_t j = first; j < end; ++j)
+		{
+			const auto& subset = mesh.subsets[j];
+			if (subset.materialIndex >= scene.materials.GetCount())
+				continue;
+
+			const auto& material = scene.materials[subset.materialIndex];
+			const auto& rgb = material.emissiveColor;
+			if (rgb.w <= 0 || (rgb.x <= 0 && rgb.y <= 0 && rgb.z <= 0) || material.GetBlendMode() == BLENDMODE_ADDITIVE)
+				continue;
+
+			const uint32_t triangles = subset.indexCount / 3;
+			// Bound memory at 65 MiB. Fall back to the original estimator for the whole scene.
+			if (batches.size() + (triangles + batchSize - 1) / batchSize > 16384)
+				return;
+			for (uint32_t t = 0; t < triangles; t += batchSize)
+				batches.emplace_back(i, j - first, t, std::min(batchSize, triangles - t));
+		}
+	}
+	if (batches.empty())
+		return;
+
+	auto& samples = res.emissive_samples;
+	const uint64_t bytes = batches.size() * (batchSize * 64 + 16); // triangle data and a prefix per batch
+	if (samples.desc.size < bytes || !samples.IsValid())
+	{
+		GPUBufferDesc desc;
+		desc.size = bytes;
+		desc.misc_flags = ResourceMiscFlag::BUFFER_RAW;
+		desc.bind_flags = BindFlag::UNORDERED_ACCESS | BindFlag::SHADER_RESOURCE;
+		if (!device->CreateBuffer(&desc, nullptr, &samples))
+			return;
+		device->SetName(&samples, "rtdiffuse.emissive_samples");
+	}
+
+	const size_t size = batches.size() * sizeof(XMUINT4);
+	const auto upload = device->AllocateGPU(size, cmd);
+	std::memcpy(upload.data, batches.data(), size);
+	struct
+	{
+		int ranges;
+		uint32_t offset;
+		uint32_t count;
+		uint32_t scan;
+	} push = { device->GetDescriptorIndex(&upload.buffer, SubresourceType::SRV), (uint32_t)upload.offset, (uint32_t)batches.size(), 0 };
+
+	device->EventBegin("RTDiffuse - emissive samples", cmd);
+	device->Barrier(GPUBarrier::Buffer(&samples, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS), cmd);
+	device->BindComputeShader(&shaders[CSTYPE_POSTPROCESS_RTDIFFUSE_LIGHTS], cmd);
+	device->BindUAV(&samples, 0, cmd);
+	device->PushConstants(&push, sizeof(push), cmd);
+	device->Dispatch(push.count, 1, 1, cmd);
+	device->Barrier(GPUBarrier::Memory(&samples), cmd);
+	push.scan = 1;
+	device->PushConstants(&push, sizeof(push), cmd);
+	device->Dispatch(1, 1, 1, cmd);
+	device->Barrier(GPUBarrier::Buffer(&samples, ResourceState::UNORDERED_ACCESS, ResourceState::SHADER_RESOURCE), cmd);
+	postprocess.params1.y = (float)push.count;
+	postprocess.params1.w = (float)device->GetDescriptorIndex(&samples, SubresourceType::SRV);
+	device->EventEnd(cmd);
+}
+
 void Postprocess_RTDiffuse(
 	const RTDiffuseResources& res,
 	const Scene& scene,
@@ -14538,6 +14624,7 @@ void Postprocess_RTDiffuse(
 	const Texture* surfelgi_result
 )
 {
+	res.emissive_batch_count = 0;
 	if (!device->CheckCapability(GraphicsDeviceCapability::RAYTRACING))
 		return;
 
@@ -14559,7 +14646,7 @@ void Postprocess_RTDiffuse(
 			GPUBarrier::Image(&res.texture_spatial, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
 			GPUBarrier::Image(&res.texture_spatial_variance, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
 			GPUBarrier::Image(&res.texture_temporal[temporal_output], ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
-			GPUBarrier::Image(&res.texture_temporal_variance[temporal_output], res.frame == 0 ? res.texture_temporal_variance[temporal_output].desc.layout : ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+			GPUBarrier::Image(&res.texture_history_metadata[temporal_output], ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
 		};
 		device->Barrier(barriers, arraysize(barriers), cmd);
 	}
@@ -14570,19 +14657,17 @@ void Postprocess_RTDiffuse(
 		{
 			GPUBarrier barriers[] = {
 				GPUBarrier::Image(&res.texture_temporal[temporal_history], res.texture_temporal[temporal_history].desc.layout, ResourceState::UNORDERED_ACCESS),
-				GPUBarrier::Image(&res.texture_temporal_variance[temporal_history], res.texture_temporal_variance[temporal_history].desc.layout, ResourceState::UNORDERED_ACCESS),
+				GPUBarrier::Image(&res.texture_history_metadata[temporal_history], res.texture_history_metadata[temporal_history].desc.layout, ResourceState::UNORDERED_ACCESS),
 			};
 			device->Barrier(barriers, arraysize(barriers), cmd);
 		}
-		device->ClearUAV(&res.texture_temporal_variance[temporal_output], 0, cmd);
 		device->ClearUAV(&res.texture_temporal[temporal_history], 0, cmd);
-		device->ClearUAV(&res.texture_temporal_variance[temporal_history], 0, cmd);
+		device->ClearUAV(&res.texture_history_metadata[temporal_history], 0, cmd);
 		{
 			GPUBarrier barriers[] = {
 				GPUBarrier::Memory(&res.texture_rayIndirectDiffuse),
-				GPUBarrier::Memory(&res.texture_temporal_variance[temporal_output]),
 				GPUBarrier::Image(&res.texture_temporal[temporal_history], ResourceState::UNORDERED_ACCESS, res.texture_temporal[temporal_history].desc.layout),
-				GPUBarrier::Image(&res.texture_temporal_variance[temporal_history], ResourceState::UNORDERED_ACCESS, res.texture_temporal_variance[temporal_history].desc.layout),
+				GPUBarrier::Image(&res.texture_history_metadata[temporal_history], ResourceState::UNORDERED_ACCESS, res.texture_history_metadata[temporal_history].desc.layout),
 			};
 			device->Barrier(barriers, arraysize(barriers), cmd);
 		}
@@ -14607,8 +14692,10 @@ void Postprocess_RTDiffuse(
 	// contributes little to low-frequency diffuse GI):
 	uint8_t instanceInclusionMask = raytracing_inclusion_mask_diffuse;
 	std::memcpy(&postprocess.params1.x, &instanceInclusionMask, sizeof(instanceInclusionMask));
+	PrepareDiffuseLights(scene, res, postprocess, cmd);
+	res.emissive_batch_count = (uint32_t)postprocess.params1.y;
 	int surfelgi_descriptor = (surfelgi_result != nullptr && surfelgi_result->IsValid()) ? device->GetDescriptorIndex(surfelgi_result, SubresourceType::SRV) : -1;
-	std::memcpy(&postprocess.params1.y, &surfelgi_descriptor, sizeof(surfelgi_descriptor));
+	std::memcpy(&postprocess.params0.y, &surfelgi_descriptor, sizeof(surfelgi_descriptor));
 
 	{
 		device->EventBegin("RTDiffuse - ray trace", cmd);
@@ -14686,13 +14773,13 @@ void Postprocess_RTDiffuse(
 			&res.texture_spatial,
 			&res.texture_temporal[temporal_history],
 			&res.texture_spatial_variance,
-			&res.texture_temporal_variance[temporal_history],
+			&res.texture_history_metadata[temporal_history],
 		};
 		device->BindResources(resarray, 0, arraysize(resarray), cmd);
 
 		const GPUResource* uavs[] = {
 			&res.texture_temporal[temporal_output],
-			&res.texture_temporal_variance[temporal_output],
+			&res.texture_history_metadata[temporal_output],
 		};
 		device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
 
@@ -14706,7 +14793,7 @@ void Postprocess_RTDiffuse(
 		{
 			GPUBarrier barriers[] = {
 				GPUBarrier::Image(&res.texture_temporal[temporal_output], ResourceState::UNORDERED_ACCESS, res.texture_temporal[temporal_output].desc.layout),
-				GPUBarrier::Image(&res.texture_temporal_variance[temporal_output], ResourceState::UNORDERED_ACCESS, res.texture_temporal_variance[temporal_output].desc.layout),
+				GPUBarrier::Image(&res.texture_history_metadata[temporal_output], ResourceState::UNORDERED_ACCESS, res.texture_history_metadata[temporal_output].desc.layout),
 			};
 			device->Barrier(barriers, arraysize(barriers), cmd);
 		}
@@ -14722,7 +14809,7 @@ void Postprocess_RTDiffuse(
 	postprocess.resolution_rcp.x = 1.0f / postprocess.resolution.x;
 	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
 
-	// Bilateral blur pass:
+	// Edge-aware reconstruction:
 	{
 		device->EventBegin("RTDiffuse - upsample", cmd);
 		{
@@ -14737,7 +14824,7 @@ void Postprocess_RTDiffuse(
 
 		const GPUResource* resarray[] = {
 			&res.texture_temporal[temporal_output],
-			&res.texture_temporal_variance[temporal_output],
+			&res.texture_history_metadata[temporal_output],
 		};
 		device->BindResources(resarray, 0, arraysize(resarray), cmd);
 
@@ -15260,7 +15347,8 @@ void Postprocess_RTReflection(
 	const Texture& output,
 	CommandList cmd,
 	float range,
-	float roughnessCutoff
+	float roughnessCutoff,
+	const RTDiffuseResources* diffuse
 )
 {
 	if (!device->CheckCapability(GraphicsDeviceCapability::RAYTRACING))
@@ -15331,6 +15419,10 @@ void Postprocess_RTReflection(
 	rtreflection_roughness_cutoff = roughnessCutoff;
 	rtreflection_frame = (float)res.frame;
 	rtreflection_downscalefactor = (float)quality_downscalefactor(res.quality);
+	// Reuse the current view's distribution only when the diffuse pass ran.
+	postprocess.params1.y = diffuse ? (float)diffuse->emissive_batch_count : 0;
+	if (postprocess.params1.y > 0)
+		postprocess.params1.w = (float)device->GetDescriptorIndex(&diffuse->emissive_samples, SubresourceType::SRV);
 	uint8_t instanceInclusionMask = raytracing_inclusion_mask_reflection;
 	std::memcpy(&postprocess.params1.x, &instanceInclusionMask, sizeof(instanceInclusionMask));
 
@@ -17820,11 +17912,21 @@ void CreateTemporalAAResources(TemporalAAResources& res, XMUINT2 resolution)
 	device->SetName(&res.texture_temporal[0], "temporalaa.texture_temporal[0]");
 	device->CreateTexture(&desc, nullptr, &res.texture_temporal[1]);
 	device->SetName(&res.texture_temporal[1], "temporalaa.texture_temporal[1]");
+
+	// One byte per 2x2 block marks moving foreground coverage for the next resolve.
+	desc.format = Format::R8_UNORM;
+	desc.width = (resolution.x + 1) / 2;
+	desc.height = (resolution.y + 1) / 2;
+	device->CreateTexture(&desc, nullptr, &res.texture_object_motion[0]);
+	device->SetName(&res.texture_object_motion[0], "temporalaa.texture_object_motion[0]");
+	device->CreateTexture(&desc, nullptr, &res.texture_object_motion[1]);
+	device->SetName(&res.texture_object_motion[1], "temporalaa.texture_object_motion[1]");
 }
 void Postprocess_TemporalAA(
 	const TemporalAAResources& res,
 	const Texture& input,
-	CommandList cmd
+	CommandList cmd,
+	const Texture* reflectionDepth
 )
 {
 	if (IsWireRender())
@@ -17833,20 +17935,24 @@ void Postprocess_TemporalAA(
 	auto range = wi::profiler::BeginRangeGPU("Temporal AA Resolve", cmd);
 	const bool first_frame = res.frame == 0;
 	res.frame++;
+	const Texture* motion = &res.texture_object_motion[res.frame % 2];
+	const Texture* motion_history = &res.texture_object_motion[(res.frame + 1) % 2];
 
 	if (first_frame)
 	{
 		GPUBarrier barriers[] = {
+			GPUBarrier::Image(motion_history, motion_history->desc.layout, ResourceState::UNORDERED_ACCESS),
 			GPUBarrier::Image(&res.texture_temporal[0], res.texture_temporal[0].desc.layout, ResourceState::UNORDERED_ACCESS),
 			GPUBarrier::Image(&res.texture_temporal[1], res.texture_temporal[1].desc.layout, ResourceState::UNORDERED_ACCESS),
 		};
 		device->Barrier(barriers, arraysize(barriers), cmd);
 
+		device->ClearUAV(motion_history, 0, cmd);
 		device->ClearUAV(&res.texture_temporal[0], 0, cmd);
 		device->ClearUAV(&res.texture_temporal[1], 0, cmd);
 
-		std::swap(barriers[0].image.layout_before, barriers[0].image.layout_after);
-		std::swap(barriers[1].image.layout_before, barriers[1].image.layout_after);
+		for (auto& barrier : barriers)
+			std::swap(barrier.image.layout_before, barrier.image.layout_after);
 		device->Barrier(barriers, arraysize(barriers), cmd);
 	}
 
@@ -17870,6 +17976,13 @@ void Postprocess_TemporalAA(
 	postprocess.resolution.y = desc.height;
 	postprocess.resolution_rcp.x = 1.0f / postprocess.resolution.x;
 	postprocess.resolution_rcp.y = 1.0f / postprocess.resolution.y;
+	// Only use a matching reflection sample. Reduced resolution traces
+	// can belong to a different surface at silhouettes.
+	const bool fullResolution = reflectionDepth != nullptr && reflectionDepth->IsValid() &&
+		reflectionDepth->desc.width == desc.width && reflectionDepth->desc.height == desc.height;
+	device->BindResource(fullResolution ? reflectionDepth : &input, 2, cmd);
+	device->BindResource(motion_history, 3, cmd);
+	postprocess.params0.y = fullResolution ? 1.0f : 0.0f;
 	postprocess.params0.x = first_frame ? 1.0f : 0.0f;
 	device->PushConstants(&postprocess, sizeof(postprocess), cmd);
 
@@ -17877,10 +17990,15 @@ void Postprocess_TemporalAA(
 
 	const GPUResource* uavs[] = {
 		output,
+		motion,
 	};
 	device->BindUAVs(uavs, 0, arraysize(uavs), cmd);
 
-	device->Barrier(GPUBarrier::Image(output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS), cmd);
+	GPUBarrier barriers[] = {
+		GPUBarrier::Image(output, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+		GPUBarrier::Image(motion, ResourceState::UNDEFINED, ResourceState::UNORDERED_ACCESS),
+	};
+	device->Barrier(barriers, arraysize(barriers), cmd);
 
 	device->Dispatch(
 		(desc.width + POSTPROCESS_BLOCKSIZE - 1) / POSTPROCESS_BLOCKSIZE,
@@ -17889,7 +18007,9 @@ void Postprocess_TemporalAA(
 		cmd
 	);
 
-	device->Barrier(GPUBarrier::Image(output, ResourceState::UNORDERED_ACCESS, output->GetDesc().layout), cmd);
+	barriers[0] = GPUBarrier::Image(output, ResourceState::UNORDERED_ACCESS, output->GetDesc().layout);
+	barriers[1] = GPUBarrier::Image(motion, ResourceState::UNORDERED_ACCESS, motion->GetDesc().layout);
+	device->Barrier(barriers, arraysize(barriers), cmd);
 
 	wi::profiler::EndRange(range);
 	device->EventEnd(cmd);

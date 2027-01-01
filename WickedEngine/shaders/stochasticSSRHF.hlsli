@@ -8,6 +8,13 @@
 // Bias used on GGX importance sample when denoising, to remove part of the tale that create a lot more noise.
 #define GGX_IMPORTANCE_SAMPLE_BIAS 0.1
 
+// History is reprojected on a fixed grid. Moving the sample within each
+// block would shift the reflected image even with a stationary camera.
+uint2 GetRaySamplePixel(uint2 tracePixel, uint downsample)
+{
+	return tracePixel * downsample + downsample / 2;
+}
+
 // Shared Reflection settings:
 
 uint2 GetReflectionIndirectDispatchCoord(uint3 Gid, uint3 GTid, StructuredBuffer<uint> tiles, uint downsample)

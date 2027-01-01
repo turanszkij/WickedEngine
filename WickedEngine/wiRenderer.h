@@ -687,7 +687,9 @@ namespace wi::renderer
 		wi::graphics::Texture texture_spatial;
 		wi::graphics::Texture texture_spatial_variance;
 		wi::graphics::Texture texture_temporal[2];
-		wi::graphics::Texture texture_temporal_variance[2];
+		wi::graphics::Texture texture_history_metadata[2];
+		mutable wi::graphics::GPUBuffer emissive_samples;
+		mutable uint32_t emissive_batch_count = 0;
 	};
 	void CreateRTDiffuseResources(RTDiffuseResources& res, XMUINT2 resolution, PostProcessQuality quality = PostProcessQuality::Medium);
 	void Postprocess_RTDiffuse(
@@ -738,7 +740,8 @@ namespace wi::renderer
 		const wi::graphics::Texture& output,
 		wi::graphics::CommandList cmd,
 		float range = 1000.0f,
-		float roughnessCutoff = 0.5f
+		float roughnessCutoff = 0.5f,
+		const RTDiffuseResources* diffuse = nullptr
 	);
 	struct SSRResources
 	{
@@ -924,6 +927,7 @@ namespace wi::renderer
 	{
 		mutable int frame = 0;
 		wi::graphics::Texture texture_temporal[2];
+		wi::graphics::Texture texture_object_motion[2];
 
 		bool IsValid() const { return texture_temporal[0].IsValid(); }
 		const wi::graphics::Texture* GetCurrent() const { return &texture_temporal[frame % arraysize(texture_temporal)]; }
@@ -933,7 +937,8 @@ namespace wi::renderer
 	void Postprocess_TemporalAA(
 		const TemporalAAResources& res,
 		const wi::graphics::Texture& input,
-		wi::graphics::CommandList cmd
+		wi::graphics::CommandList cmd,
+		const wi::graphics::Texture* reflectionDepth = nullptr
 	);
 	void Postprocess_Sharpen(
 		const wi::graphics::Texture& input,

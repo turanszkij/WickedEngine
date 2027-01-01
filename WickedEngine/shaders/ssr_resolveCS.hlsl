@@ -13,15 +13,15 @@ RWTexture2D<float4> texture_resolve : register(u0);
 RWTexture2D<float> texture_resolve_variance : register(u1);
 RWTexture2D<float> texture_reprojectionDepth : register(u2);
 
-static const float2 resolveSpatialSizeMinMax = float2(2.0, 8.0); // Good to have a min size as downsample scale (2x in this case)
-static const uint resolveSpatialReconstructionCount = 4.0f;
-
 float GetWeight(int2 neighborTracingCoord, float3 V, float3 N, float roughness, float NdotV)
 {
 	// Sample local pixel information
 	float4 rayDirectionPDF = texture_rayDirectionPDF[neighborTracingCoord];
 	float3 rayDirection = rayDirectionPDF.rgb;
 	float PDF = rayDirectionPDF.a;
+
+	if (all(rayDirection == 0))
+		return 0;
 
 	float3 sampleL = normalize(rayDirection);
 	float3 sampleH = normalize(sampleL + V);
@@ -50,47 +50,18 @@ void GetWeightedVariance(float4 sampleColor, float weight, float weightSum, inou
 	S += weight * (luminance - oldMean) * (luminance - mean);
 }
 
-// modified from 'globals.hlsli' with random shift
-//	idx	: iteration index
-//	num	: number of iterations in total
-//  random : 16 bit random sequence
-inline float2 hammersley2d_random(uint idx, uint num, uint2 random)
-{
-	uint bits = idx;
-	bits = (bits << 16u) | (bits >> 16u);
-	bits = ((bits & 0x55555555u) << 1u) | ((bits & 0xAAAAAAAAu) >> 1u);
-	bits = ((bits & 0x33333333u) << 2u) | ((bits & 0xCCCCCCCCu) >> 2u);
-	bits = ((bits & 0x0F0F0F0Fu) << 4u) | ((bits & 0xF0F0F0F0u) >> 4u);
-	bits = ((bits & 0x00FF00FFu) << 8u) | ((bits & 0xFF00FF00u) >> 8u);
-	const float radicalInverse_VdC = float(bits ^ random.y) * 2.3283064365386963e-10; // / 0x100000000
-
-	// ... & 0xffff) / (1 << 16): limit to 65536 then range 0 - 1
-	return float2(frac(float(idx) / float(num) + float(random.x & 0xffff) / (1 << 16)), radicalInverse_VdC); // frac since we only want range [0; 1[
-}
-
-uint baseHash(uint3 p)
-{
-	p = 1103515245u * ((p.xyz >> 1u) ^ (p.yzx));
-	uint h32 = 1103515245u * ((p.x ^ p.z) ^ (p.y >> 3u));
-	return h32 ^ (h32 >> 16);
-}
-
-// Great quality hash with 3D input
-// based on: https://www.shadertoy.com/view/Xt3cDn
-uint3 hash33(uint3 x)
-{
-	uint n = baseHash(x);
-	return uint3(n, n * 16807u, n * 48271u); //see: http://random.mat.sbg.ac.at/results/karl/server/node4.html
-}
-
 [numthreads(POSTPROCESS_BLOCKSIZE, POSTPROCESS_BLOCKSIZE, 1)]
 void main(uint3 DTid : SV_DispatchThreadID)
 {
-	const float2 uv = (DTid.xy + 0.5) * postprocess.resolution_rcp;
+	if (any(DTid.xy >= postprocess.resolution))
+		return;
 
-	const float depth = texture_depth[DTid.xy * ssr_downscalefactor];
+	const uint2 samplePixel = GetRaySamplePixel(DTid.xy, ssr_downscalefactor);
+	const float2 uv = (samplePixel + 0.5f) * GetCamera().internal_resolution_rcp;
 
-	const half3 normal_roughness = texture_normal_roughness[DTid.xy * ssr_downscalefactor].rgb;
+	const float depth = texture_depth[samplePixel];
+
+	const half3 normal_roughness = texture_normal_roughness[samplePixel].rgb;
 	const half roughness = normal_roughness.b;
 
 	if (!NeedReflection(roughness, depth, ssr_roughness_cutoff))
@@ -101,64 +72,91 @@ void main(uint3 DTid : SV_DispatchThreadID)
 		return;
 	}
 
-	// Everthing in world space:
+	// Everything in world space:
 	const float3 P = reconstruct_position(uv, depth);
 	const float3 N = decode_normal(normal_roughness.rg);
 	const float3 V = normalize(GetCamera().frustum_corners.screen_to_nearplane(uv) - P); // ortho support
 	const float NdotV = saturate(dot(N, V));
 
-	const float resolveSpatialScale = saturate(roughness * 5.0); // roughness 0.2 is destination
-	const float2 resolveSpatialSize = lerp(resolveSpatialSizeMinMax.x, resolveSpatialSizeMinMax.y, resolveSpatialScale);
+	// Use the central ray to locate the reflected image. A miss in a
+	// neighboring pixel must not move this reflection to the far plane.
+	float z = compute_lineardepth(depth);
+	float hitDistance = min(texture_rayLength[DTid.xy], GetCamera().z_far);
+	float viewDistance = length(P - GetCamera().position);
+	float virtualDepth = z + hitDistance * (z / max(viewDistance, 1e-5));
+	texture_reprojectionDepth[DTid.xy] = compute_inverse_lineardepth(min(virtualDepth, GetCamera().z_far));
 
-	float4 result = 0.0f;
-	float weightSum = 0.0f;
-
-	float mean = 0.0f;
-	float S = 0.0f;
-
-	float closestRayLength = 0.0f;
-
-	const uint sampleCount = resolveSpatialReconstructionCount;
-	const uint2 random = hash33(uint3(DTid.xy, GetFrame().frame_count)).xy;
-
-	for (int i = 0; i < sampleCount; i++)
+	// The mirror branch of ReflectionDir_GGX is deterministic. A spatial
+	// filter would soften the image even when every ray is exact.
+	if (roughness <= 0.05)
 	{
-		float2 offset = (hammersley2d_random(i, sampleCount, random) - 0.5) * resolveSpatialSize;
-		
-		int2 neighborCoord = DTid.xy + offset;
-
-		float neighborDepth = texture_depth[neighborCoord * ssr_downscalefactor];
-		if (neighborDepth > 0.0)
-		{
-			float weight = GetWeight(neighborCoord, V, N, roughness, NdotV);
-
-			float4 sampleColor = texture_rayIndirectSpecular[neighborCoord];
-			sampleColor.rgb *= rcp(1 + Luminance(sampleColor.rgb));
-
-			result += sampleColor * weight;
-			weightSum += weight;
-
-			GetWeightedVariance(sampleColor, weight, weightSum, mean, S);
-
-			if (weight > 0.001)
-			{
-				float neighborRayLength = texture_rayLength[neighborCoord];
-				closestRayLength = max(closestRayLength, neighborRayLength);
-			}
-		}
+		texture_resolve[DTid.xy] = texture_rayIndirectSpecular[DTid.xy];
+		texture_resolve_variance[DTid.xy] = 0;
+		return;
 	}
 
-	result /= weightSum;
-	result.rgb *= rcp(1 - Luminance(result.rgb));
+	float4 result = 0;
+	float weightSum = 0;
+	float mean = 0, S = 0;
+	float peak = 0, nextPeak = 0;
+	float4 strongest = 0;
+	float footprint = lerp(0.5, 0.1, smoothstep(0.2, 0.7, roughness));
+	// Centered, stable footprint. Only reuse rays from compatible surfaces.
+	[loop]
+	for (int i = 0; i < 9; ++i)
+	{
+		int2 offset = int2(i % 3, i / 3) - 1;
+		int2 tap = int2(DTid.xy) + offset;
+		if (any(uint2(tap) >= postprocess.resolution))
+			continue;
 
-	// Population variance
-	float resolveVariance = S / weightSum;
+		uint2 pixel = GetRaySamplePixel(tap, ssr_downscalefactor);
+		float sampleDepth = texture_depth[pixel];
+		float3 guide = texture_normal_roughness[pixel].rgb;
+		if (!NeedReflection(guide.b, sampleDepth, ssr_roughness_cutoff))
+			continue;
 
-	// Convert to post-projection depth so we can construct dual source reprojection buffers later
-	const float lineardepth = texture_lineardepth[DTid.xy * ssr_downscalefactor] * GetCamera().z_far;
-	float reprojectionDepth = compute_inverse_lineardepth(lineardepth + closestRayLength);
+		float compatibility = saturate(1 - abs(z - compute_lineardepth(sampleDepth)) / max(0.04 * z, 0.0001));
+		compatibility *= saturate(1 - abs(roughness - guide.b) * 8);
+		compatibility *= saturate(10 * dot(N, decode_normal(guide.xy)) - 9);
+		float weight = GetWeight(tap, V, N, roughness, NdotV);
+		// Even the narrowest stochastic lobe needs neighbors to estimate variance.
+		if (i != 4)
+			weight *= sqr(compatibility) * exp2(-footprint * dot(offset, offset));
+		if (weight <= 0 || !isfinite(weight))
+			continue;
 
-	texture_resolve[DTid.xy] = max(result, 0.00001f);
-	texture_resolve_variance[DTid.xy] = resolveVariance;
-	texture_reprojectionDepth[DTid.xy] = reprojectionDepth;
+		float4 color = texture_rayIndirectSpecular[tap];
+		float lum = Luminance(color.rgb);
+		color.rgb /= 1 + lum;
+		nextPeak = max(nextPeak, min(lum, peak));
+		if (lum > peak)
+		{
+			strongest = float4(color.rgb * weight, weight);
+			peak = lum;
+		}
+		result += color * weight;
+		weightSum += weight;
+		GetWeightedVariance(color, weight, weightSum, mean, S);
+	}
+
+	if (weightSum > 0)
+	{
+		// An isolated bright ray on a rough surface would otherwise be
+		// replicated across the entire reconstruction footprint. Preserve
+		// coherent highlights, sharp reflections and the sample's hue.
+		float limit = 0.025 + 6 * nextPeak;
+		float amount = smoothstep(0.25, 0.5, roughness) * saturate(2 * (1 - strongest.a / weightSum));
+		float removed = amount * saturate((peak - limit) / max(peak * (1 + limit), 1e-6));
+		result.rgb -= strongest.rgb * removed;
+		result /= weightSum;
+		result.rgb /= max(1e-5, 1 - Luminance(result.rgb));
+		texture_resolve[DTid.xy] = clamp(result, 0, 64512.0);
+		texture_resolve_variance[DTid.xy] = max(0, S / weightSum);
+	}
+	else
+	{
+		texture_resolve[DTid.xy] = texture_rayIndirectSpecular[DTid.xy];
+		texture_resolve_variance[DTid.xy] = 0;
+	}
 }

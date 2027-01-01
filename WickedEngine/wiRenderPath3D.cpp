@@ -1547,17 +1547,6 @@ namespace wi
 				device->EventEnd(cmd);
 			}
 
-			if (getRaytracedReflectionEnabled() && rtSpecularGI.IsValid())
-			{
-				wi::renderer::Postprocess_RTReflection(
-					rtreflectionResources,
-					*scene,
-					rtSpecularGI,
-					cmd,
-					getRaytracedReflectionsRange(),
-					getReflectionRoughnessCutoff()
-				);
-			}
 			if (getRaytracedDiffuseEnabled() && rtDiffuseGI.IsValid())
 			{
 				wi::renderer::Postprocess_RTDiffuse(
@@ -1567,6 +1556,18 @@ namespace wi
 					cmd,
 					getRaytracedDiffuseRange(),
 					wi::renderer::GetSurfelGIEnabled() ? &rtDiffuseGI : nullptr
+				);
+			}
+			if (getRaytracedReflectionEnabled() && rtSpecularGI.IsValid())
+			{
+				wi::renderer::Postprocess_RTReflection(
+					rtreflectionResources,
+					*scene,
+					rtSpecularGI,
+					cmd,
+					getRaytracedReflectionsRange(),
+					getReflectionRoughnessCutoff(),
+					getRaytracedDiffuseEnabled() && rtDiffuseGI.IsValid() ? &rtdiffuseResources : nullptr
 				);
 			}
 			if (wi::renderer::GetVXGIEnabled())
@@ -2584,7 +2585,8 @@ namespace wi
 				wi::renderer::Postprocess_TemporalAA(
 					temporalAAResources,
 					*rt_read,
-					cmd
+					cmd,
+					getRaytracedReflectionEnabled() && rtSpecularGI.IsValid() ? &rtreflectionResources.texture_resolve_reprojectionDepth : nullptr
 				);
 				rt_first = temporalAAResources.GetCurrent();
 			}

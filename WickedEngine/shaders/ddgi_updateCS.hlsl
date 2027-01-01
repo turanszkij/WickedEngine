@@ -104,7 +104,8 @@ void main(uint2 GTid : SV_GroupThreadID, uint2 Gid : SV_GroupID, uint groupIndex
 
 	float total_weight = 0;
 
-	uint remaining_rays = min(ddgiRayCountBuffer[probeIndex] * DDGI_RAY_BUCKET_COUNT, DDGI_MAX_RAYCOUNT);
+	const uint ray_count = min(ddgiRayCountBuffer[probeIndex] * DDGI_RAY_BUCKET_COUNT, DDGI_MAX_RAYCOUNT);
+	uint remaining_rays = ray_count;
 	uint offset = 0;
 
 	while (remaining_rays > 0)
@@ -173,7 +174,9 @@ void main(uint2 GTid : SV_GroupThreadID, uint2 Gid : SV_GroupID, uint groupIndex
 	const half2 prev_result = output[pixel_current].xy;
 	if (push.frameIndex > 0)
 	{
-		result = lerp(prev_result, result, 0.02);
+		// A sparse ray set may miss this texel's narrow lobe entirely.
+		// No observation is different from an occluder at zero distance.
+		result = total_weight > WEIGHT_EPSILON ? lerp(prev_result, result, 0.02) : prev_result;
 	}
 	shared_depths[flatten2D(GTid, DDGI_DEPTH_RESOLUTION)] = pack_half2(result);
 	output[pixel_current] = result;
@@ -191,6 +194,11 @@ void main(uint2 GTid : SV_GroupThreadID, uint2 Gid : SV_GroupID, uint groupIndex
 	[branch]
 	if (groupIndex == 0)
 	{
+		// The ray budget changes with variance and camera visibility. Average
+		// the repulsion over the sphere so the equilibrium stays put. A plane
+		// through the probe covers half the sphere with mean cosine 1/2.
+		probeOffsetNew *= 4.0 / max(1u, ray_count);
+
 		[branch]
 		if(GetScene().voxelgrid.IsValid())
 		{
@@ -205,7 +213,14 @@ void main(uint2 GTid : SV_GroupThreadID, uint2 Gid : SV_GroupID, uint groupIndex
 		
 		half3 probeOffset = unpack_half3(ddgiProbeBuffer[probeIndex].offset);
 		probeOffset *= probe_limit;
-		probeOffset = lerp(probeOffset, probeOffsetNew, 0.01);
+		// Discount sparse, randomly rotated samples and ignore sub-cell jitter.
+		const float3 delta = probeOffsetNew - probeOffset;
+		const float confidence = saturate(ray_count / 64.0);
+		const float deadband = probeOffsetDistance * 0.025;
+		if (dot(delta, delta) > sqr(deadband))
+		{
+			probeOffset += delta * (push.frameIndex == 0 ? 0.5 : 0.04 * confidence);
+		}
 		probeOffset = clamp(probeOffset, -probe_limit, probe_limit);
 		probeOffset /= probe_limit;
 		ddgiProbeBuffer[probeIndex].offset = pack_half3(probeOffset);
@@ -224,7 +239,10 @@ void main(uint2 GTid : SV_GroupThreadID, uint2 Gid : SV_GroupID, uint groupIndex
 			varianceData.shortMean = result;
 			varianceData.inconsistency = 1;
 		}
-		MultiscaleMeanEstimator(result, varianceData, push.blendSpeed);
+		// With very few rays a lobe can be empty. Preserve its estimate
+		// until the next observation instead of inserting black.
+		if (total_weight > WEIGHT_EPSILON)
+			MultiscaleMeanEstimator(result, varianceData, push.blendSpeed);
 		varianceBuffer[variance_data_index].store(varianceData);
 		result = varianceData.mean;
 

@@ -85,6 +85,7 @@ wi::vector<ShaderEntry> shaders = {
 	{"ssgiCS", wi::graphics::ShaderStage::CS},
 	{"ssgi_upsampleCS", wi::graphics::ShaderStage::CS},
 	{"rtdiffuseCS", wi::graphics::ShaderStage::CS, wi::graphics::ShaderModel::SM_6_5},
+	{"rtdiffuse_lightsCS", wi::graphics::ShaderStage::CS},
 	{"rtdiffuse_spatialCS", wi::graphics::ShaderStage::CS},
 	{"rtdiffuse_temporalCS", wi::graphics::ShaderStage::CS},
 	{"rtdiffuse_upsampleCS", wi::graphics::ShaderStage::CS},
