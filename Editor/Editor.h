@@ -5,6 +5,7 @@
 #include "ComponentsWindow.h"
 #include "ProfilerWindow.h"
 #include "ContentBrowserWindow.h"
+#include "PrefabLibrary.h"
 #include "ProjectCreatorWindow.h"
 #include "ThemeEditorWindow.h"
 #include "GraphicsWindow.h"
@@ -70,6 +71,7 @@ public:
 	ComponentsWindow componentsWnd;
 	ProfilerWindow profilerWnd;
 	ContentBrowserWindow contentBrowserWnd;
+	PrefabLibraryWindow prefabLibrary;
 	ProjectCreatorWindow projectCreatorWnd;
 	ThemeEditorWindow themeEditorWnd;
 	wi::gui::Window topmenuWnd;
@@ -235,7 +237,7 @@ public:
 	void UpdatePrefabTools(float dt);
 	void UpdatePrefabParameters();
 	bool SetPrefabParameter(wi::ecs::Entity id, const std::string& field, float value, bool toggleExposure = false);
-	wi::graphics::Texture RenderPrefabThumbnail(wi::scene::Scene& scene, bool isolate = true);
+	wi::graphics::Texture RenderPrefabThumbnail(wi::scene::Scene& scene, bool isolate = true, float yaw = 0, float zoom = 1);
 	wi::ecs::Entity PrefabRoot(wi::ecs::Entity entity) const;
 	bool EditPrefab(wi::ecs::Entity root, PrefabAction action, const std::string& property = "", const std::string& variant = "");
 	void UpdatePrefabs(float dt);
@@ -254,7 +256,7 @@ public:
 	bool save_in_progress = false;
 
 	wi::graphics::Texture CreateThumbnail(wi::graphics::Texture texture, uint32_t target_width, uint32_t target_height, bool mipmaps = false) const;
-	bool SetupThumbnailCamera(wi::RenderPath3D& thumbnailRenderPath, bool requireSingleRoot);
+	bool SetupThumbnailCamera(wi::RenderPath3D& thumbnailRenderPath, bool requireSingleRoot, float yaw, float zoom);
 	wi::scene::CameraComponent thumbnail_saved_camera;
 
 	std::string save_text_message = "";

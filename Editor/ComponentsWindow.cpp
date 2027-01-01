@@ -131,6 +131,33 @@ void ComponentsWindow::Create(EditorComponent* _editor)
 		AddWidget(widget);
 	}
 
+	auto manage = [this](wi::gui::Button& button, const char* text, const std::string& command) {
+		button.Create(text);
+		button.SetVisible(false);
+		button.OnClick([this, command](wi::gui::EventArgs) {
+			const Entity root = prefabRoot;
+			const auto tab = editor->GetCurrentEditorScene().id;
+			wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, command, root, tab](uint64_t) {
+				if (editor->GetCurrentEditorScene().id != tab)
+					return;
+				auto* node = editor->GetCurrentScene().prefabs.GetComponent(root);
+				if (!node || node->source.empty())
+					return;
+				auto& library = editor->prefabLibrary;
+				if (command == "base")
+				{
+					library.current = node->source;
+					library.Action("base");
+				}
+				else
+					library.Show(node->source, root, command == "inspect");
+			});
+		});
+		AddWidget(&button);
+	};
+	manage(prefabBrowse, "Library", "library");
+	manage(prefabInspect, "Overrides", "inspect");
+	manage(prefabBase, "Open base", "base");
 	prefabTools.Create("");
 	prefabTools.SetInvalidSelectionText("Instance tools");
 	prefabTools.AddItem("Select all instances", (uint64_t)Action::SelectAll);
@@ -1100,6 +1127,109 @@ void ComponentsWindow::UpdateData(float dt)
 {
 	animWnd.UpdateData();
 	weatherWnd.UpdateData();
+	prefabMarkers.clear();
+	if (!prefabRoot || overrideFields.empty() || !IsVisible() || IsCollapsed())
+		return;
+	auto mark = [&](const auto& window, wi::gui::Widget& control, const char* name) {
+		if (!window.IsVisible() || window.IsCollapsed() || !control.IsVisible())
+			return;
+		auto entry = overrideFields.find({window.entity, name});
+		if (entry == overrideFields.end())
+			return;
+		prefabMarkers.push_back(&control);
+		if (wi::input::Press(wi::input::MOUSE_BUTTON_RIGHT) && control.hitBox.intersects(control.GetPointerHitbox()) &&
+			!editor->prefabLibrary.IsVisible())
+		{
+			const auto root = prefabRoot;
+			const auto field = entry->second;
+			wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, root, field](uint64_t) {
+				auto* link = editor->GetCurrentScene().prefabs.GetComponent(root);
+				if (!link || link->source.empty())
+					return;
+				auto& inspector = editor->prefabLibrary;
+				inspector.Show(link->source, root, true);
+				for (int i = 0; i < (int)inspector.fields.size(); ++i)
+					if (inspector.fields[i] == field)
+					{
+						inspector.details.ClearSelection();
+						inspector.details.Select(i);
+						inspector.details.FocusOnItem(i);
+						break;
+					}
+			});
+		}
+	};
+	mark(nameWnd, nameWnd.nameInput, "Name");
+	mark(transformWnd, transformWnd.txInput, "Position X");
+	mark(transformWnd, transformWnd.tyInput, "Position Y");
+	mark(transformWnd, transformWnd.tzInput, "Position Z");
+	mark(transformWnd, transformWnd.sxInput, "Scale X");
+	mark(transformWnd, transformWnd.syInput, "Scale Y");
+	mark(transformWnd, transformWnd.szInput, "Scale Z");
+	for (auto* input : {&transformWnd.rxInput, &transformWnd.ryInput, &transformWnd.rzInput, &transformWnd.rwInput,
+		&transformWnd.pitchInput, &transformWnd.yawInput, &transformWnd.rollInput})
+		mark(transformWnd, *input, "Rotation");
+	mark(materialWnd, materialWnd.materialNameField, "Name");
+	mark(materialWnd, materialWnd.emissiveSlider, "Emission");
+	mark(materialWnd, materialWnd.roughnessSlider, "Roughness");
+	mark(materialWnd, materialWnd.normalMapSlider, "Normal strength");
+	mark(materialWnd, materialWnd.metalnessSlider, "Metalness");
+	mark(materialWnd, materialWnd.reflectanceSlider, "Reflectance");
+	mark(materialWnd, materialWnd.refractionSlider, "Refraction");
+	mark(materialWnd, materialWnd.alphaRefSlider, "Alpha reference");
+	mark(materialWnd, materialWnd.saturationSlider, "Saturation");
+	mark(materialWnd, materialWnd.transmissionSlider, "Transmission");
+	mark(materialWnd, materialWnd.sheenRoughnessSlider, "Sheen roughness");
+	mark(materialWnd, materialWnd.clearcoatSlider, "Clearcoat");
+	mark(materialWnd, materialWnd.clearcoatRoughnessSlider, "Clearcoat roughness");
+	const char* colors[] = { "Base color", "Specular", "Emission", "", "Sheen" };
+	const int selected = materialWnd.colorComboBox.GetSelected();
+	if (selected >= 0 && selected < (int)arraysize(colors))
+		mark(materialWnd, materialWnd.colorComboBox, colors[selected]);
+	const char* objectColors[] = { "Object color", "Object emission", "Rim highlight" };
+	const int index = objectWnd.colorComboBox.GetSelected();
+	if (index >= 0 && index < (int)arraysize(objectColors))
+		mark(objectWnd, objectWnd.colorComboBox, objectColors[index]);
+	mark(objectWnd, objectWnd.lodSlider, "LOD bias");
+	mark(objectWnd, objectWnd.drawdistanceSlider, "Draw distance");
+	mark(objectWnd, objectWnd.alphaRefSlider, "Object alpha reference");
+	mark(lightWnd, lightWnd.typeSelectorComboBox, "Light type");
+	mark(lightWnd, lightWnd.intensitySlider, "Light intensity");
+	mark(lightWnd, lightWnd.radiusSlider, "Light radius");
+	mark(lightWnd, lightWnd.rangeSlider, "Light range");
+	mark(lightWnd, lightWnd.lengthSlider, "Light length");
+	mark(lightWnd, lightWnd.heightSlider, "Light height");
+	mark(lightWnd, lightWnd.outerConeAngleSlider, "Outer angle");
+	mark(lightWnd, lightWnd.innerConeAngleSlider, "Inner angle");
+	mark(lightWnd, lightWnd.volumetricBoostSlider, "Volumetric boost");
+	mark(lightWnd, lightWnd.colorPicker, "Light color");
+	mark(cameraComponentWnd, cameraComponentWnd.fovSlider, "Field of view");
+	mark(cameraComponentWnd, cameraComponentWnd.farPlaneSlider, "Far plane");
+	mark(cameraComponentWnd, cameraComponentWnd.nearPlaneSlider, "Near plane");
+	mark(cameraComponentWnd, cameraComponentWnd.focalLengthSlider, "Focal length");
+	mark(cameraComponentWnd, cameraComponentWnd.apertureSizeSlider, "Aperture");
+	mark(layerWnd, layerWnd.label, "Layer mask");
+	mark(soundWnd, soundWnd.volumeSlider, "Sound volume");
+	mark(videoWnd, videoWnd.volumeSlider, "Video volume");
+}
+
+void ComponentsWindow::Render(const wi::Canvas& canvas, CommandList cmd) const
+{
+	wi::gui::Window::Render(canvas, cmd);
+	if (!IsVisible() || IsCollapsed())
+		return;
+	for (auto* widget : prefabMarkers)
+	{
+		if (!widget->IsVisible())
+			continue;
+		widget->ApplyScissor(canvas, widget->scissorRect, cmd);
+		wi::image::Params line;
+		line.pos = widget->translation;
+		line.siz = XMFLOAT2(3, widget->GetSize().y);
+		line.color = wi::Color(96, 193, 255);
+		wi::image::Draw(nullptr, line, cmd);
+	}
+
 }
 
 void ComponentsWindow::ResizeLayout()
@@ -1205,6 +1335,7 @@ void ComponentsWindow::ResizeLayout()
 	row({ &prefabValues }, 35);
 	row({ &prefabApply, &prefabRevert }, 22);
 	row({ &prefabVariant, &prefabUnpack, &prefabUnpackAll }, 22);
+	row({ &prefabBrowse, &prefabInspect, &prefabBase }, 22);
 	row({ &prefabTools }, 22);
 
 	if (scene.names.Contains(nameWnd.entity))

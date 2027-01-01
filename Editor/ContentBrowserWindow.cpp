@@ -45,6 +45,14 @@ void ContentBrowserWindow::Create(EditorComponent* _editor)
 		editor->SavePrefabAs();
 	});
 	AddWidget(&savePrefabButton);
+	libraryButton.Create("Prefab library");
+	libraryButton.SetTooltip("Browse inheritance, search, preview and manage prefab assets");
+	libraryButton.OnClick([this](wi::gui::EventArgs) {
+		wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this](uint64_t) {
+			editor->prefabLibrary.Show();
+		});
+	});
+	AddWidget(&libraryButton, wi::gui::Window::AttachmentOptions::NONE);
 
 	SetVisible(false);
 }
@@ -169,6 +177,10 @@ void ContentBrowserWindow::ResizeLayout()
 	savePrefabButton.Detach();
 	savePrefabButton.SetPos(XMFLOAT2(translation.x + 2 * separator + 20, translation.y + control_size + padding));
 	savePrefabButton.AttachTo(this);
+	libraryButton.Detach();
+	libraryButton.SetPos(XMFLOAT2(translation.x + 2 * separator + 244, translation.y + control_size + padding));
+	libraryButton.SetSize(XMFLOAT2(120, 25));
+	libraryButton.AttachTo(this);
 
 	openFolderButton.Detach();
 	openFolderButton.SetPos(XMFLOAT2(translation.x + padding, translation.y + scale.y - openFolderButton.GetSize().y - padding));

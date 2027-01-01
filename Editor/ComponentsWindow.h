@@ -1,4 +1,5 @@
 #pragma once
+#include <map>
 #include "MaterialWindow.h"
 #include "WeatherWindow.h"
 #include "ObjectWindow.h"
@@ -42,6 +43,9 @@ class ComponentsWindow : public wi::gui::Window
 public:
 	void Create(EditorComponent* editor);
 	void UpdateData(float dt);
+	void Render(const wi::Canvas& canvas, wi::graphics::CommandList cmd) const override;
+	std::map<std::pair<wi::ecs::Entity, std::string>, std::string> overrideFields;
+	std::vector<wi::gui::Widget*> prefabMarkers;
 
 	void ResizeLayout() override;
 
@@ -51,7 +55,7 @@ public:
 	wi::gui::Button prefabPreview, prefabBack, prefabSave, prefabDiscard, prefabAutoSave;
 	wi::gui::ComboBox prefabTools, prefabTrail, prefabParameters;
 	wi::gui::TextInputField prefabValue;
-	wi::gui::Button prefabExpose;
+	wi::gui::Button prefabExpose, prefabBrowse, prefabInspect, prefabBase;
 	struct Parameter
 	{
 		wi::ecs::Entity id;

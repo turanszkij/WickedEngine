@@ -1535,6 +1535,8 @@ void EditorComponent::Load()
 
 	contentBrowserWnd.Create(this);
 	GetGUI().AddWidget(&contentBrowserWnd);
+	prefabLibrary.Create(this);
+	GetGUI().AddWidget(&prefabLibrary);
 
 	projectCreatorWnd.Create(this);
 	GetGUI().AddWidget(&projectCreatorWnd);
@@ -6467,7 +6469,7 @@ Texture EditorComponent::CreateThumbnail(Texture texture, uint32_t target_width,
 	return thumbnail;
 }
 
-bool EditorComponent::SetupThumbnailCamera(wi::RenderPath3D& thumbnailRenderPath, bool requireSingleRoot)
+bool EditorComponent::SetupThumbnailCamera(wi::RenderPath3D& thumbnailRenderPath, bool requireSingleRoot, float yaw, float zoom)
 {
 	Scene& scene = *thumbnailRenderPath.scene;
 
@@ -6515,9 +6517,9 @@ bool EditorComponent::SetupThumbnailCamera(wi::RenderPath3D& thumbnailRenderPath
 	// Create temp camera for thumbnail
 	XMFLOAT3 bounds_center = combined_bounds.getCenter();
 	float bounds_radius = combined_bounds.getRadius();
-	float camera_distance = bounds_radius * 2.0f; // Distance multiplier for framing
+	float camera_distance = bounds_radius * 2.0f / zoom; // Distance multiplier for framing
 
-	float horizontal_angle = wi::math::DegreesToRadians(-50.0f);
+	float horizontal_angle = wi::math::DegreesToRadians(-50.0f) + yaw;
 	float elevation_angle = wi::math::DegreesToRadians(20.0f);
 	float horizontal_distance = camera_distance * std::cos(elevation_angle);
 	float vertical_offset = camera_distance * std::sin(elevation_angle);
@@ -6553,7 +6555,7 @@ bool EditorComponent::SetupThumbnailCamera(wi::RenderPath3D& thumbnailRenderPath
 	return true;
 }
 
-Texture EditorComponent::RenderPrefabThumbnail(Scene& scene, bool isolate)
+Texture EditorComponent::RenderPrefabThumbnail(Scene& scene, bool isolate, float yaw, float zoom)
 {
 	// A newly deserialized scene has no GPU geometry allocations until a
 	// nonzero update. Build a render-only snapshot so thumbnail creation
@@ -6575,7 +6577,7 @@ Texture EditorComponent::RenderPrefabThumbnail(Scene& scene, bool isolate)
 	preview.width = 512;
 	preview.height = 256;
 	preview.scene = isolated ? isolated.get() : &scene;
-	if (!SetupThumbnailCamera(preview, !isolate))
+	if (!SetupThumbnailCamera(preview, !isolate, yaw, zoom))
 		return {};
 	const bool grid = wi::renderer::GetToDrawGridHelper();
 	wi::renderer::SetToDrawGridHelper(false);

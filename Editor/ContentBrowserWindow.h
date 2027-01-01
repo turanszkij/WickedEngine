@@ -35,7 +35,7 @@ public:
 	wi::gui::Button folderButtons[SELECTION_COUNT];
 	std::deque<wi::gui::Button> itemButtons;
 
-	wi::gui::Button savePrefabButton;
+	wi::gui::Button savePrefabButton, libraryButton;
 	wi::gui::Button openFolderButton;
 	wi::gui::ComboBox sortingComboBox;
 

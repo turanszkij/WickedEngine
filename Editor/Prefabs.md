@@ -39,6 +39,22 @@ Open a source in its own tab. Use the editing trail to return to an outer prefab
 
 The instance tools menu can select matching roots, replace a selection, relink a source, reveal its folder or list dependencies. A batch replacement has one undo step. Source writes can keep one previous revision beside the asset as a `.bak` file. Restoring it affects every placement that reads that source. Check the revision before restoring, as a later save can replace this backup.
 
+## Prefab library
+
+Click **Prefab library** in the Content Browser or **Library** on a linked instance. The tree groups variants under their immediate base. Nested placements count as references, without adding an inheritance edge. The header shows the chain to the selected asset. Double-click a tree entry to edit it, or use **Open base** for its immediate parent. The editing trail in the inspector returns to previously opened sources.
+
+- Search by asset name, tag, category or component type. Press Enter to save a category or tags. Favorites and labels are local editor settings keyed by path.
+- Drag the preview horizontally to orbit, scroll to zoom and right-click to reset. Mesh counts include all LODs. The GPU estimate sums mesh buffers and unique texture data, excluding render targets and driver allocations.
+- **Scan folder** recursively indexes a trusted project folder. The initial search includes recent files and folders, built-in models and prefabs, and open tabs. **Refresh** picks up disk changes. **Find references** reports dependent scenes and prefabs, including indirect dependencies, plus open placements. Files outside the scan are not counted.
+- Pin a prefab and select a sibling to **Compare**. The pinned values are shown first. **Rebase to pinned** replaces the selected variant's parent while retaining compatible overrides. **Make independent** removes only the source asset's base link. Both commands write to disk after confirmation. Close the source tab first. A cycle or an incompatible patch cancels the write.
+- For a missing source, open **Library**, scan the new location and click **Find missing source**. The editor compares stable child keys and favors a matching filename. Confirm the proposed path. For ambiguous results use **Instance tools → Relink source**. Scene undo reverses a relink.
+
+### Reviewing overrides
+
+A blue line marks edited inspector controls. Right-click a marked control or click **Overrides** to review source and local values. Right-click a row for apply and revert actions. **Apply to variant** writes to the immediate source. **Apply to base** writes one inherited property to the variant's direct parent. It refuses a property already overridden by the variant. To promote such a value, edit the variant itself and apply that property to its parent.
+
+**Copy property** or **Copy all** stores an editor-local snapshot. Select the destination instances, open **Overrides** and choose **Paste to selected**. Targets need compatible child keys. A failed batch leaves the scene untouched. A successful batch preserves placement and can be undone in one step.
+
 ## Runtime
 
 Load a saved, expanded scene. The runtime does not watch the editor dependency graph. Reload updates the template for future spawns. Finish a background load with Wait before spawning.

@@ -1010,6 +1010,8 @@ void EditorComponent::UpdatePrefabs(float dt)
 	Entity root = translator.selected.empty() ? INVALID_ENTITY : PrefabRoot(translator.selected.back().entity);
 	const bool selectionChanged = root != ui.prefabRoot;
 	ui.prefabRoot = root;
+	if (selectionChanged)
+		ui.overrideFields.clear();
 	prefabTimer -= dt;
 	if (prefabTimer > 0 && !selectionChanged)
 		return;
@@ -1066,6 +1068,13 @@ void EditorComponent::UpdatePrefabs(float dt)
 	link = Link(scene, root);
 	Changes changes;
 	const bool cleanStructure = Diff(scene, tree, link->baseline, changes);
+	ui.overrideFields.clear();
+	for (const auto& change : changes)
+	{
+		const auto it = tree.nodes.find(change.key);
+		if (it != tree.nodes.end())
+			ui.overrideFields[{it->second, change.field}] = change.ID();
+	}
 	int count = 0;
 	for (size_t i = 0; i < scene.prefabs.GetCount(); ++i)
 		if (scene.prefabs[i].source == link->source)
@@ -1152,3 +1161,4 @@ void EditorComponent::UpdatePrefabs(float dt)
 }
 
 #include "PrefabTools.inl"
+#include "PrefabLibrary.inl"
