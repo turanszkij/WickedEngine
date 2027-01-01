@@ -1736,7 +1736,10 @@ void ComponentsWindow::PushToEntityTree(wi::ecs::Entity entity, int level)
 			// Icons:
 			const auto* prefab = scene.prefabs.GetComponent(entity);
 			if (prefab && !prefab->source.empty())
+			{
 				item.name += ICON_FA_CUBE " ";
+				item.textColor = editor->GetPrefabColor(entity);
+			}
 			if (scene.layers.Contains(entity))
 			{
 				item.name += ICON_LAYER " ";

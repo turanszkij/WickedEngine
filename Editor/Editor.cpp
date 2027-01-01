@@ -5846,6 +5846,34 @@ void EditorComponent::RegisterRecentlyUsed(std::string filename)
 	contentBrowserWnd.RefreshContent();
 }
 
+void EditorComponent::DropFile(const std::string& filename)
+{
+	if (!IsPrefabFile(filename))
+	{
+		Open(filename);
+		return;
+	}
+	if (main->IsScriptReplacement())
+		return;
+
+	// A native drop has already released the mouse. Use the same linked
+	// placement and undo path as a drag from the Content Browser.
+	wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, filename](uint64_t) {
+		if (scenes.empty() || !renderPath)
+			return;
+		RegisterRecentlyUsed(filename);
+		BeginPrefabPlacement(filename, false);
+		if (pendingPrefab != filename)
+			return;
+		const auto pointer = wi::input::GetPointer();
+		if (!viewport3D_hitbox.intersects(XMFLOAT2(pointer.x, pointer.y)))
+			return; // Keep placement armed until a viewport click.
+		const long x = (long)(pointer.x - renderPath->PhysicalToLogical((uint32_t)viewport3D.top_left_x));
+		const long y = (long)(pointer.y - renderPath->PhysicalToLogical((uint32_t)viewport3D.top_left_y));
+		PreviewPrefab(wi::renderer::GetPickRay(x, y, *renderPath, GetCurrentEditorScene().camera), true);
+	});
+}
+
 void EditorComponent::Open(std::string filename)
 {
 	if (main->IsScriptReplacement())
@@ -6082,7 +6110,7 @@ void EditorComponent::Save(const std::string& filename)
 				Scene& currentScene = GetCurrentScene();
 				currentScene.Update(0);
 
-				auto thumbnailScreenshot = RenderPrefabThumbnail(currentScene);
+				auto thumbnailScreenshot = RenderPrefabThumbnail(currentScene, IsPrefabFile(filename));
 				if (!thumbnailScreenshot.IsValid())
 					thumbnailScreenshot = CreateThumbnail(*renderPath->GetLastPostprocessRT(), 256, 128);
 				archive.SetThumbnailAndResetPos(thumbnailScreenshot);
@@ -6439,30 +6467,24 @@ Texture EditorComponent::CreateThumbnail(Texture texture, uint32_t target_width,
 	return thumbnail;
 }
 
-bool EditorComponent::SetupThumbnailCamera(wi::RenderPath3D& thumbnailRenderPath)
+bool EditorComponent::SetupThumbnailCamera(wi::RenderPath3D& thumbnailRenderPath, bool requireSingleRoot)
 {
 	Scene& scene = *thumbnailRenderPath.scene;
 
-	// Check if scene has exactly one root entity
-	wi::unordered_set<Entity> all_entities;
-	scene.FindAllEntities(all_entities);
-
-	Entity root_entity = INVALID_ENTITY;
-	for (Entity entity : all_entities)
+	if (requireSingleRoot)
 	{
-		const HierarchyComponent* hierarchy_component = scene.hierarchy.GetComponent(entity);
-		if (hierarchy_component == nullptr || hierarchy_component->parentID == INVALID_ENTITY)
+		wi::unordered_set<Entity> entities;
+		scene.FindAllEntities(entities);
+		size_t roots = 0;
+		for (Entity entity : entities)
 		{
-			if (root_entity != INVALID_ENTITY)
-			{
-				return false; // More than one root entity found
-			}
-			root_entity = entity;
+			const auto* parent = scene.hierarchy.GetComponent(entity);
+			if ((!parent || parent->parentID == INVALID_ENTITY) && ++roots > 1)
+				return false;
 		}
+		if (roots != 1)
+			return false;
 	}
-
-	if (root_entity == INVALID_ENTITY)
-		return false;
 
 	AABB combined_bounds;
 	bool has_bounds = false;
@@ -6483,11 +6505,8 @@ bool EditorComponent::SetupThumbnailCamera(wi::RenderPath3D& thumbnailRenderPath
 		}
 	};
 
-	add_entity_bounds(root_entity);
-
-	scene.ForEachChild(root_entity, [&](const Entity child) {
-		add_entity_bounds(child);
-	});
+	for (size_t i = 0; i < scene.objects.GetCount(); ++i)
+		add_entity_bounds(scene.objects.GetEntity(i));
 
 	// Only adjust camera if we have valid bounds
 	if (!has_bounds || combined_bounds.getArea() <= 0)
@@ -6534,13 +6553,13 @@ bool EditorComponent::SetupThumbnailCamera(wi::RenderPath3D& thumbnailRenderPath
 	return true;
 }
 
-Texture EditorComponent::RenderPrefabThumbnail(Scene& scene)
+Texture EditorComponent::RenderPrefabThumbnail(Scene& scene, bool isolate)
 {
 	// A newly deserialized scene has no GPU geometry allocations until a
 	// nonzero update. Build a render-only snapshot so thumbnail creation
 	// cannot execute scripts or advance the source simulation.
 	std::unique_ptr<Scene> isolated;
-	if (&scene != &GetCurrentScene())
+	if (isolate)
 	{
 		isolated = std::make_unique<Scene>();
 		isolated->transforms.Copy(scene.transforms);
@@ -6556,7 +6575,7 @@ Texture EditorComponent::RenderPrefabThumbnail(Scene& scene)
 	preview.width = 512;
 	preview.height = 256;
 	preview.scene = isolated ? isolated.get() : &scene;
-	if (!SetupThumbnailCamera(preview))
+	if (!SetupThumbnailCamera(preview, !isolate))
 		return {};
 	const bool grid = wi::renderer::GetToDrawGridHelper();
 	wi::renderer::SetToDrawGridHelper(false);

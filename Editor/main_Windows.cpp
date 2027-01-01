@@ -86,7 +86,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
 				}
 				std::string filename;
 				wi::helper::StringConvert(wfilename, filename);
-				editor.renderComponent.Open(filename);
+				editor.renderComponent.DropFile(filename);
 			}
 			SetForegroundWindow(hWnd);
 		}

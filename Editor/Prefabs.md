@@ -12,7 +12,9 @@ The placement pivot is the mean of the selected top-level transform positions. F
 
 ## Place
 
-Open **Content Browser**. Find the file in **All** or its recent folder. Drag a tile onto the viewport or click the tile and then click a surface. The wheel rotates the preview in 15-degree steps. Toggle grid snapping with **G**, contact using the bounding box with **B**, and alignment to the surface normal with **N**. Hold **Shift** to place another copy. Large meshes use a wire box above 12,000 preview triangles. A ray that misses geometry can land on the Y=0 plane. Press **Esc** to cancel. Each placement selects its new root and is one undoable action. Right-click a tile to edit its source in a separate tab. Keep the single root when editing.
+Open **Content Browser → Prefabs** to see prefab files from recent files and folders, `Content/prefabs` and `Content/models`. The **All** view still lists ordinary scenes as well. Save an older prefab in its source tab to regenerate its preview.
+
+Drop a `.prefab.wiscene` file from the desktop into the viewport to create a linked instance. Ordinary scene drops keep their existing behavior. Drag a tile onto the viewport or click the tile and then click a surface. The wheel rotates the preview in 15-degree steps. Toggle grid snapping with **G**, contact using the bounding box with **B**, and alignment to the surface normal with **N**. Hold **Shift** to place another copy. Large meshes use a wire box above 12,000 preview triangles. A ray that misses geometry can land on the Y=0 plane. Press **Esc** to cancel. Each placement selects its new root and is one undoable action. Right-click a tile to edit its source in a separate tab. Keep the single root when editing.
 
 ## Working with an instance
 

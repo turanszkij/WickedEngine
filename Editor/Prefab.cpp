@@ -986,6 +986,20 @@ void EditorComponent::SaveVariantAs(Entity root)
 	});
 }
 
+wi::Color EditorComponent::GetPrefabColor(Entity root) const
+{
+	const auto& watches = GetCurrentEditorScene().prefabWatches;
+	const auto it = watches.find(root);
+	if (it != watches.end())
+	{
+		if (!it->second.error.empty())
+			return wi::Color::Error();
+		if (it->second.files.size() > 1)
+			return wi::Color(192, 165, 255);
+	}
+	return wi::Color(112, 198, 255);
+}
+
 void EditorComponent::UpdatePrefabs(float dt)
 {
 	if (scenes.empty())
@@ -1034,14 +1048,8 @@ void EditorComponent::UpdatePrefabs(float dt)
 	for (int i = 0; i < ui.entityTree.GetItemCount(); ++i)
 	{
 		const Entity id = ui.entityTree.GetItem(i).userdata;
-		const auto* node = Link(scene, id);
-		if (!node)
-			continue;
-		const auto it = tab.prefabWatches.find(id);
-		const bool broken = it != tab.prefabWatches.end() && !it->second.error.empty();
-		const bool inherited = it != tab.prefabWatches.end() && it->second.files.size() > 1;
-		ui.entityTree.SetItemTextColor(i, broken ? wi::Color::Error() :
-			inherited ? wi::Color(192, 165, 255) : wi::Color(112, 198, 255));
+		if (Link(scene, id))
+			ui.entityTree.SetItemTextColor(i, GetPrefabColor(id));
 	}
 
 	UpdatePrefabParameters();

@@ -187,7 +187,7 @@ int main( int argc, char* argv[] )
 		for (NSURL* url in fileURLs) {
 			if (url.isFileURL) {
 				const char* path = url.fileSystemRepresentation;
-				editor.renderComponent.Open(path);
+				editor.renderComponent.DropFile(path);
 			}
 		}
 		return YES;

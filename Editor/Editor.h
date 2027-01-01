@@ -207,6 +207,7 @@ public:
 	void RegisterRecentlyUsed(std::string filename);
 
 	void Open(std::string filename);
+	void DropFile(const std::string& filename);
 	void Save(const std::string& filename);
 	void SaveAs();
 	static bool IsPrefabFile(const std::string& path);
@@ -234,10 +235,11 @@ public:
 	void UpdatePrefabTools(float dt);
 	void UpdatePrefabParameters();
 	bool SetPrefabParameter(wi::ecs::Entity id, const std::string& field, float value, bool toggleExposure = false);
-	wi::graphics::Texture RenderPrefabThumbnail(wi::scene::Scene& scene);
+	wi::graphics::Texture RenderPrefabThumbnail(wi::scene::Scene& scene, bool isolate = true);
 	wi::ecs::Entity PrefabRoot(wi::ecs::Entity entity) const;
 	bool EditPrefab(wi::ecs::Entity root, PrefabAction action, const std::string& property = "", const std::string& variant = "");
 	void UpdatePrefabs(float dt);
+	wi::Color GetPrefabColor(wi::ecs::Entity root) const;
 	void SaveVariantAs(wi::ecs::Entity root);
 	bool PreparePrefab(wi::scene::Scene& scene, const std::string& filename);
 	float prefabTimer = 0;
@@ -252,7 +254,7 @@ public:
 	bool save_in_progress = false;
 
 	wi::graphics::Texture CreateThumbnail(wi::graphics::Texture texture, uint32_t target_width, uint32_t target_height, bool mipmaps = false) const;
-	bool SetupThumbnailCamera(wi::RenderPath3D& thumbnailRenderPath);
+	bool SetupThumbnailCamera(wi::RenderPath3D& thumbnailRenderPath, bool requireSingleRoot);
 	wi::scene::CameraComponent thumbnail_saved_camera;
 
 	std::string save_text_message = "";

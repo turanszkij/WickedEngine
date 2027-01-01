@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "ContentBrowserWindow.h"
+#include <filesystem>
 
 using namespace wi::ecs;
 using namespace wi::scene;
@@ -270,6 +271,19 @@ void ContentBrowserWindow::RefreshContent()
 		}
 	}
 
+	{
+		wi::gui::Button& button = folderButtons[SELECTION_PREFABS];
+		button.Create("Prefabs");
+		button.SetTooltip("Show prefabs in Content/prefabs, Content/models and recent folders.");
+		button.SetSize(XMFLOAT2(wid, hei));
+		button.OnClick([this](wi::gui::EventArgs) {
+			SetSelection(SELECTION_PREFABS);
+		});
+		AddWidget(&button, wi::gui::Window::AttachmentOptions::NONE);
+		if (current_selection == SELECTION_COUNT)
+			current_selection = SELECTION_PREFABS;
+	}
+
 	for (size_t i = 0; i < editor->recentFolders.size(); ++i)
 	{
 		wi::gui::Button& button = folderButtons[SELECTION_RECENTFOLDER_BEGIN + i];
@@ -320,6 +334,14 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 
 		switch (selection)
 		{
+		case SELECTION_PREFABS:
+			for (auto it = editor->recentFilenames.rbegin(); it != editor->recentFilenames.rend(); ++it)
+				AddItem(*it, ICON_FA_CUBE);
+			AddItems(content_folder + "prefabs/", "wiscene", ICON_FA_CUBE);
+			AddItems(content_folder + "models/", "wiscene", ICON_FA_CUBE);
+			for (const auto& folder : editor->recentFolders)
+				AddItems(folder, "wiscene", ICON_FA_CUBE);
+			break;
 		case SELECTION_SCRIPTS:
 			AddItems(content_folder + "scripts/", "lua", ICON_SCRIPT);
 			openFolderButton.OnClick([this](wi::gui::EventArgs args) {
@@ -438,17 +460,32 @@ void ContentBrowserWindow::AddItems(const std::string& folder, const std::string
 
 void ContentBrowserWindow::AddItem(const std::string& fileName, const std::string& icon)
 {
+	if (current_selection == SELECTION_PREFABS && !EditorComponent::IsPrefabFile(fileName))
+		return;
 	if (!wi::helper::FileExists(fileName))
 		return;
 
+	// Recent entries and built-in directories can reach the same prefab
+	// through symlinks or relative paths. Keep the newest entry's sort index.
+	std::string path = fileName;
+	if (current_selection == SELECTION_PREFABS)
+	{
+		std::error_code ec;
+		const auto canonical = std::filesystem::canonical(std::filesystem::u8path(fileName), ec);
+		if (!ec)
+		{
+			const auto bytes = canonical.generic_u8string();
+			path.assign(bytes.begin(), bytes.end());
+		}
+	}
 	for (const auto& item : added_items)
 	{
-		if (item.fileName == fileName)
+		if (item.fileName == path)
 			return;
 	}
 
 	ItemInfo info;
-	info.fileName = fileName;
+	info.fileName = path;
 	info.icon = icon;
 	info.file_size = wi::helper::FileSize(fileName);
 
