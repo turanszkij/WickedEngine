@@ -653,12 +653,15 @@ namespace wi
 		// Check whether shadow mask is required:
 		if (wi::renderer::GetScreenSpaceShadowsEnabled() || wi::renderer::GetRaytracedShadowsEnabled())
 		{
-			if (!rtShadow.IsValid())
+			// A 2x2 block in one R8 slice stores one 32-light bucket at trace resolution.
+			const bool packed_shadows = wi::renderer::GetRaytracedShadowsEnabled() && scene->lights.GetCount() > SHADOW_MASK_FILTERED_COUNT;
+			const uint32_t slices = SHADOW_MASK_FILTERED_COUNT + (packed_shadows ? SHADER_ENTITY_TILE_BUCKET_COUNT : 0);
+			if (!rtShadow.IsValid() || rtShadow.desc.array_size < slices)
 			{
 				TextureDesc desc;
 				desc.bind_flags = BindFlag::SHADER_RESOURCE | BindFlag::UNORDERED_ACCESS;
 				desc.format = Format::R8_UNORM;
-				desc.array_size = 16;
+				desc.array_size = slices;
 				desc.width = internalResolution.x;
 				desc.height = internalResolution.y;
 				desc.layout = ResourceState::SHADER_RESOURCE_COMPUTE;
@@ -780,6 +783,10 @@ namespace wi
 		if (rtShadow.IsValid())
 		{
 			camera->shadercamera_options |= SHADERCAMERA_OPTION_USE_SHADOW_MASK;
+			if (rtShadow.desc.array_size > SHADOW_MASK_FILTERED_COUNT && wi::renderer::GetRaytracedShadowsEnabled())
+			{
+				camera->shadercamera_options |= SHADERCAMERA_OPTION_PACKED_SHADOWS;
+			}
 			camera->texture_rtshadow_index = device->GetDescriptorIndex(&rtShadow, SubresourceType::SRV);
 		}
 		else
@@ -1349,15 +1356,6 @@ namespace wi
 			device->WaitCommandList(cmd, cmd_prepareframe_async); // shadow map waits for UpdateRenderDataAsync (particle-shadowmap interaction)
 			wi::jobsystem::Execute(ctx, [this, cmd](wi::jobsystem::JobArgs args) {
 				wi::renderer::DrawShadowmaps(visibility_main, cmd);
-			});
-		}
-
-		if (wi::renderer::GetVXGIEnabled() && getSceneUpdateEnabled())
-		{
-			cmd = device->BeginCommandList();
-			device->WaitCommandList(cmd, cmd_prepareframe_async);
-			wi::jobsystem::Execute(ctx, [cmd, this](wi::jobsystem::JobArgs args) {
-				wi::renderer::VXGI_Voxelize(visibility_main, cmd);
 			});
 		}
 
@@ -1937,6 +1935,21 @@ namespace wi
 		wi::jobsystem::Execute(ctx, [this, cmd](wi::jobsystem::JobArgs args) {
 			wi::renderer::TextureStreamingReadbackCopy(*scene, cmd);
 		});
+
+		if (wi::renderer::GetVXGIEnabled() && getSceneUpdateEnabled())
+		{
+			CommandList cmd_vxgi = device->BeginCommandList(QUEUE_COMPUTE);
+			device->WaitCommandList(cmd_vxgi, cmd_postprocess);
+			wi::jobsystem::Execute(ctx, [this, cmd_vxgi](wi::jobsystem::JobArgs args) {
+				wi::renderer::BindCameraCB(
+					*camera,
+					camera_previous,
+					camera_reflection,
+					cmd_vxgi
+				);
+				wi::renderer::VXGI_Voxelize(visibility_main, cmd_vxgi);
+			});
+		}
 
 		RenderPath2D::Render();
 

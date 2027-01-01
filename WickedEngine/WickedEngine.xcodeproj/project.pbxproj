@@ -539,7 +539,6 @@
 		1ED5778B2F0115B40032621C /* objectDS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectDS.hlsl; sourceTree = "<group>"; };
 		1ED5778C2F0115B40032621C /* objectDS_prepass.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectDS_prepass.hlsl; sourceTree = "<group>"; };
 		1ED5778E2F0115B40032621C /* objectDS_simple.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectDS_simple.hlsl; sourceTree = "<group>"; };
-		1ED5778F2F0115B40032621C /* objectGS_voxelizer.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectGS_voxelizer.hlsl; sourceTree = "<group>"; };
 		1ED577902F0115B40032621C /* objectHF.hlsli */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectHF.hlsli; sourceTree = "<group>"; };
 		1ED577912F0115B40032621C /* objectHF_mesh_shading.hlsli */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectHF_mesh_shading.hlsli; sourceTree = "<group>"; };
 		1ED577922F0115B40032621C /* objectHF_tessellation.hlsli */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectHF_tessellation.hlsli; sourceTree = "<group>"; };
@@ -558,7 +557,6 @@
 		1ED577A02F0115B40032621C /* objectPS_prepass_alphatest.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectPS_prepass_alphatest.hlsl; sourceTree = "<group>"; };
 		1ED577A22F0115B40032621C /* objectPS_prepass_depthonly_alphatest.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectPS_prepass_depthonly_alphatest.hlsl; sourceTree = "<group>"; };
 		1ED577A32F0115B40032621C /* objectPS_simple.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectPS_simple.hlsl; sourceTree = "<group>"; };
-		1ED577A42F0115B40032621C /* objectPS_voxelizer.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectPS_voxelizer.hlsl; sourceTree = "<group>"; };
 		1ED5C0012F0115B40032621C /* fullscreenPS_quadOverdraw.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = fullscreenPS_quadOverdraw.hlsl; sourceTree = "<group>"; };
 		1ED5C0022F0115B40032621C /* objectPS_quadOverdraw.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectPS_quadOverdraw.hlsl; sourceTree = "<group>"; };
 		1ED577A52F0115B40032621C /* objectVS_common.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectVS_common.hlsl; sourceTree = "<group>"; };
@@ -569,7 +567,6 @@
 		1ED577AB2F0115B40032621C /* objectVS_prepass_tessellation.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectVS_prepass_tessellation.hlsl; sourceTree = "<group>"; };
 		1ED577AC2F0115B40032621C /* objectVS_simple.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectVS_simple.hlsl; sourceTree = "<group>"; };
 		1ED577AD2F0115B40032621C /* objectVS_simple_tessellation.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectVS_simple_tessellation.hlsl; sourceTree = "<group>"; };
-		1ED577AE2F0115B40032621C /* objectVS_voxelizer.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = objectVS_voxelizer.hlsl; sourceTree = "<group>"; };
 		1ED577AF2F0115B40032621C /* occludeeVS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = occludeeVS.hlsl; sourceTree = "<group>"; };
 		1ED577B02F0115B40032621C /* oceanSimulatorCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = oceanSimulatorCS.hlsl; sourceTree = "<group>"; };
 		1ED577B12F0115B40032621C /* oceanSurfaceHF.hlsli */ = {isa = PBXFileReference; lastKnownFileType = text; path = oceanSurfaceHF.hlsli; sourceTree = "<group>"; };
@@ -727,7 +724,6 @@
 		1ED5784B2F0115B40032621C /* volumetriclight_spotVS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = volumetriclight_spotVS.hlsl; sourceTree = "<group>"; };
 		1ED5784C2F0115B40032621C /* volumetricLightHF.hlsli */ = {isa = PBXFileReference; lastKnownFileType = text; path = volumetricLightHF.hlsli; sourceTree = "<group>"; };
 		1ED5784D2F0115B40032621C /* voxelConeTracingHF.hlsli */ = {isa = PBXFileReference; lastKnownFileType = text; path = voxelConeTracingHF.hlsli; sourceTree = "<group>"; };
-		1ED5784E2F0115B40032621C /* voxelGS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = voxelGS.hlsl; sourceTree = "<group>"; };
 		1ED5784F2F0115B40032621C /* voxelHF.hlsli */ = {isa = PBXFileReference; lastKnownFileType = text; path = voxelHF.hlsli; sourceTree = "<group>"; };
 		1ED578502F0115B40032621C /* voxelPS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = voxelPS.hlsl; sourceTree = "<group>"; };
 		1ED578512F0115B40032621C /* voxelVS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = voxelVS.hlsl; sourceTree = "<group>"; };
@@ -735,11 +731,11 @@
 		1ED578532F0115B40032621C /* vRectLightPS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vRectLightPS.hlsl; sourceTree = "<group>"; };
 		1ED578542F0115B40032621C /* vRectLightVS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vRectLightVS.hlsl; sourceTree = "<group>"; };
 		1ED578552F0115B40032621C /* vSpotLightVS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vSpotLightVS.hlsl; sourceTree = "<group>"; };
-		1ED578562F0115B40032621C /* vxgi_offsetprevCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vxgi_offsetprevCS.hlsl; sourceTree = "<group>"; };
 		1ED578572F0115B40032621C /* vxgi_resolve_diffuseCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vxgi_resolve_diffuseCS.hlsl; sourceTree = "<group>"; };
 		1ED578582F0115B40032621C /* vxgi_resolve_specularCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vxgi_resolve_specularCS.hlsl; sourceTree = "<group>"; };
 		1ED578592F0115B40032621C /* vxgi_sdf_jumpfloodCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vxgi_sdf_jumpfloodCS.hlsl; sourceTree = "<group>"; };
 		1ED5785A2F0115B40032621C /* vxgi_temporalCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vxgi_temporalCS.hlsl; sourceTree = "<group>"; };
+		1ED577A42F0115B40032621C /* vxgi_voxelizeCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = vxgi_voxelizeCS.hlsl; sourceTree = "<group>"; };
 		1ED5785B2F0115B40032621C /* waveeffectPS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = waveeffectPS.hlsl; sourceTree = "<group>"; };
 		1ED5785C2F0115B40032621C /* wetmap_updateCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = wetmap_updateCS.hlsl; sourceTree = "<group>"; };
 		1ED5785D2F0115B40032621C /* windCS.hlsl */ = {isa = PBXFileReference; lastKnownFileType = text; path = windCS.hlsl; sourceTree = "<group>"; };
@@ -1462,7 +1458,6 @@
 				1ED5778B2F0115B40032621C /* objectDS.hlsl */,
 				1ED5778C2F0115B40032621C /* objectDS_prepass.hlsl */,
 				1ED5778E2F0115B40032621C /* objectDS_simple.hlsl */,
-				1ED5778F2F0115B40032621C /* objectGS_voxelizer.hlsl */,
 				1ED577902F0115B40032621C /* objectHF.hlsli */,
 				1ED577912F0115B40032621C /* objectHF_mesh_shading.hlsli */,
 				1ED577922F0115B40032621C /* objectHF_tessellation.hlsli */,
@@ -1483,7 +1478,6 @@
 				1ED577A32F0115B40032621C /* objectPS_simple.hlsl */,
 				1ED5C0012F0115B40032621C /* fullscreenPS_quadOverdraw.hlsl */,
 				1ED5C0022F0115B40032621C /* objectPS_quadOverdraw.hlsl */,
-				1ED577A42F0115B40032621C /* objectPS_voxelizer.hlsl */,
 				1ED577A52F0115B40032621C /* objectVS_common.hlsl */,
 				1ED577A62F0115B40032621C /* objectVS_common_tessellation.hlsl */,
 				1ED577A72F0115B40032621C /* objectVS_debug.hlsl */,
@@ -1492,7 +1486,6 @@
 				1ED577AB2F0115B40032621C /* objectVS_prepass_tessellation.hlsl */,
 				1ED577AC2F0115B40032621C /* objectVS_simple.hlsl */,
 				1ED577AD2F0115B40032621C /* objectVS_simple_tessellation.hlsl */,
-				1ED577AE2F0115B40032621C /* objectVS_voxelizer.hlsl */,
 				1ED577AF2F0115B40032621C /* occludeeVS.hlsl */,
 				1ED577B02F0115B40032621C /* oceanSimulatorCS.hlsl */,
 				1ED577B12F0115B40032621C /* oceanSurfaceHF.hlsli */,
@@ -1650,7 +1643,6 @@
 				1ED5784B2F0115B40032621C /* volumetriclight_spotVS.hlsl */,
 				1ED5784C2F0115B40032621C /* volumetricLightHF.hlsli */,
 				1ED5784D2F0115B40032621C /* voxelConeTracingHF.hlsli */,
-				1ED5784E2F0115B40032621C /* voxelGS.hlsl */,
 				1ED5784F2F0115B40032621C /* voxelHF.hlsli */,
 				1ED578502F0115B40032621C /* voxelPS.hlsl */,
 				1ED578512F0115B40032621C /* voxelVS.hlsl */,
@@ -1658,11 +1650,11 @@
 				1ED578532F0115B40032621C /* vRectLightPS.hlsl */,
 				1ED578542F0115B40032621C /* vRectLightVS.hlsl */,
 				1ED578552F0115B40032621C /* vSpotLightVS.hlsl */,
-				1ED578562F0115B40032621C /* vxgi_offsetprevCS.hlsl */,
 				1ED578572F0115B40032621C /* vxgi_resolve_diffuseCS.hlsl */,
 				1ED578582F0115B40032621C /* vxgi_resolve_specularCS.hlsl */,
 				1ED578592F0115B40032621C /* vxgi_sdf_jumpfloodCS.hlsl */,
 				1ED5785A2F0115B40032621C /* vxgi_temporalCS.hlsl */,
+				1ED577A42F0115B40032621C /* vxgi_voxelizeCS.hlsl */,
 				1ED5785B2F0115B40032621C /* waveeffectPS.hlsl */,
 				1ED5785C2F0115B40032621C /* wetmap_updateCS.hlsl */,
 				1ED5785D2F0115B40032621C /* windCS.hlsl */,

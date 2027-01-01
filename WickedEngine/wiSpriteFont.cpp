@@ -20,10 +20,6 @@ namespace wi
 		{
 			params.style = fontStyleResource.GetFontStyle();
 		}
-		else
-		{
-			params.style = 0;
-		}
 
 		if (anim.typewriter.time > 0)
 		{

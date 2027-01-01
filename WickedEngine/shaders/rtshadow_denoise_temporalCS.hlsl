@@ -101,7 +101,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uint3
 	uint4 shadow_mask = 0;
 
 	[unroll]
-	for (uint shadow_index = 4; shadow_index < 16; ++shadow_index) // first 4 lights are denoised, rest is using simple temporal blend
+	for (uint shadow_index = 4; shadow_index < SHADOW_MASK_FILTERED_COUNT; ++shadow_index) // first 4 lights are denoised, rest is using simple temporal blend
 	{
 		float previous = load_shadow(shadow_index, resolve_history[floor(prevUV * postprocess.resolution)]);
 
@@ -109,6 +109,7 @@ void main(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uint3
 		float currentMin, currentMax, currentAverage;
 		ResolverAABB(shadow_index, 0, temporalExposure, temporalScale, uv, currentMin, currentMax, currentAverage, current);
 
+		previous = clamp(previous, currentMin, currentMax);
 		float lumDifference = abs(current - previous) / max(current, max(previous, 0.2f));
 		float lumWeight = sqr(1.0f - lumDifference);
 		float blendFinal = lerp(temporalResponseMin, temporalResponseMax, lumWeight);

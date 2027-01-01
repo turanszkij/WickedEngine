@@ -1278,10 +1278,6 @@ void ImportModel_GLTF(const std::string& fileName, Scene& scene)
 				int attr_data = attr.second;
 
 				const tinygltf::Accessor& accessor = state.gltfModel.accessors[attr_data];
-				const tinygltf::BufferView& bufferView = state.gltfModel.bufferViews[accessor.bufferView];
-				const tinygltf::Buffer& buffer = state.gltfModel.buffers[bufferView.buffer];
-
-				int stride = accessor.ByteStride(bufferView);
 				size_t vertexCount = accessor.count;
 
 				if (mesh.subsets.back().indexCount == 0)
@@ -1300,89 +1296,67 @@ void ImportModel_GLTF(const std::string& fileName, Scene& scene)
 					mesh.subsets.back().indexCount = (uint32_t)vertexCount;
 				}
 
-				const uint8_t* data = buffer.data.data() + accessor.byteOffset + bufferView.byteOffset;
-
-				if (!attr_name.compare("POSITION"))
+				const uint8_t* data = nullptr;
+				int stride = 0;
+				if (accessor.bufferView >= 0)
 				{
-					mesh.vertex_positions.resize(vertexOffset + vertexCount);
-					for (size_t i = 0; i < vertexCount; ++i)
+					const tinygltf::BufferView& bufferView = state.gltfModel.bufferViews[accessor.bufferView];
+					const tinygltf::Buffer& buffer = state.gltfModel.buffers[bufferView.buffer];
+					data = buffer.data.data() + accessor.byteOffset + bufferView.byteOffset;
+					stride = accessor.ByteStride(bufferView);
+				}
+
+				if (attr_name == "POSITION" || attr_name == "NORMAL")
+				{
+					auto& values = attr_name == "POSITION" ? mesh.vertex_positions : mesh.vertex_normals;
+					values.resize(vertexOffset + vertexCount);
+					// A sparse accessor without a base buffer view starts with zeroes.
+					if (data != nullptr)
 					{
-						mesh.vertex_positions[vertexOffset + i] = *(const XMFLOAT3*)(data + i * stride);
+						for (size_t i = 0; i < vertexCount; ++i)
+						{
+							std::memcpy(&values[vertexOffset + i], data + i * stride, sizeof(XMFLOAT3));
+						}
 					}
 
-					if (accessor.sparse.isSparse)
+					const auto& sparse = accessor.sparse;
+					if (sparse.isSparse)
 					{
-						auto& sparse = accessor.sparse;
 						const tinygltf::BufferView& sparse_indices_view = state.gltfModel.bufferViews[sparse.indices.bufferView];
 						const tinygltf::BufferView& sparse_values_view = state.gltfModel.bufferViews[sparse.values.bufferView];
 						const tinygltf::Buffer& sparse_indices_buffer = state.gltfModel.buffers[sparse_indices_view.buffer];
 						const tinygltf::Buffer& sparse_values_buffer = state.gltfModel.buffers[sparse_values_view.buffer];
 						const uint8_t* sparse_indices_data = sparse_indices_buffer.data.data() + sparse.indices.byteOffset + sparse_indices_view.byteOffset;
 						const uint8_t* sparse_values_data = sparse_values_buffer.data.data() + sparse.values.byteOffset + sparse_values_view.byteOffset;
-						switch (sparse.indices.componentType)
+
+						for (int s = 0; s < sparse.count; ++s)
 						{
-						default:
-						case TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE:
-							for (int s = 0; s < sparse.count; ++s)
+							uint32_t index = 0;
+							switch (sparse.indices.componentType)
 							{
-								mesh.vertex_positions[sparse_indices_data[s]] = ((const XMFLOAT3*)sparse_values_data)[s];
+							case TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE:
+								index = sparse_indices_data[s];
+								break;
+							case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT:
+								index = reinterpret_cast<const uint16_t*>(sparse_indices_data)[s];
+								break;
+							case TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT:
+								index = reinterpret_cast<const uint32_t*>(sparse_indices_data)[s];
+								break;
+							default:
+								continue;
 							}
-							break;
-						case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT:
-							for (int s = 0; s < sparse.count; ++s)
+							// Sparse indices are local to the primitive, just like the base values.
+							if (index < vertexCount)
 							{
-								mesh.vertex_positions[((const uint16_t*)sparse_indices_data)[s]] = ((const XMFLOAT3*)sparse_values_data)[s];
+								std::memcpy(&values[vertexOffset + index], sparse_values_data + s * sizeof(XMFLOAT3), sizeof(XMFLOAT3));
 							}
-							break;
-						case TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT:
-							for (int s = 0; s < sparse.count; ++s)
-							{
-								mesh.vertex_positions[((const uint32_t*)sparse_indices_data)[s]] = ((const XMFLOAT3*)sparse_values_data)[s];
-							}
-							break;
 						}
 					}
 				}
-				else if (!attr_name.compare("NORMAL"))
+				else if (data == nullptr)
 				{
-					mesh.vertex_normals.resize(vertexOffset + vertexCount);
-					for (size_t i = 0; i < vertexCount; ++i)
-					{
-						mesh.vertex_normals[vertexOffset + i] = *(const XMFLOAT3*)(data + i * stride);
-					}
-
-					if (accessor.sparse.isSparse)
-					{
-						auto& sparse = accessor.sparse;
-						const tinygltf::BufferView& sparse_indices_view = state.gltfModel.bufferViews[sparse.indices.bufferView];
-						const tinygltf::BufferView& sparse_values_view = state.gltfModel.bufferViews[sparse.values.bufferView];
-						const tinygltf::Buffer& sparse_indices_buffer = state.gltfModel.buffers[sparse_indices_view.buffer];
-						const tinygltf::Buffer& sparse_values_buffer = state.gltfModel.buffers[sparse_values_view.buffer];
-						const uint8_t* sparse_indices_data = sparse_indices_buffer.data.data() + sparse.indices.byteOffset + sparse_indices_view.byteOffset;
-						const uint8_t* sparse_values_data = sparse_values_buffer.data.data() + sparse.values.byteOffset + sparse_values_view.byteOffset;
-						switch (sparse.indices.componentType)
-						{
-						default:
-						case TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE:
-							for (int s = 0; s < sparse.count; ++s)
-							{
-								mesh.vertex_normals[sparse_indices_data[s]] = ((const XMFLOAT3*)sparse_values_data)[s];
-							}
-							break;
-						case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT:
-							for (int s = 0; s < sparse.count; ++s)
-							{
-								mesh.vertex_normals[((const uint16_t*)sparse_indices_data)[s]] = ((const XMFLOAT3*)sparse_values_data)[s];
-							}
-							break;
-						case TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT:
-							for (int s = 0; s < sparse.count; ++s)
-							{
-								mesh.vertex_normals[((const uint32_t*)sparse_indices_data)[s]] = ((const XMFLOAT3*)sparse_values_data)[s];
-							}
-							break;
-						}
-					}
+					continue;
 				}
 				else if (!attr_name.compare("TANGENT"))
 				{

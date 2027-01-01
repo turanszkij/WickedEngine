@@ -218,17 +218,24 @@ namespace wi::scene
 			{
 				float voxelsize = 0.25;
 				XMFLOAT3 center = XMFLOAT3(0, 0, 0);
+				XMFLOAT3 center_prev = XMFLOAT3(0, 0, 0);
 				XMINT3 offsetfromPrevFrame = XMINT3(0, 0, 0);
 				XMFLOAT3 extents = XMFLOAT3(0, 0, 0);
 			} clipmaps[VXGI_CLIPMAP_COUNT];
 			uint32_t clipmap_to_update = 0;
+			uint32_t read_index = 0;
 
-			wi::graphics::Texture radiance;
-			wi::graphics::Texture prev_radiance;
-			wi::graphics::Texture render_atomic;
-			wi::graphics::Texture sdf;
+			wi::graphics::Texture radiance[2];
+			wi::graphics::GPUBuffer render_atomic;
+			wi::graphics::Texture sdf[2];
 			wi::graphics::Texture sdf_temp;
 			mutable bool pre_clear = true;
+			mutable bool sdf_clear = true;
+
+			const wi::graphics::Texture& GetRadianceRead() const { return radiance[read_index]; }
+			const wi::graphics::Texture& GetRadianceWrite() const { return radiance[read_index ^ 1]; }
+			const wi::graphics::Texture& GetSDFRead() const { return sdf[read_index]; }
+			const wi::graphics::Texture& GetSDFWrite() const { return sdf[read_index ^ 1]; }
 		} vxgi;
 
 		wi::GaussianSplatScene gaussian_scene;

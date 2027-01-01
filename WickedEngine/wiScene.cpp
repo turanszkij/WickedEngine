@@ -741,7 +741,7 @@ namespace wi::scene
 
 		if (wi::renderer::GetVXGIEnabled())
 		{
-			if(!vxgi.radiance.IsValid())
+			if (!vxgi.radiance[0].IsValid())
 			{
 				TextureDesc desc;
 				desc.type = TextureDesc::Type::TEXTURE_3D;
@@ -753,44 +753,57 @@ namespace wi::scene
 				desc.bind_flags = BindFlag::UNORDERED_ACCESS | BindFlag::SHADER_RESOURCE;
 				desc.usage = Usage::DEFAULT;
 
-				device->CreateTexture(&desc, nullptr, &vxgi.radiance);
-				device->SetName(&vxgi.radiance, "vxgi.radiance");
+				device->CreateTexture(&desc, nullptr, &vxgi.radiance[0]);
+				device->SetName(&vxgi.radiance[0], "vxgi.radiance[0]");
 
-				device->CreateTexture(&desc, nullptr, &vxgi.prev_radiance);
-				device->SetName(&vxgi.prev_radiance, "vxgi.prev_radiance");
+				device->CreateTexture(&desc, nullptr, &vxgi.radiance[1]);
+				device->SetName(&vxgi.radiance[1], "vxgi.radiance[1]");
 
 				vxgi.pre_clear = true;
 			}
 			if (!vxgi.render_atomic.IsValid())
 			{
-				TextureDesc desc;
-				desc.type = TextureDesc::Type::TEXTURE_3D;
-				desc.width = vxgi.res * 6;
-				desc.height = vxgi.res;
-				desc.depth = vxgi.res * VOXELIZATION_CHANNEL_COUNT;
-				desc.mip_levels = 1;
+				GPUBufferDesc desc;
+				desc.stride = sizeof(uint32_t);
+				desc.size = uint64_t(vxgi.res) * vxgi.res * vxgi.res * 6 * VOXELIZATION_CHANNEL_COUNT * desc.stride;
 				desc.usage = Usage::DEFAULT;
 				desc.bind_flags = BindFlag::UNORDERED_ACCESS | BindFlag::SHADER_RESOURCE;
-				desc.format = Format::R32_UINT;
-				device->CreateTexture(&desc, nullptr, &vxgi.render_atomic);
+				desc.misc_flags = ResourceMiscFlag::BUFFER_STRUCTURED;
+				device->CreateBuffer(&desc, nullptr, &vxgi.render_atomic);
 				device->SetName(&vxgi.render_atomic, "vxgi.render_atomic");
 			}
-			if (!vxgi.sdf.IsValid())
+			if (wi::renderer::GetVXGIReflectionsEnabled())
 			{
-				TextureDesc desc;
-				desc.type = TextureDesc::Type::TEXTURE_3D;
-				desc.width = vxgi.res;
-				desc.height = vxgi.res * VXGI_CLIPMAP_COUNT;
-				desc.depth = vxgi.res;
-				desc.mip_levels = 1;
-				desc.usage = Usage::DEFAULT;
-				desc.bind_flags = BindFlag::UNORDERED_ACCESS | BindFlag::SHADER_RESOURCE;
-				desc.format = Format::R16_FLOAT;
-				device->CreateTexture(&desc, nullptr, &vxgi.sdf);
-				device->SetName(&vxgi.sdf, "vxgi.sdf");
-				device->CreateTexture(&desc, nullptr, &vxgi.sdf_temp);
-				device->SetName(&vxgi.sdf_temp, "vxgi.sdf_temp");
+				if (!vxgi.sdf[0].IsValid())
+				{
+					TextureDesc desc;
+					desc.type = TextureDesc::Type::TEXTURE_3D;
+					desc.width = vxgi.res;
+					desc.height = vxgi.res * VXGI_CLIPMAP_COUNT;
+					desc.depth = vxgi.res;
+					desc.mip_levels = 1;
+					desc.usage = Usage::DEFAULT;
+					desc.bind_flags = BindFlag::UNORDERED_ACCESS | BindFlag::SHADER_RESOURCE;
+					desc.format = Format::R16_FLOAT;
+					device->CreateTexture(&desc, nullptr, &vxgi.sdf[0]);
+					device->SetName(&vxgi.sdf[0], "vxgi.sdf[0]");
+					device->CreateTexture(&desc, nullptr, &vxgi.sdf[1]);
+					device->SetName(&vxgi.sdf[1], "vxgi.sdf[1]");
+
+					desc.height = vxgi.res; // single-clipmap scratch for separable 3-pass EDT
+					device->CreateTexture(&desc, nullptr, &vxgi.sdf_temp);
+					device->SetName(&vxgi.sdf_temp, "vxgi.sdf_temp");
+
+					vxgi.sdf_clear = true;
+				}
 			}
+			else if (vxgi.sdf[0].IsValid())
+			{
+				vxgi.sdf[0] = {};
+				vxgi.sdf[1] = {};
+				vxgi.sdf_temp = {};
+			}
+			vxgi.read_index ^= 1;
 			vxgi.clipmap_to_update = (vxgi.clipmap_to_update + 1) % VXGI_CLIPMAP_COUNT;
 		}
 
@@ -805,9 +818,15 @@ namespace wi::scene
 					cm.voxelsize = vxgi.clipmaps[0].voxelsize * (1u << i);
 					const float texelSize = cm.voxelsize * 2;
 					cm.center = XMFLOAT3(std::floor(camera.Eye.x / texelSize) * texelSize, std::floor(camera.Eye.y / texelSize) * texelSize, std::floor(camera.Eye.z / texelSize) * texelSize);
+					cm.center_prev = cm.center;
 					cm.offsetfromPrevFrame = XMINT3(0, 0, 0);
 					cm.extents = XMFLOAT3(vxgi.res * cm.voxelsize, vxgi.res * cm.voxelsize, vxgi.res * cm.voxelsize);
 					vxgi.pre_clear = true;
+				}
+				else
+				{
+					// Previous frame's late-frame async voxelization finished writing at cm.center:
+					cm.center_prev = cm.center;
 				}
 			}
 

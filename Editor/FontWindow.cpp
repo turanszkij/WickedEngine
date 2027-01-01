@@ -58,20 +58,21 @@ void FontWindow::Create(EditorComponent* _editor)
 		params.type = wi::helper::FileDialogParams::OPEN;
 		params.description = "Text (*.txt)";
 		params.extensions = { "txt" };
-		wi::helper::FileDialog(params, [&](std::string fileName) {
-			wi::vector<uint8_t> filedata;
-			wi::helper::FileRead(fileName, filedata);
-			std::string fileText;
-			fileText.resize(filedata.size() + 1);
-			std::memcpy(fileText.data(), filedata.data(), filedata.size());
-			wi::scene::Scene& scene = editor->GetCurrentScene();
-			for (auto& x : editor->translator.selected)
-			{
-				wi::SpriteFont* font = scene.fonts.GetComponent(x.entity);
-				if (font == nullptr)
-					continue;
-				font->SetText(fileText);
-			}
+		wi::helper::FileDialog(params, [this](std::string fileName) {
+			wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, fileName](uint64_t userdata) {
+				wi::vector<uint8_t> filedata;
+				if (!wi::helper::FileRead(fileName, filedata))
+					return;
+				std::string fileText(filedata.begin(), filedata.end());
+				wi::scene::Scene& scene = editor->GetCurrentScene();
+				for (auto& x : editor->translator.selected)
+				{
+					wi::SpriteFont* font = scene.fonts.GetComponent(x.entity);
+					if (font == nullptr)
+						continue;
+					font->SetText(fileText);
+				}
+			});
 		});
 
 	});
@@ -80,15 +81,27 @@ void FontWindow::Create(EditorComponent* _editor)
 	fontStyleButton.Create("");
 	fontStyleButton.SetDescription("Style: ");
 	fontStyleButton.SetTooltip("Load a font style from file (.TTF) to apply to this font.");
-	fontStyleButton.OnClick(forEachSelectedFont([this] (auto font, auto args) {
-		if (font->fontStyleResource.IsValid())
+	fontStyleButton.OnClick([this](wi::gui::EventArgs args) {
+		wi::scene::Scene& scene = editor->GetCurrentScene();
+		wi::SpriteFont* primary_font = scene.fonts.GetComponent(entity);
+		if (primary_font == nullptr)
+			return;
+
+		if (primary_font->fontStyleResource.IsValid())
 		{
 			wi::Archive& archive = editor->AdvanceHistory();
 			archive << EditorComponent::HISTORYOP_COMPONENT_DATA;
 			editor->RecordEntity(archive, entity);
 
-			font->fontStyleResource = {};
-			font->fontStyleName = "";
+			for (auto& x : editor->translator.selected)
+			{
+				wi::SpriteFont* font = scene.fonts.GetComponent(x.entity);
+				if (font == nullptr)
+					continue;
+				font->fontStyleResource = {};
+				font->fontStyleName = "";
+				font->params.style = 0;
+			}
 			fontStyleButton.SetText("default");
 			fontStyleButton.font.fontStyleResource = {};
 			fontStyleButton.font.params.style = 0;
@@ -101,14 +114,27 @@ void FontWindow::Create(EditorComponent* _editor)
 			params.type = wi::helper::FileDialogParams::OPEN;
 			params.description = "Font (*.TTF)";
 			params.extensions = wi::resourcemanager::GetSupportedFontStyleExtensions();
-			wi::helper::FileDialog(params, [&](std::string fileName) {
-				font->fontStyleResource = wi::resourcemanager::Load(fileName);
-				font->fontStyleName = fileName;
-				fontStyleButton.SetText(wi::helper::GetFileNameFromPath(font->fontStyleName));
-				fontStyleButton.font.fontStyleResource = font->fontStyleResource;
+			wi::helper::FileDialog(params, [this](std::string fileName) {
+				wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, fileName](uint64_t userdata) {
+					wi::Resource res = wi::resourcemanager::Load(fileName);
+					if (!res.IsValid())
+						return;
+
+					wi::scene::Scene& scene = editor->GetCurrentScene();
+					for (auto& x : editor->translator.selected)
+					{
+						wi::SpriteFont* font = scene.fonts.GetComponent(x.entity);
+						if (font == nullptr)
+							continue;
+						font->fontStyleResource = res;
+						font->fontStyleName = fileName;
+					}
+					fontStyleButton.SetText(wi::helper::GetFileNameFromPath(fileName));
+					fontStyleButton.font.fontStyleResource = res;
+				});
 			});
 		}
-	}));
+	});
 	AddWidget(&fontStyleButton);
 
 	fontSizeCombo.Create("Size: ");

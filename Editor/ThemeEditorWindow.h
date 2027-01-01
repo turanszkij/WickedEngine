@@ -22,9 +22,15 @@ public:
 	wi::gui::ColorPicker colorpicker;
 
 	wi::gui::Button imageButton;
+	wi::gui::Button imageClearButton;
 	wi::gui::Slider imageSlider;
 
+	wi::gui::Button fontFileButton;
+	wi::gui::Button fontClearButton;
+
 	wi::gui::Button saveButton;
+	wi::gui::Button revertButton;
+	wi::gui::Button deleteButton;
 
 	wi::Color idleColor;
 	wi::Color focusColor;
@@ -37,6 +43,9 @@ public:
 
 	wi::Resource imageResource;
 	std::string imageResourceName;
+
+	wi::Resource fontResource;
+	std::string fontResourceName;
 
 	enum class ColorPickerMode
 	{
