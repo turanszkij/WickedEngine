@@ -10,6 +10,7 @@ namespace wi
 	protected:
 		int sam = -1;
 		int target = 1024;
+		bool forceUnlit = false; // use default RenderPath3D while force unlit is enabled
 		wi::graphics::Texture traceResult;
 		wi::graphics::Texture traceDepth;
 		wi::graphics::Texture traceStencil;

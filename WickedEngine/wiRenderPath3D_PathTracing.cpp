@@ -49,6 +49,12 @@ namespace wi
 
 	void RenderPath3D_PathTracing::ResizeBuffers()
 	{
+		if (forceUnlit)
+		{
+			RenderPath3D::ResizeBuffers();
+			return;
+		}
+
 		DeleteGPUResources();
 
 		GraphicsDevice* device = wi::graphics::GetDevice();
@@ -144,6 +150,27 @@ namespace wi
 
 	void RenderPath3D_PathTracing::Update(float dt)
 	{
+		if (wi::renderer::IsForceUnlit() != forceUnlit)
+		{
+			forceUnlit = wi::renderer::IsForceUnlit();
+			resetProgress();
+			if (forceUnlit)
+			{
+				setSceneUpdateEnabled(true);
+				RenderPath3D::ResizeBuffers();
+			}
+			else
+			{
+				ResizeBuffers();
+			}
+		}
+
+		if (forceUnlit)
+		{
+			RenderPath3D::Update(dt);
+			return;
+		}
+
 		setOcclusionCullingEnabled(false);
 
 		if (camera->IsDirty())
@@ -305,6 +332,12 @@ namespace wi
 
 	void RenderPath3D_PathTracing::Render() const
 	{
+		if (forceUnlit)
+		{
+			RenderPath3D::Render();
+			return;
+		}
+
 		GraphicsDevice* device = wi::graphics::GetDevice();
 		wi::jobsystem::context ctx;
 
@@ -717,6 +750,12 @@ namespace wi
 
 	void RenderPath3D_PathTracing::Compose(CommandList cmd) const
 	{
+		if (forceUnlit)
+		{
+			RenderPath3D::Compose(cmd);
+			return;
+		}
+
 		GraphicsDevice* device = wi::graphics::GetDevice();
 
 		device->EventBegin("RenderPath3D_PathTracing::Compose", cmd);
