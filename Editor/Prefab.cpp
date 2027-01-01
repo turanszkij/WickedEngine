@@ -555,8 +555,10 @@ namespace
 			if (stack.size() >= 24 || !stack.insert(path).second)
 				return Fail("Circular or excessively deep prefab reference");
 			watch.files[path] = Stamp(path);
+			if (wi::helper::FileSize(path) < sizeof(wi::Archive::Header))
+				return Fail("Missing or truncated: " + wi::helper::GetFileNameFromPath(path));
 			wi::Archive input(path, true, false);
-			if (!input.IsOpen())
+			if (!input.IsOpen() || input.GetPos() >= input.GetSize())
 				return Fail("Missing or unreadable: " + wi::helper::GetFileNameFromPath(path));
 			result.Serialize(input);
 			Entity root = AssetRoot(result);

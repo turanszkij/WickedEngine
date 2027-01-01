@@ -103,3 +103,6 @@ This version copies object meshes and their subset materials, including shared a
 - Apply and revert single overrides, then repeat with all selected. Check Undo and Redo after unpack.
 - Save a variant and a nested pair. Change the base, move the folder as a unit, and check each variant keeps its own values.
 - Remove an overridden source node. Check that refresh stops and a rejected partial Apply leaves the file unchanged.
+- In the library, select a variant and search for its sibling. Verify that the selected row, preview and action target all change together. A search with no matches should clear the preview and disable file actions. Repeat by removing the last favorite in the Favorites view.
+- Move a linked prefab into a subfolder. Scan the parent directory, confirm the suggested recovery and undo it. Check that the root stays in place throughout.
+- Drop a file with a truncated header and a file with an unsupported version. Neither should add anything to the scene.

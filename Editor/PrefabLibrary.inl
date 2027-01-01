@@ -18,8 +18,11 @@ namespace
 	// don't instantiate scripts or upload textures for every scene in a folder.
 	bool ReadAssetIndex(const std::string& path, PrefabLibraryWindow::Asset& item)
 	{
+		if (wi::helper::FileSize(path) < sizeof(wi::Archive::Header))
+			return false;
 		wi::Archive input(path, true, false);
-		if (!input.IsOpen() || input.GetVersion() < 90)
+		if (!input.IsOpen() || input.GetVersion() < 90 || input.GetPos() > input.GetSize() ||
+			input.GetSize() - input.GetPos() < 3 * sizeof(uint64_t))
 			return false;
 		uint32_t reserved;
 		uint64_t resources, end;
@@ -194,6 +197,16 @@ void PrefabLibraryWindow::Filter()
 	{
 		const auto& parent = assets.at(file).base;
 		children[included.count(parent) ? parent : ""].push_back(file);
+	}
+	// Never leave actions targeting an asset hidden by a filter. A missing
+	// source opened for recovery must stay selected until the user relinks it.
+	const bool recovering = instance && !current.empty() && !assets.count(current);
+	if (IsVisible() && !overrides && !recovering && !included.count(current))
+	{
+		if (included.empty())
+			SelectFile("");
+		else
+			SelectFile(children[""].empty() ? *included.begin() : children[""].front());
 	}
 	std::function<void(const std::string&, int)> append = [&](const std::string& path, int depth) {
 		if (!included.erase(path))
@@ -533,7 +546,8 @@ void PrefabLibraryWindow::SelectFile(const std::string& file)
 	rebase.SetEnabled(!asset.base.empty() && !pinned.empty() && pinned != current);
 	compare.SetEnabled(found && !pinned.empty() && pinned != current);
 	pin.SetEnabled(found);
-	pin.SetText(current == pinned ? "Unpin" : "Pin for compare");
+	references.SetEnabled(found);
+	pin.SetText(found && current == pinned ? "Unpin" : "Pin for compare");
 	pin.SetTooltip(pinned.empty() ? "Pin this asset, then select another variant to compare or rebase." : pinned);
 	std::string trail = AssetName(current);
 	std::set<std::string> visited = {current};
@@ -544,7 +558,7 @@ void PrefabLibraryWindow::SelectFile(const std::string& file)
 			break;
 		parent = assets.at(parent).base;
 	}
-	title.SetText(current.empty() ? "Choose a folder containing prefabs" :
+	title.SetText(current.empty() ? "No matching prefabs" :
 		(!found ? "Missing" : asset.base.empty() ? "Base prefab" : "Variant") + std::string("    /    ") + trail);
 	title.SetTooltip(trail + "\n" + current);
 	status.SetText(pinned.empty() ? "Pin a prefab and select another to compare or rebase." : "Pinned: " + AssetName(pinned));
@@ -893,7 +907,7 @@ void PrefabLibraryWindow::Create(EditorComponent* owner)
 			return;
 		auto file = paths[args.userdata];
 		wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, file](uint64_t) {
-			if (IsVisible() && !overrides)
+			if (IsVisible() && !overrides && std::find(paths.begin(), paths.end(), file) != paths.end())
 				SelectFile(file);
 		});
 	});
